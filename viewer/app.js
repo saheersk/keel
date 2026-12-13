@@ -1406,7 +1406,7 @@
   if (location.search === "?tab=tests") goTab("tests");
   renderTabs(); renderList(); syncControls();
   window.keel = { graph, select, state, byId, startTour, goTab, applyView, costOf, PROFILES };
-  applyView(state.view);
+  applyView(new URLSearchParams(location.search).has("simulate") ? "system" : state.view);
   requestAnimationFrame(placeFloorLabels);
   setTimeout(() => $("#boot").classList.add("gone"), 700);
   const fromHash = decodeURIComponent(location.hash.slice(1));

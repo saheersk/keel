@@ -1,5 +1,13 @@
 # Keel releases
 
+## v1.1.0
+
+- [Simulate an inventory outage](https://keel-landing-sage.vercel.app/demo/?simulate=table:table:inventory&feature=area:orders) in the example shop. Choose a feature, endpoint, or the whole system.
+- Click a component or choose a handler or table to see exposed endpoints, dependency paths, linked screens and effects outside the selected scope.
+- Compare failures and background delays before and after a proposed repair. Adjust outage share, assumed recovery and available spare capacity.
+
+Results are estimates from static dependencies and selected assumptions. Keel sends no test traffic and makes no infrastructure changes. Regenerate existing maps to include the simulator.
+
 ## v1.0.0
 
 - Follow a request on the map. Step through callers, request arguments and database operations at your own pace. Open findings and test gaps directly from the walkthrough.

@@ -57,13 +57,13 @@
   function featureOptions(sys) {
     const G = window.KEEL;
     const watched = (G.config?.watch || []).map((w) => ({ name: w.name, ep: sys.eps.find((e) => e.name === w.endpoint || e.path === w.endpoint || e.id === w.endpoint) })).filter((x) => x.ep);
-    const busiest = [...sys.costs].sort((a, b) => b.w - a.w).slice(0, 8).map((x) => x.e);
+    const busiest = [...sys.costs].sort((a, b) => b.w - a.w).map((x) => x.e);
     return { areas: sys.groups.filter((g) => g.eps > 0), watched, busiest };
   }
   function featureIds(sys, key) {
     if (!key || key === "all") return null;
     if (key.startsWith("area:")) return sys.groups.find((g) => g.name === key.slice(5))?.ids || null;
-    return [key.slice(3)];
+    return sys.eps.some(e => e.id === key.slice(3)) ? [key.slice(3)] : null;
   }
 
   // ------------------------------------------------------------ upgrades the team can try, each grounded in something the map found
@@ -174,6 +174,7 @@
     processes.forEach((name,i) => {
       const count = sys.eps.filter(e => (e.server || e.repo || "API") === name).length;
       add(apiId(i),apiX,mid - 50 + 102*i,(name === "API" ? "API server" : name.slice(-20)) + (S.servers > 1 ? " ×"+S.servers : ""),count+" endpoints","api");
+      boxes[boxes.length - 1].process = name;
     });
     if (S.added.has("split")) add("svc", apiX, mid - 50 + 102*processes.length, (sys.groups[0]?.name || "API").slice(-14)+" service", "split out", "api");
     const dataX = apiX + 260;
@@ -182,7 +183,7 @@
     if (S.replicas) add("replica", dataX, mid + 60, S.replicas > 1 ? `Read replicas ×${S.replicas}` : "Read replica", "copies for reads", "db");
     const queued = sys.jobs.length || S.added.has("queue");
     if (queued) add("workers", dataX, mid + (S.replicas ? 170 : 80), "Queue + workers", `${sys.jobs.length + (S.added.has("queue") ? 1 : 0)} kinds of background job`, "workers");
-    sys.externals.filter((x) => x.name !== "HTTP").forEach((x, i) => add(`ext:${x.name}`, dataX + 250, 60 + i * 95, x.name, "outside company", "ext"));
+    sys.externals.forEach((x, i) => add(`ext:${x.name}`, dataX + 250, 60 + i * 95, x.name, "outside company", "ext"));
     const links = [];
     const ids = new Set(boxes.map((b) => b.id));
     const apis = boxes.filter((b) => b.kind === "api").map((b) => b.id);
@@ -211,6 +212,91 @@
   }
   const boxLoad = (b, r) => (b.kind === "api" ? Math.max(r.load.api, r.load.threads) : b.kind === "db" ? r.load.db / (b.id === "replica" ? 1 : 1) : b.kind === "cache" ? r.load.cache
     : b.kind === "workers" ? r.load.workers : b.kind === "lb" ? r.load.api * 0.1 : b.kind === "ext" ? Math.min(1, r.load.ext / 2000) : 0);
+
+  const F = window.keelFailures;
+  Object.assign(S, {severity: 100, recovery: 90, repaired: false});
+  function scenarios(sys, boxes) {
+    const ids = list => list.map(n => n.id);
+    const targets = boxes.map(b => {
+      let kind = b.id === "replica" ? "replica" : b.kind;
+      let nodes = sys.eps;
+      if (b.id === "svc") nodes = sys.eps.filter(e => sys.groups[0].ids.includes(e.id));
+      else if (kind === "api") nodes = sys.eps.filter(e => (e.server || e.repo || "API") === b.process);
+      if (["db", "replica", "cache"].includes(kind)) nodes = sys.tables;
+      if (kind === "workers") nodes = sys.jobs;
+      if (kind === "ext") nodes = sys.externals.filter(n => n.name === b.title);
+      if (kind === "client" && sys.apps.length) {
+        nodes = sys.eps.filter(e => S.clients.get(e.id)?.has(b.id.slice(4)));
+      }
+      return {id:b.id, kind, name:b.title, ids:ids(nodes), queued:S.added.has("queue")};
+    });
+    for (const table of sys.tables) targets.push({id:"table:"+table.id, kind:"table", name:"Table · "+table.name, ids:[table.id]});
+    const handlers = new Set(sys.eps.flatMap(e => S.handlers.get(e.id) || []));
+    for (const id of handlers) {
+      const n = S.idx.nodes.get(id);
+      if (n) targets.push({id:"handler:"+id, kind:"handler", name:"Handler · "+n.name, ids:[id]});
+    }
+    return targets;
+  }
+
+  function incident(sys, boxes, r) {
+    if (!sys.eps.length) return {html:'<p>Failure simulation needs mapped API endpoints.</p>'};
+    S.idx ??= F.index(window.KEEL);
+    if (!S.handlers) {
+      S.handlers = new Map();
+      for (const e of window.KEEL.edges) if (e.kind === "handles") {
+        if (!S.handlers.has(e.source)) S.handlers.set(e.source, []);
+        S.handlers.get(e.source).push(e.target);
+      }
+    }
+    S.clients ??= new Map();
+    if (sys.apps.length) for (const e of sys.eps) if (!S.clients.has(e.id)) {
+      const callers = F.impact(S.idx, {costs:[{e}]}, {ids:[e.id]});
+      S.clients.set(e.id, new Set(callers.screens.map(n => n.app)));
+    }
+    const targets = scenarios(sys, boxes);
+    const target = targets.find(x => x.id === S.fault);
+    const menu = `<section class="incident"><div class="sys-t">Failure simulator</div>
+      <label>Fail a component<select id="fault"><option value="">Healthy · choose a failure</option>
+      ${targets.map(t => `<option value="${esc(t.id)}" ${target === t ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></label>`;
+    if (!target) {
+      S.fault = "";
+      return {html:menu+'<p>Click a box on the map or choose a component above to test an outage.</p></section>'};
+    }
+    const {rows, affected, screens} = F.impact(S.idx, sys, target);
+    const scoped = new Set(rows.map(x => x.e.id));
+    const outside = sys === S.sys ? [] : F.impact(S.idx, S.sys, target).affected.filter(x => !scoped.has(x.e.id));
+    const elsewhere = S.sys.groups.filter(g => g.ids.some(id => outside.some(x => x.e.id === id)));
+    const [before, after] = F.compare(rows, r.fail, S.rps, S.severity/100, S.recovery/100, S.spare || Infinity);
+    const [fix, advice] = F.fixes[target.kind];
+    const current = S.repaired ? after : before;
+    const pct = n => (100*n).toFixed(1)+"%";
+    const options = (id, title, values) => `<label>${title}<select id="${id}">${values.map(n =>
+      `<option value="${n}" ${S[id] === n ? "selected" : ""}>${n}%</option>`).join("")}</select></label>`;
+    const card = (name, result, active) => `<div class="${active ? "selected" : ""}">${name}
+      <strong>${pct(result.fail)}</strong>${fmt(result.failed)} failed/s<br>${fmt(result.delayed)} delayed/s</div>`;
+    const entries = list => list.map(x => `<button data-inspect="${esc(x.e.id)}">${esc(x.e.name)} ↗</button>
+      <small>${x.delayed ? "Background delay · " : ""}${esc(x.chain.slice(1).join(" → ") || target.name)}</small>`).join("");
+    const safe = rows.filter(x => !x.hit && !x.delayed);
+    const groups = sys.groups.filter(g => affected.some(x => g.ids.includes(x.e.id)));
+    return {target, current, html:menu+`
+      <div class="pair">${options("severity","Outage share",[10,25,50,75,100])}${options("recovery","Assumed recovery",[0,50,75,90,99,100])}</div>
+      <label>Recovery capacity · requests per second<select id="spare">
+        ${[0,10,50,100,500,1000,5000,10000].map(n => `<option value="${n}" ${(S.spare || 0) === n ? "selected" : ""}>${n || "No additional limit"}</option>`).join("")}
+      </select></label>
+      <div class="pair results">${card("Before fix",before,!S.repaired)}${card("After fix",after,S.repaired)}</div>
+      <p>At ${fmt(S.rps)} req/s · ${pct(r.fail)} already fail under load. Delays count requests with stalled background work.</p>
+      <b>${esc(fix)}</b><p>${esc(advice)}</p>
+      <div class="actions"><button class="btn on" data-repair>${S.repaired ? "Show outage" : "Simulate fix"}</button><button class="btn" data-reset>Clear failure</button></div>
+      <h3>${affected.length} of ${rows.length} endpoints exposed</h3>
+      <p>${esc(groups.map(g=>g.name).join(", ") || "No dependency found in this scope")}</p>
+      ${screens.length ? `<p>Linked screens · ${esc(screens.map(n=>n.name).join(", "))}</p>` : ""}
+      ${entries(affected)}
+      ${outside.length ? `<details><summary>Also exposed outside this scope (${outside.length})</summary>
+        <p>${esc(elsewhere.map(g=>g.name).join(", "))} · excluded from rates above</p>${entries(outside)}</details>` : ""}
+      <details><summary>No mapped dependency (${safe.length})</summary>${entries(safe)}</details>
+      <p>What-if estimate only. Mapped calls are assumed required. Traffic uses relative caller counts. Recovery is your assumption about restored requests, not a measured fix. No live traffic or code changes.</p></section>`};
+  }
 
   function render() {
     const h = window.keel;
@@ -247,7 +333,11 @@
           return `<div class="pstep ${isOn(last) ? "on" : st.at <= S.rps ? "due" : ""}"><span>${isOn(last) ? "✓" : isOn(st) ? "◐" : "○"}</span><span>${esc(label)}</span><b>${fmt(st.at)}${g.length > 1 ? "–" + fmt(last.at) : ""}/s</b></div>`; }).join("")}
       </details>`;
     S.next = next;
-    S.boxes = boxes; S.links = links; S.result = r;
+    const scenario = incident(sys, boxes, r);
+    const active = scenario.target?.kind === "table" ? "db" : scenario.target?.kind === "handler" ? "api" : scenario.target?.id;
+    const color = S.repaired ? C.warn : C.bad;
+    S.packets = [];
+    S.boxes = boxes; S.links = links; S.result = scenario.current || r;
     const W = Math.max(...boxes.map((b) => b.x + b.w)) + 40, H = Math.max(...boxes.map((b) => b.y + b.h)) + 40;
     const at = Object.fromEntries(boxes.map((b) => [b.id, b]));
     const path = ([a, b]) => { const s = at[a], t = at[b]; const x1 = s.x + s.w, y1 = s.y + s.h / 2, x2 = t.x, y2 = t.y + t.h / 2, mx = (x1 + x2) / 2;
@@ -262,7 +352,7 @@
               return opt("all", "Whole system · all traffic")
                 + `<optgroup label="Feature areas">${o.areas.map((g) => opt("area:" + g.name, `${g.name} · ${g.eps} endpoints · ${Math.round(g.share * 100)}% of traffic`)).join("")}</optgroup>`
                 + (o.watched.length ? `<optgroup label="Watched flows">${o.watched.map((w) => opt("ep:" + w.ep.id, `★ ${w.name}`)).join("")}</optgroup>` : "")
-                + `<optgroup label="Busiest endpoints">${o.busiest.map((e) => opt("ep:" + e.id, e.name.replace(" /api/", " /"))).join("")}</optgroup>`; })()}</select>
+                + `<optgroup label="All endpoints">${o.busiest.map((e) => opt("ep:" + e.id, e.name.replace(" /api/", " /"))).join("")}</optgroup>`; })()}</select>
               <button class="btn" data-trace="1" title="fly through the functions one request runs, in the 3D map">▶ Trace a request</button></div>
             <div class="seg">${Object.keys(profiles).map((k) => `<button data-sprof="${k}" class="${S.profile === k ? "on" : ""}">${esc(k)} server</button>`).join("")}</div>
             <label>Traffic <input type="range" id="sysrps" min="0" max="5" step="0.01" value="${Math.log10(S.rps)}"><b>${fmt(S.rps)} req/s</b></label>
@@ -274,19 +364,19 @@
           ${links.map((l, i) => `<path id="sl${i}" d="${path(l)}" fill="none" stroke="${C.edge}" stroke-width="1.4" ${l[2] === "ext" || l[2] === "job" ? 'stroke-dasharray="4 4"' : ""}/>`).join("")}
           <g id="syspk"></g>
           ${boxes.map((b) => { const u = boxLoad(b, r); const col = b.kind === "client" ? C.ok : tone(u);
-            return `<g class="sbox" transform="translate(${b.x},${b.y})"><rect width="${b.w}" height="${b.h}" rx="6" fill="rgba(10,20,17,.92)" stroke="${col}" stroke-opacity=".7"/>
-              <text x="12" y="22" class="sb-t">${esc(b.title)}</text><text x="12" y="39" class="sb-s">${esc(b.sub)}</text>
+            return `<g class="sbox" role="button" tabindex="0" aria-label="Simulate outage of ${esc(b.title)}" data-fault="${esc(b.id)}" transform="translate(${b.x},${b.y})"><rect width="${b.w}" height="${b.h}" rx="6" fill="rgba(10,20,17,.92)" stroke="${active === b.id ? color : col}" stroke-width="${active === b.id ? 3 : 1}"/>
+              <text x="12" y="22" class="sb-t">${esc(b.title)}</text><text x="12" y="39" class="sb-s">${active === b.id ? (S.repaired ? "Fix simulated" : "Simulated outage") : esc(b.sub)}</text>
               ${b.kind === "client" ? "" : `<rect x="12" y="52" width="${b.w - 64}" height="7" rx="2" fill="rgba(125,255,168,.08)"/><rect x="12" y="52" width="${Math.min(1, u) * (b.w - 64)}" height="7" rx="2" fill="${col}"/>
               <text x="${b.w - 12}" y="59" text-anchor="end" class="sb-v" fill="${col}">${b.kind === "ext" ? fmt(r.load.ext) + "/s" : u >= 2 ? fmt(u) + "× over" : Math.round(u * 100) + "%"}</text>`}</g>`; }).join("")}
         </svg>
         <div class="sys-foot">
-          <div><span>Breaks at about</span><b>${fmt(r.cap)} req/s</b>${S.added.size ? `<i style="color:${r.cap > base.cap ? C.ok : C.dim}">was ${fmt(base.cap)}</i>` : ""}</div>
-          <div><span>First to give out</span><b style="color:${tone(r.worst)}">${r.bottleneck}</b></div>
-          <div><span>At ${fmt(S.rps)} req/s</span><b style="color:${r.fail ? C.bad : C.ok}">${r.fail ? Math.round(r.fail * 100) + "% fail (500s / timeouts)" : "all answered"}</b></div>
-          <div><span>Typical request</span><b>${r.lat >= 1000 ? (r.lat / 1000).toFixed(1) + " s" : Math.round(r.lat) + " ms"}</b></div>
+          <div><span>Load limit</span><b>${fmt(r.cap)} req/s</b>${S.added.size ? `<i style="color:${r.cap > base.cap ? C.ok : C.dim}">was ${fmt(base.cap)}</i>` : ""}</div>
+          <div><span>Capacity limit</span><b style="color:${tone(r.worst)}">${r.bottleneck}</b></div>
+          <div><span>At ${fmt(S.rps)} req/s</span><b style="color:${S.result.fail ? C.bad : C.ok}">${S.result.fail ? (S.result.fail * 100).toFixed(1) + "% failed" : "all answered"}</b></div>
+          <div><span>Base latency</span><b>${r.lat >= 1000 ? (r.lat / 1000).toFixed(1) + " s" : Math.round(r.lat) + " ms"}</b></div>
         </div>
       </div>
-      <div class="sys-side">
+      <div class="sys-side">${scenario.html}
         <label class="auto"><input type="checkbox" id="sysauto" ${S.auto ? "checked" : ""}> <b>Auto</b> add each upgrade when traffic needs it</label>
         ${nextHtml}${pathHtml}
         <div class="sys-t" style="font-size:13px">Upgrades</div>
@@ -328,7 +418,22 @@
     if (!S.mounted) {
       S.mounted = true;
       const box = $("#system");
+      box.addEventListener("keydown", e => {
+        if (e.target.matches("[data-fault]") && ["Enter", " "].includes(e.key)) {
+          e.preventDefault();
+          e.target.dispatchEvent(new MouseEvent("click", {bubbles:true}));
+        }
+      });
       box.addEventListener("click", (e) => {
+        const component = e.target.closest("[data-fault]");
+        if (component || e.target.closest("[data-reset]")) {
+          S.fault = component?.dataset.fault || "";
+          S.repaired = false;
+          render(); return;
+        }
+        if (e.target.closest("[data-repair]")) { S.repaired = !S.repaired; render(); return; }
+        const unit = e.target.closest("[data-inspect]");
+        if (unit) { window.keel.applyView("3d"); window.keel.select(unit.dataset.inspect, {fly:true}); return; }
         const up = e.target.closest("[data-up]");
         if (up) {
           const id = up.dataset.up;
@@ -353,11 +458,25 @@
         if (pr) { S.profile = pr.dataset.sprof; render(); }
       });
       box.addEventListener("change", (e) => {
-        if (e.target.id === "sysfeature") { S.feature = e.target.value; S.added = new Set(); S.servers = 1; S.replicas = 0; S.packets = []; render(); return; } if (e.target.id === "sysauto") { S.auto = e.target.checked; if (!S.auto) { S.added = new Set(); S.servers = 1; S.replicas = 0; } render(); } });
+        if (["fault", "severity", "recovery", "spare"].includes(e.target.id)) {
+          const key = e.target.id;
+          S[key] = key === "fault" ? e.target.value : Number(e.target.value);
+          if (key === "fault") S.repaired = false;
+          render();
+          document.getElementById(key)?.focus({preventScroll:true});
+          return;
+        }
+        if (e.target.id === "sysfeature") { S.repaired = false; S.feature = e.target.value; S.added = new Set(); S.servers = 1; S.replicas = 0; S.packets = []; render(); return; } if (e.target.id === "sysauto") { S.auto = e.target.checked; if (!S.auto) { S.added = new Set(); S.servers = 1; S.replicas = 0; } render(); } });
       box.addEventListener("input", (e) => { if (e.target.id === "sysrps") { S.rps = Math.round(10 ** +e.target.value * 10) / 10; clearTimeout(S.t); S.t = setTimeout(render, 60); } });
       tick();
     }
     render();
+  }
+  const params = new URLSearchParams(location.search);
+  if (params.has("simulate")) {
+    const feature = params.get("feature");
+    S.feature = feature && /^(area|ep):/.test(feature) ? feature : "all";
+    S.fault = params.get("simulate");
   }
   window.keelSystem = { mount, simulate, readSystem, upgradesFor };
 })();
