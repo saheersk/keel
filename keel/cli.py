@@ -22,6 +22,8 @@ def cmd_analyze(args) -> None:
     if args.no_cache:
         os.environ["KEEL_NO_CACHE"] = "1"
     g = pipeline.build(args.repo, args.base, args.head, args.coverage, local_paths=not args.portable, repos=args.repos)
+    from . import planning
+    planning.attach(g, args.infra, args.calibration)
     if args.telemetry:
         g["runtime"] = runtime.summarize(g, args.telemetry)
         g["runtime"]["seconds"] = args.window_seconds
@@ -51,7 +53,7 @@ def cmd_analyze(args) -> None:
 
 
 def cmd_watch(args) -> None:
-    watch.run(args.repo, args.out or (args.repo / ".keel"), args.port, base=args.base, repos=args.repos, open_browser=not args.no_open, telemetry=args.telemetry)
+    watch.run(args.repo, args.out or (args.repo / ".keel"), args.port, base=args.base, repos=args.repos, open_browser=not args.no_open, telemetry=args.telemetry, otlp_port=args.otlp_port)
 
 
 def cmd_status(args) -> None:
@@ -114,6 +116,8 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--out", type=Path, help="output folder (default: <repo>/.keel)")
     a.add_argument("--base", help="git ref to compare against: shows what changed and what it affects")
     a.add_argument("--head", help="git ref to map instead of the working tree (with --base: a commit range)")
+    a.add_argument("--infra", type=Path, help="Compose or Kubernetes YAML with CPU limits")
+    a.add_argument("--calibration", type=Path, help="measured load points JSON by endpoint and profile")
     a.add_argument("--telemetry", type=Path, help="local OTLP JSON or HTTP log JSONL")
     a.add_argument("--window-seconds", type=float, help="duration of the complete telemetry sample")
     a.add_argument("--history", nargs="+", help="ordered git refs for the architecture timeline")
@@ -158,7 +162,9 @@ def parser() -> argparse.ArgumentParser:
     w.add_argument("repos", type=Path, nargs="*", help="additional repositories to link")
     w.add_argument("--base", help="also show what changed since this git ref")
     w.add_argument("--out", type=Path, help="output folder (default: <repo>/.keel)")
-    w.add_argument("--telemetry", type=Path, help="refresh when this JSON or JSONL file changes")
+    inputs = w.add_mutually_exclusive_group()
+    inputs.add_argument("--otlp-port", type=int, help="receive OTLP HTTP JSON on loopback /v1/traces")
+    inputs.add_argument("--telemetry", type=Path, help="refresh when this JSON or JSONL file changes")
     w.add_argument("--port", type=int, default=7357)
     w.add_argument("--no-open", action="store_true", help="do not open the browser")
     w.set_defaults(func=cmd_watch)

@@ -15,6 +15,7 @@ jobs:
           python-version: '3.12'
       - run: npm ci
       - run: npm install --prefix "$RUNNER_TEMP/browser" playwright@1.56.1
+      - run: python -m pip install .
       - run: python -m keel analyze examples/shop --out maps/shop --quiet
       - run: NODE_PATH="$RUNNER_TEMP/browser/node_modules" BROWSER_CHANNEL=chrome node tests/viewer.cjs maps/shop maps/screens
       - uses: actions/upload-artifact@v4

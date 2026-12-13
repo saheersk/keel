@@ -19,7 +19,7 @@ From the keel folder (where this file is):
 ```bash
 npm install          # TypeScript parser, and builds viewer/vendor.js
 pip install -e .     # adds the `keel` command; inside a virtualenv if the person uses one
-keel --version    # must print "keel 1.x.y"
+keel --version    # must print "keel 2.x.y"
 ```
 
 If `pip install` is refused because the Python is externally managed, create a virtualenv first (`python3 -m venv .venv && . .venv/bin/activate`), or run keel as `python3 -m keel` from this folder.

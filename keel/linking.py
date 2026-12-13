@@ -32,7 +32,16 @@ def has_literal(path: str) -> bool:
     return any("{}" not in s and s != "api" for s in segments(path))
 
 
-def find_endpoint(method: str, path: str, endpoints: list) -> dict | None:
+def find_endpoint(method: str, path: str, endpoints: list, ambiguous=None) -> dict | None:
+    def choose(scored):
+        top = max(score for score, _ in scored)
+        best = {ep["id"]: ep for score, ep in scored if score == top}
+        if len(best) == 1:
+            return next(iter(best.values()))
+        if ambiguous is not None:
+            ambiguous.extend(best)
+        return None
+
     if not has_literal(path):
         return None  # nothing literal to go on (a generic client wrapper building the URL)
     segs = segments(path)
@@ -40,10 +49,12 @@ def find_endpoint(method: str, path: str, endpoints: list) -> dict | None:
     routes = [(e, segments(p)) for e in endpoints if e["method"] == method for p in [e["path"], *e.get("alsoAt", [])]]
     # a base URL keel could not resolve shows up as a leading {} (this.hostServer + '/rest/x'): try without it
     cands = [segs, ["api", *segs]] + ([segs[1:], ["api", *segs[1:]]] if len(segs) > 1 and segs[0] == "{}" else [])
+    if segs[:1] == ["api"] and len(segs) > 1:
+        cands.append(segs[1:])
     for cand in cands:
         hits = [(e, s) for e, s in routes if segments_match(cand, s)]
         if hits:  # prefer the endpoint whose fixed and variable parts line up with the call's
-            return max(hits, key=lambda h: sum((c == "{}") == s.startswith(("{", ":")) for c, s in zip(cand, h[1], strict=False)))[0]
+            return choose([(sum((c == "{}") == s.startswith(("{", ":")) for c, s in zip(cand, pattern, strict=True)), e) for e, pattern in hits])
     # Fall back to a Pages Router dispatcher only after explicit method/path matching.
     generic = [e for e in endpoints if e["method"] == "ANY" and e.get("framework") == "next-pages"]
     for cand in cands:
@@ -51,12 +62,12 @@ def find_endpoint(method: str, path: str, endpoints: list) -> dict | None:
         for e in generic:
             parts = segments(e["path"])
             catch = parts and parts[-1].startswith("[...")
-            if catch and len(cand) >= len(parts) and segments_match(cand[:len(parts)-1], parts[:-1]):
+            if catch and len(cand) >= len(parts) and segments_match(cand[: len(parts) - 1], parts[:-1]):
                 matches.append((len(parts), e))
             elif segments_match(cand, parts):
                 matches.append((10000 + len(parts), e))
         if matches:
-            return max(matches, key=lambda pair: pair[0])[1]
+            return choose(matches)
     return None
 
 
@@ -97,7 +108,8 @@ def link_http(nodes: dict, edges: list, calls: list) -> None:
             continue
         service = c.get("service")
         candidates = [e for e in endpoints if e.get("repo") == c["destination"]] if c.get("destination") else endpoints
-        hit = find_endpoint(c["method"], urlsplit(url).path if host else url, candidates)
+        ambiguous = []
+        hit = find_endpoint(c["method"], urlsplit(url).path if host else url, candidates, ambiguous)
         if host or service or (not hit and (c.get("server") or (frontend and not endpoints))):
             if hit and (c.get("destination") or (nodes[c["source"]].get("repo") and hit.get("repo") != nodes[c["source"]]["repo"])):
                 edges.append({"source": c["source"], "target": hit["id"], "kind": "http", "line": c["line"]})
@@ -117,6 +129,8 @@ def link_http(nodes: dict, edges: list, calls: list) -> None:
         nodes.setdefault(
             mid, {"id": mid, "name": f"{c['method']} {shown}", "kind": "missing_endpoint", "lang": "http", "method": c["method"], "path": shown, "group": "missing", "file": None}
         )
+        if ambiguous:
+            nodes[mid]["candidates"] = ambiguous
         edges.append({"source": c["source"], "target": mid, "kind": "http", "line": c["line"]})
 
 

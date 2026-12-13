@@ -617,8 +617,11 @@
   $("#gauges").onclick = (e) => { const g = e.target.closest("[data-goto]"); if (g) goTab(g.dataset.goto, g.dataset.cat || null); };
 
   // ================================================================ left panel: one tab per question
+  const work = actionBoard(G, liveFindings, esc, renderList);
   const TABS = [
     ["brief", "Brief", (G.brief || []).length],
+    ...(G.actions ? [["work","Health",liveFindings.length]] : []),
+
     ...(G.diff ? [["impact", "Change", G.diff.changed.length, true]] : []),
     ["explore", "Explore", nodes.length],
     ["tests", "Tests", cov ? `${fmtPct(headCov())}%` : "–", cov && fmtPct(headCov()) < 60],
@@ -695,7 +698,8 @@
   }
   function renderList() {
     let html = "";
-    if (state.q && !["people", "brief"].includes(state.tab)) {
+    if (state.tab === "work") html = work(state.q || "");
+    else if (state.q && !["people", "brief"].includes(state.tab)) {
       const hits = nodes.filter(matches).sort((a, b) => a.name.toLowerCase().indexOf(state.q) - b.name.toLowerCase().indexOf(state.q) || b.degree - a.degree).slice(0, 80);
       html = group(`${hits.length >= 80 ? "first 80" : hits.length} matches`, hits, (n) => row(n, `<span>${n.layer + 1} ${esc(LAYERS[n.layer]?.name ?? "")}</span>`));
     } else if (state.tab === "brief") {
@@ -805,6 +809,11 @@
       const rt = G.runtime;
       html = "";
       if (rt) {
+        if (rt.live) html += `<div class="note">Live · up to five minutes of server spans${rt.truncated ? " · truncated" : ""}</div>`;
+        for (const [i, steps] of (rt.replay || []).entries()) {
+          html += `<details class="note"><summary>Failed trace ${i+1} · ${steps.length} observed calls</summary>` +
+            steps.filter(s=>byId.has(s.id)).map(s => row(byId.get(s.id), esc(s.ms)+" ms", 'data-dtab="load"', "+"+s.start+" ms · "+(s.error?"Failed ":"")+s.status)).join("") + "</details>";
+        }
         const routes = rt.routes.filter(r => byId.has(r.id));
         html += `<div class="note">Observed server requests · ${rt.skipped} records unmatched or invalid. Select an API to compare the model.</div>`;
         for (const failing of [true, false]) {
@@ -895,6 +904,13 @@
           ${card("Endpoints affected", eps.length, `${pages.length} screens`, "impact", { color: STATE.impacted })}</div>`
         + group("Changed · endpoints that depend on each", ch.sort((a, b) => (d.radius?.[b.id]?.endpoints || 0) - (d.radius?.[a.id]?.endpoints || 0)), (n) => row(n, `<span>${d.radius?.[n.id]?.endpoints ?? 0} ep</span>`))
         + group("Endpoints affected", eps) + group("Screens affected", pages);
+    }
+    if (state.tab === "brief" && G.mapping?.total) {
+      const m=G.mapping;
+      html += `<div class="grp">Caller coverage · static</div><div class="note">${m.linked} of ${m.total} APIs with an inferred client · ${m.inferred.length} generic dispatchers. Runtime calls are counted separately in Activity.</div>`;
+      for (const [title,ids] of [["Ambiguous",m.ambiguous],["Missing",m.missing]]) {
+        if (ids.length) html += `<details><summary>${title} · ${ids.length}</summary>` + ids.filter(id=>byId.has(id)).map(id=>row(byId.get(id))).join("") + "</details>";
+      }
     }
     $("#list").innerHTML = html || `<div class="note">Nothing here.</div>`;
   }
@@ -1266,6 +1282,7 @@
   };
   const PROFILES = Object.fromEntries([...new Set([...Object.keys(DEFAULT_PROFILES), ...Object.keys(G.config?.capacity?.profiles || {})])]
     .map((k) => [k, { ...DEFAULT_PROFILES.prod, ...DEFAULT_PROFILES[k], ...(G.config?.capacity?.profiles?.[k] || {}) }]));
+  const originalProfiles = JSON.stringify(PROFILES);
   const PARAMS = [["cores", "CPU cores"], ["workers", "worker processes"], ["threads", "threads / worker"], ["dbPool", "DB connections"],
     ["dbMs", "ms per DB query"], ["externalMs", "ms per outside call"], ["itemsPerList", "items per list"], ["timeoutMs", "timeout ms"]];
   const sim = { profile: PROFILES.prod ? "prod" : Object.keys(PROFILES)[0], rps: 50, run: null };
@@ -1322,27 +1339,33 @@
     if (m.bottleneck === "workers" && c.ext.length) return c.ext[0];
     return c.handler;
   }
+  function loadAt(m,p,rps) {
+    const points = G.calibration?.[state.sel]?.[sim.profile];
+    const base = at(m,p,rps);
+    if (!points || JSON.stringify(p)!==JSON.stringify(JSON.parse(originalProfiles)[sim.profile])) return base;
+    return {...base,...calibrated(points,rps)};
+  }
   function htop(p, m, rps, live) {
-    const s = at(m, p, rps);
+    const s = loadAt(m, p, rps);
     const jitter = (v) => Math.max(0, Math.min(100, v + (live ? (Math.random() - 0.5) * 10 : 0)));
     const bar = (label, v, color) => { const w = 28, f = Math.round((w * v) / 100);
       return `<div class="hb"><span>${label}</span><span class="tr">[<b style="color:${color}">${"|".repeat(f)}</b>${" ".repeat(w - f)}]</span><span>${v.toFixed(0).padStart(3)}%</span></div>`; };
     const col = (v) => (v > 90 ? STATE.high : v > 65 ? STATE.medium : STATE.ok);
-    const cores = Array.from({ length: Math.min(p.cores, 8) }, (_, i) => { const v = jitter(s.cpuPct); return bar(`CPU${i}`, v, col(v)); }).join("");
+    const cores = Array.from({ length: Math.min(Math.ceil(p.cores), 8) }, (_, i) => { const v = jitter(s.cpuPct); return bar(`CPU${i}`, v, col(v)); }).join("");
     const r = sim.run;
     return `<div class="htop">${cores}${bar("DB  ", jitter(s.dbPct), col(s.dbPct))}
       <div class="hs"><span>req/s <b>${fmtN(rps)}</b></span><span>load <b style="color:${col(s.u * 100)}">${(s.u * 100).toFixed(0)}%</b></span><span>p95 <b style="color:${s.p95 > 1000 ? STATE.high : "inherit"}">${fmtMs(s.p95)}</b></span><span>errors <b style="color:${s.fail ? STATE.high : STATE.ok}">${(s.fail * 100).toFixed(s.fail && s.fail < 0.1 ? 1 : 0)}%</b></span></div>
-      ${r ? `<div class="hs"><span>sent <b>${r.sent.toLocaleString()}</b></span><span>ok <b style="color:${STATE.ok}">${r.ok.toLocaleString()}</b></span><span>500 / timeout <b style="color:${r.failed ? STATE.high : "inherit"}">${r.failed.toLocaleString()}</b></span><span>${r.t.toFixed(0)}s / 10s</span></div>` : ""}</div>`;
+      ${r ? `<div class="hs"><span>sent <b>${r.sent.toLocaleString()}</b></span><span>ok <b style="color:${STATE.ok}">${r.ok.toLocaleString()}</b></span><span>failed <b style="color:${r.failed ? STATE.high : "inherit"}">${r.failed.toLocaleString()}</b></span><span>${r.t.toFixed(0)}s / 10s</span></div>` : ""}</div>`;
   }
   function loadBody(n) {
-    const p = PROFILES[sim.profile], c = costOf(n.id), m = model(c, p), s = at(m, p, sim.rps);
+    const p = PROFILES[sim.profile], c = costOf(n.id), m = model(c, p), s = loadAt(m, p, sim.rps);
     const fixes = [
       c.loops.length && { what: `Fetch the list in one query instead of once per item (${c.loops.length} place${c.loops.length > 1 ? "s" : ""})`, cap: model(c, p, { fixLoops: true }).cap },
       c.ext.length && { what: `Move the call to ${c.ext.map((x) => x.name).join(", ")} into a background job`, cap: model(c, p, { asyncExt: true }).cap },
       { what: `Double the server: ${p.cores * 2} cores, ${p.workers * 2} workers, ${p.dbPool * 2} DB connections`, cap: model(c, { ...p, cores: p.cores * 2, workers: p.workers * 2, dbPool: p.dbPool * 2 }).cap },
       (c.loops.length || c.ext.length) && { what: "Both code fixes together", cap: model(c, p, { fixLoops: true, asyncExt: true }).cap },
     ].filter(Boolean).sort((a, b) => b.cap - a.cap);
-    const verdict = s.fail > 0 ? `<b style="color:${STATE.high}">${Math.round(s.fail * 100)}% of requests fail</b> with a 500 or a timeout, because ${WHY[m.bottleneck](c, m, p)}.`
+    const verdict = s.source ? `<b>${s.source}</b> p95 ${fmtMs(s.p95)} · ${(100*s.fail).toFixed(2)}% failures. CPU, bottlenecks and upgrades remain estimates.` : s.fail > 0 ? `<b style="color:${STATE.high}">${Math.round(s.fail * 100)}% of requests fail</b> with a 500 or a timeout, because ${WHY[m.bottleneck](c, m, p)}.`
       : s.u > 0.7 ? `<b style="color:${STATE.medium}">It still works but slows down</b> (p95 ${fmtMs(s.p95)}): ${WHY[m.bottleneck](c, m, p)}.`
       : `<b style="color:${STATE.ok}">It copes comfortably.</b> One request takes about ${fmtMs(m.lat)}.`;
     const observed = G.runtime?.routes.find(r => r.id === n.id);
@@ -1353,12 +1376,15 @@
       comparison = `<div class="callout"><b>Observed · ${observed.count} requests</b><br>p95 ${observed.p95} ms · ${observed.failed} errors (including client errors)
        <br>${expected ? "Model at "+rate.toFixed(2)+" req/s · p95 "+fmtMs(expected.p95)+" · "+(expected.fail*100).toFixed(1)+"% overload failures" : "Add --window-seconds for a rate comparison"}</div>`;
     }
+    const points = G.calibration?.[n.id]?.[sim.profile];
+    if (points) comparison += `<div class="callout"><b>Load calibration · ${points.length} samples</b><br>${fmtN(points[0].rps)}–${fmtN(points.at(-1).rps)} req/s · ${s.source || "Static estimate outside range or profile changed"}<details><summary>Check model against measurements</summary>${points.map(x=>`<p>${fmtN(x.rps)} req/s · p95 ${fmtMs(x.p95)} measured / ${fmtMs(at(m,p,x.rps).p95)} estimated · ${(x.fail*100).toFixed(2)}% failed</p>`).join("")}</details></div>`;
+    if (p.replicas) comparison += `<div class="note">${p.replicas} replicas · ${p.cores} total cores · memory limit per replica ${esc(p.memoryLimit || "unknown")} · workers inferred</div>`;
     return comparison + `<div class="bento" style="padding:0 0 10px">
-        <div class="card mint"><div class="cl">Breaks at about (requests / second)</div><div>${pixels(fmtN(m.cap), "#0b1a14")}<div class="cs">≈ ${fmtN(m.cap * 5)} people active at once*</div></div></div>
+        <div class="card mint"><div class="cl">Static capacity estimate (req/s)</div><div>${pixels(fmtN(m.cap), "#0b1a14")}<div class="cs">≈ ${fmtN(m.cap * 5)} people active at once*</div></div></div>
         <div class="card"><div class="cl">First thing to give out</div><div><div style="font:600 18px var(--mono);color:${STATE.medium};margin-top:10px">${m.bottleneck === "database" ? "Database" : m.bottleneck === "cpu" ? "CPU" : "Worker threads"}</div><div class="cs">${m.q} DB queries · ${c.ext.length} outside call${c.ext.length === 1 ? "" : "s"} per request</div></div></div>
       </div>
-      <div class="seg" style="margin:0 0 10px">${Object.keys(PROFILES).map((k) => `<button data-profile="${k}" class="${sim.profile === k ? "on" : ""}">${esc(k)} server</button>`).join("")}</div>
-      <div class="simrow"><span>Traffic</span><input type="range" id="rps" min="0" max="5" step="0.01" value="${Math.log10(sim.rps)}"><b>${fmtN(sim.rps)} req/s</b></div>
+      <div class="seg" style="margin:0 0 10px">${Object.keys(PROFILES).map((k) => `<button data-profile="${esc(k)}" class="${sim.profile === k ? "on" : ""}">${esc(k)} server</button>`).join("")}</div>
+      <div class="simrow"><span>Traffic</span><input type="range" id="rps" min="0" max="6" step="0.01" value="${Math.log10(sim.rps)}"><b>${fmtN(sim.rps)} req/s</b></div>
       <div class="plain" style="margin:8px 0 10px">At <b>${fmtN(sim.rps)} requests a second</b> on the ${esc(sim.profile)} server: ${verdict}</div>
       <div id="simlive">${htop(p, m, sim.rps, !!sim.run)}</div>
       <div class="actions"><button class="btn ${sim.run ? "on" : ""}" data-sim="run">${sim.run ? "❚❚ Stop" : "▶ Send traffic for 10 s"}</button><button class="btn" data-sim="find">⌖ Find breaking point</button></div>
@@ -1371,7 +1397,7 @@
   function stopSim() { if (sim.run) { clearInterval(sim.run.timer); sim.run = null; state.simChip = null; refresh(); } }
   function runSim(n) {
     stopSim();
-    const p = PROFILES[sim.profile], c = costOf(n.id), m = model(c, p), s = at(m, p, sim.rps);
+    const p = PROFILES[sim.profile], c = costOf(n.id), m = model(c, p), s = loadAt(m, p, sim.rps);
     const target = bottleneckNode(c, m);
     const flowLinks = [...(state.flow?.links || [])];
     sim.run = { sent: 0, ok: 0, failed: 0, t: 0 };
@@ -1669,6 +1695,17 @@
         const r = await fetch("live.json", { cache: "no-store" });
         if (r.ok) {
           const live = await r.json();
+          if (G.runtime?.live) {
+            const updates = await fetch("activity.json", {cache:"no-store"});
+            if (updates.ok) {
+              G.runtime = await updates.json();
+              const badge = $('#tabs [data-tab="evidence"] .n');
+              if (badge) badge.textContent=G.runtime.routes.length;
+              if (state.tab==="work" && !$("#list").contains(document.activeElement)) renderList();
+              if (state.tab === "evidence" && !$("#list details[open]")) renderList();
+              if (state.dtab === "load" && state.sel && !sim.run && !$("#right").contains(document.activeElement)) renderDetail();
+            }
+          }
           if (version === null) {
             version = live.v;
             $("#meta").insertAdjacentHTML("afterend", `<span class="live" title="keel watch: the map updates when you save a file">● live</span>`);
