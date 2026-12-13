@@ -21,3 +21,6 @@ maps/
 # local
 .DS_Store
 .claude/settings.local.json
+
+# hosting tool state
+.vercel
