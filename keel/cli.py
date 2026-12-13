@@ -9,22 +9,36 @@ keel install-skill <repo> [--hook]
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
 from pathlib import Path
 
-from . import __version__, baseline, compare, git, pipeline, report, site, skill, terminal
+from . import __version__, baseline, compare, git, pipeline, report, sarif, site, skill, terminal
 
 
 def cmd_analyze(args) -> None:
+    if args.no_cache:
+        os.environ["KEEL_NO_CACHE"] = "1"
     g = pipeline.build(args.repo, args.base, args.head, args.coverage, local_paths=not args.portable, repos=args.repos)
     out = args.out or (args.repo / ".keel")
     site.write(g, out)
     md = report.render(g)
     if args.report:
         args.report.write_text(md)
+    if args.sarif:
+        args.sarif.write_text(json.dumps(sarif.render(g), indent=1))
     if not args.quiet:
         print(md)
     print(f"\n→ open {(out / 'index.html').resolve()}")
+    failing = sarif.gate(g, args.fail_on)
+    if failing:
+        scope = "new in this change" if g.get("diff") else "in the code"
+        print(f"\nkeel: {len(failing)} finding(s) at or above {args.fail_on} {scope}:", file=sys.stderr)
+        for f in failing[:20]:
+            print(f"  {f['severity']:6} {f['file'] or ''}:{f.get('line') or ''}  {f['title'].replace('`', '')}", file=sys.stderr)
+        if not args.serve:
+            sys.exit(1)
     if args.serve:
         site.serve(out, args.port)
 
@@ -91,6 +105,9 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--head", help="git ref to map instead of the working tree (with --base: a commit range)")
     a.add_argument("--coverage", type=Path, help="coverage.py JSON, Istanbul JSON or LCOV, for measured line coverage")
     a.add_argument("--report", type=Path, help="also write the Markdown report to this file")
+    a.add_argument("--no-cache", action="store_true", help="analyze from scratch; do not read or write the cache (~/.cache/keel)")
+    a.add_argument("--sarif", type=Path, help="also write findings as SARIF 2.1.0 (GitHub code scanning and other CI tools)")
+    a.add_argument("--fail-on", choices=["high", "medium", "low"], help="exit with code 1 when a finding at or above this severity exists (with --base: only new ones)")
     a.add_argument("--portable", action="store_true", help="leave the absolute repo path out of the output (for sharing)")
     a.add_argument("--quiet", "-q", action="store_true", help="do not print the report")
     a.add_argument("--serve", action="store_true", help="serve the viewer locally and open it")

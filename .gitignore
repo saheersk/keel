@@ -28,3 +28,6 @@ maps/
 # landing page live maps, rebuilt by site/build.sh
 site/demo/
 site/keel-map/
+
+# benchmark clones
+bench/.repos/

@@ -2,21 +2,34 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import brief, config, coverage, diff, findings, git, graph
+from . import brief, cache, config, coverage, diff, findings, git, graph
 from .analyzers import analyze_tree, combine
 
 
 def analyze_ref(repo: Path, ref: str | None, defer=False) -> dict:
     """Analyze the working tree (ref=None) or a git ref."""
+    key = cache.ref_key(repo, ref) if ref else cache.tree_key(repo)
+    if key:
+        key += ":deferred" if defer else ""
+    key = key and hashlib.sha1(key.encode()).hexdigest()
+    raw = cache.get(key)
+    if raw is not None:
+        return raw
     if not ref:
-        return analyze_tree(repo, defer=defer)
-    with tempfile.TemporaryDirectory(prefix="keel-") as tmp:
-        git.extract_ref(repo, ref, Path(tmp))
-        return analyze_tree(Path(tmp), defer=defer)
+        result = analyze_tree(repo, defer=defer)
+    else:
+        with tempfile.TemporaryDirectory(prefix="keel-") as tmp:
+            git.extract_ref(repo, ref, Path(tmp))
+            result = analyze_tree(Path(tmp), defer=defer)
+    # later steps (corrections, diff, findings) change the analysis in place: store a clean copy
+    cache.put(key, copy.deepcopy(result))
+    return result
 
 
 def build(repo: Path, base: str | None = None, head: str | None = None, measured: Path | None = None, local_paths: bool = True, repos=()) -> dict:
@@ -56,7 +69,7 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
     nodes, edges = cur["nodes"], cur["edges"]
     for root in roots:
         prefix = root.name + "/" if len(roots) > 1 else ""
-        git.annotate_owners(nodes, {prefix + k: v for k, v in git.ownership(root).items()})
+        git.annotate_owners(nodes, {prefix + k: v for k, v in _ownership(root).items()})
     graph.set_degrees(nodes, edges)
     cov = coverage.compute(nodes, edges, measured)
     found = _findings(cur, cfg)
@@ -93,6 +106,19 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
     }
     g["brief"] = brief.build(g)
     return g
+
+
+def _ownership(root: Path) -> dict:
+    """git history per file, cached by the commit it was read at (history below a commit never changes)."""
+    head = git.run(root, "rev-parse", "HEAD")
+    key = head and hashlib.sha1(f"owners:{root}:{head}:{cache._code_stamp()}".encode()).hexdigest()
+    got = cache.get(key)
+    if got is not None:
+        return got
+    own = git.ownership(root)
+    out = {f: {**v, "authors": dict(v["authors"])} for f, v in own.items()}
+    cache.put(key, out)
+    return out
 
 
 def _findings(analysis: dict, cfg: dict) -> list:

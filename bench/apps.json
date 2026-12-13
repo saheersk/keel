@@ -1,0 +1,173 @@
+{
+  "about": "Real open-source apps at fixed commits, with an answer key. `must_find`: real problems keel has to report. `false_alarms`: things keel once reported wrongly and must not report again. `map`: parts the map has to show. Juice Shop marks its own vulnerable lines with `vuln-code-snippet vuln-line`; run.py also reports how many of those keel lands on. `reviewed`: other findings a person checked and agreed with.",
+  "apps": {
+    "juice-shop": {
+      "url": "https://github.com/juice-shop/juice-shop.git",
+      "commit": "9fdb1f8f09d13bf12b18219ace3d8f7c3d77222f",
+      "markers": true,
+      "must_find": [
+        {
+          "rule": "security.sql-injection",
+          "file": "routes/login.ts",
+          "line": 34,
+          "why": "loginAdminChallenge (marked)"
+        },
+        {
+          "rule": "security.sql-injection",
+          "file": "routes/search.ts",
+          "line": 23,
+          "why": "unionSqlInjectionChallenge (marked)"
+        },
+        {
+          "rule": "security.nosql-operator-injection",
+          "file": "routes/updateProductReviews.ts",
+          "line": 18,
+          "why": "noSqlReviewsChallenge (marked)"
+        },
+        {
+          "rule": "security.write-without-role",
+          "file": "server.ts",
+          "line": 400,
+          "why": "changeProductChallenge (marked)"
+        },
+        {
+          "rule": "security.ssrf",
+          "file": "routes/profileImageUrlUpload.ts",
+          "line": 24,
+          "why": "ssrfChallenge: fetch(req.body.imageUrl)"
+        },
+        {
+          "rule": "security.eval",
+          "file": "routes/trackOrder.ts",
+          "line": 18,
+          "why": "noSqlCommandChallenge: $where built from req.params"
+        },
+        {
+          "rule": "security.nosql-operator-injection",
+          "file": "routes/likeProductReviews.ts",
+          "line": 25,
+          "why": "findOne({ _id: req.body.id })"
+        }
+      ],
+      "false_alarms": [
+        {
+          "rule": "security.nosql-operator-injection",
+          "file": "routes/profileImageUrlUpload.ts",
+          "why": "Sequelize instance user.update({ profileImage })"
+        },
+        {
+          "rule": "security.nosql-operator-injection",
+          "file": "routes/updateUserProfile.ts",
+          "why": "Sequelize instance user.update({ username })"
+        },
+        {
+          "rule": "security.path-traversal",
+          "file": "routes/profileImageUrlUpload.ts",
+          "why": "extension comes from an allow-list"
+        },
+        {
+          "rule": "security.nosql-operator-injection",
+          "file": "routes/login.ts",
+          "why": "Sequelize, not Mongo"
+        },
+        {
+          "rule": "security.sql-injection",
+          "file": "data/static/codefixes/",
+          "why": "sample snippets, not live code"
+        },
+        {
+          "rule": "security.hardcoded-secret",
+          "file": "test/",
+          "severity": "high",
+          "why": "a test account password is not a production secret"
+        }
+      ],
+      "map": {
+        "tables_at_least": 20
+      },
+      "reviewed": [
+        {
+          "rule": "security.path-traversal",
+          "file": "routes/vulnCodeFixes.ts",
+          "why": "req.body.key joined into a file path (suffix limits it to .info.yml files)"
+        },
+        {
+          "rule": "security.path-traversal",
+          "file": "routes/vulnCodeSnippet.ts",
+          "why": "same, in the snippet route"
+        }
+      ]
+    },
+    "robot-shop": {
+      "url": "https://github.com/instana/robot-shop.git",
+      "commit": "55292e2199f2fb00a165b1f7d3045fe7f8922038",
+      "must_find": [
+        {
+          "rule": "security.nosql-operator-injection",
+          "file": "user/server.js",
+          "line": 124,
+          "why": "login: findOne({ name: req.body.name })"
+        },
+        {
+          "rule": "security.nosql-operator-injection",
+          "file": "user/server.js",
+          "line": 155,
+          "why": "register: findOne({ name: req.body.name })"
+        }
+      ],
+      "false_alarms": [
+        {
+          "rule": "security.ssrf",
+          "file": "cart/server.js",
+          "why": "'http://' + catalogueHost + ':8080/product/' + sku: host fixed"
+        },
+        {
+          "rule": "security.ssrf",
+          "file": "payment/payment.py",
+          "why": "'http://{user}:8080/check/{id}'.format(...): host fixed"
+        }
+      ],
+      "map": {
+        "tables": [
+          "Redis",
+          "products",
+          "users",
+          "orders"
+        ],
+        "jobs": [
+          "job: orders"
+        ],
+        "http": [
+          [
+            "getProduct",
+            "GET /product/:sku"
+          ],
+          [
+            "pay",
+            "GET /check/:id"
+          ],
+          [
+            "pay",
+            "POST /order/:id"
+          ],
+          [
+            "pay",
+            "DELETE /cart/:id"
+          ]
+        ]
+      },
+      "reviewed": [
+        {
+          "rule": "security.no-auth-check",
+          "file": "cart/server.js",
+          "why": "the demo's cart API has no sign-in"
+        },
+        {
+          "rule": "security.no-auth-check",
+          "file": "user/server.js",
+          "why": "the demo's user API has no sign-in"
+        }
+      ]
+    }
+  }
+}

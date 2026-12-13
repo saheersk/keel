@@ -85,9 +85,21 @@ Each endpoint also has a **Load** tab: an estimate of the requests per second wh
 
 `keel install-skill <repo> --hook` adds a post-commit hook that prints this after every commit. It never blocks a commit.
 
+## In CI
+
+```bash
+keel analyze . --base origin/main --fail-on high --sarif keel.sarif --quiet
+```
+
+- `--fail-on high|medium|low` exits with code 1 when a finding at or above that level exists. With `--base` only **new** findings count, so problems already on main do not block every pull request. Name-only guesses never fail a build.
+- `--sarif` writes SARIF 2.1.0 for GitHub code scanning (`github/codeql-action/upload-sarif`), GitLab and Azure DevOps.
+- Re-runs are fast: keel caches each analysis outside the repository (`~/.cache/keel`, or `$KEEL_CACHE`). A git ref is cached by its commit, so the `--base` branch is analyzed once; unchanged code is read from the cache in a fraction of a second. `--no-cache` (or `KEEL_NO_CACHE=1`) starts from scratch.
+
 ## Correcting the map: `keel.json`
 
 The map is computed from code, so it can be wrong about dynamic calls or framework tricks. Fix it in `keel.json` at the repo root, never by changing code. The keys are `publicEndpoints`, `ignore`, `entrypoints`, `edges.add/remove`, `exclude`, `rules`, `customRules`, `notes`, `watch`, `ui` and `capacity`; [keel/config.py](keel/config.py) documents each one. The Claude Code skill follows the same rule.
+
+Folders that hold code the product never runs are skipped by default: `fixtures`, `__fixtures__`, `__mocks__`, `testdata`, `samples`, `snippets`, `codefixes`, plus build output and `node_modules`. Leave other folders out with `"exclude": ["path/"]`.
 
 ## Languages today
 
@@ -110,6 +122,15 @@ pytest            # unit + end-to-end tests over tests/fixtures/sample_app
 ruff check .
 keel analyze . --serve    # keel maps itself
 ```
+
+### Benchmark on real apps
+
+```bash
+python bench/run.py          # clones OWASP Juice Shop and Instana Robot Shop at pinned commits, maps them, scores keel
+python bench/run.py --check  # exit 1 on a missed real problem, a returning false alarm or a missing map part (runs in CI)
+```
+
+The answer key is [bench/apps.json](bench/apps.json): problems keel must find, false alarms it must not repeat, and parts the map must show. Juice Shop marks its own vulnerable lines in the source, and the run reports how many of those keel lands on.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [ROADMAP.md](ROADMAP.md).
 

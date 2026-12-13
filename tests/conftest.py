@@ -64,3 +64,10 @@ def built(sample_repo) -> dict:
     """The full pipeline over the last commit of the sample repository."""
     from keel import pipeline
     return pipeline.build(sample_repo, "HEAD~1", "HEAD")
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _private_cache(tmp_path_factory):
+    """Tests use their own cache folder, never the user's ~/.cache/keel."""
+    import os
+    os.environ["KEEL_CACHE"] = str(tmp_path_factory.mktemp("keel-cache"))
