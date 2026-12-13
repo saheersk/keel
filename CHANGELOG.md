@@ -1,5 +1,12 @@
 # Keel releases
 
+## v1.6.0
+
+- Import OTLP JSON server spans and JSONL requests. Group errors by route and status, refresh watched files, and compare measured p95 with a load estimate.
+- Review architecture history across Git refs. Compare monthly upgrade costs using supplied prices.
+- Link Next.js API handlers, including generic Pages Router dispatchers. Improve local service matching.
+- Exercise all views and contributor cards with a dense browser fixture and screenshot artifacts. Run a bounded loopback benchmark for the comparison workflow.
+
 ## v1.5.0
 
 - Filter the People cards by ownership, touched code, issue severity and untested API. Use readable System zoom, scrolling and focused connections.
