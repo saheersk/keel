@@ -21,6 +21,13 @@ def node_binary() -> str | None:
     """KEEL_NODE, else node on PATH, else the newest nvm install (non-interactive shells often miss nvm)."""
     if os.environ.get("KEEL_NODE"):
         return os.environ["KEEL_NODE"]
+    if SCRIPT.with_suffix(".cjs").exists():
+        from importlib.metadata import distribution
+
+        runtime = distribution("nodejs-wheel-binaries")
+        binary = runtime.locate_file("nodejs_wheel/" + ("node.exe" if os.name == "nt" else "bin/node"))
+        if binary.is_file():
+            return str(binary)
     found = shutil.which("node")
     if found:
         return found

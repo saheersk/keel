@@ -11,6 +11,8 @@ from . import config, git
 
 HOME = Path(__file__).resolve().parent.parent
 TEMPLATE = HOME / "skill" / "SKILL.md"
+if Path(__file__).with_name("SKILL.md").is_file():
+    TEMPLATE = Path(__file__).with_name("SKILL.md")
 HOOK_MARK = "# keel post-commit"
 
 
