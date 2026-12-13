@@ -308,7 +308,8 @@
   <section id="start">
     <div class="sh"><i>04</i><h2>Get started</h2></div>
     <p class="sub">Two minutes. Needs Python 3.10+, Node 18+ and git.</p>
-<pre class="code hud">pip install https://github.com/saheersk/keel/releases/download/v2.2.0/keel_code_map-2.2.0-py3-none-any.whl
+<pre class="code hud">brew install pipx && pipx ensurepath                  <i># once; or python3 -m pip install --user pipx</i>
+pipx install https://github.com/saheersk/keel/releases/download/v2.2.0/keel_code_map-2.2.0-py3-none-any.whl
 
 keel analyze /path/to/your/repo --serve        <i># open the map in your browser</i>
 keel watch /path/to/your/repo                  <i># live map that updates on every save</i>
