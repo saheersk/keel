@@ -32,12 +32,17 @@ def has_literal(path: str) -> bool:
     return any("{}" not in s and s != "api" for s in segments(path))
 
 
-def find_endpoint(method: str, path: str, endpoints: list, ambiguous=None) -> dict | None:
+def find_endpoint(method: str, path: str, endpoints: list, ambiguous=None, runs=None) -> dict | None:
+    """`runs`: endpoint id -> the code it runs. Candidates that all run the same code are one route
+    mounted by several server files (I28), not a real ambiguity."""
+
     def choose(scored):
         top = max(score for score, _ in scored)
         best = {ep["id"]: ep for score, ep in scored if score == top}
         if len(best) == 1:
             return next(iter(best.values()))
+        if runs and len({runs.get(i) for i in best}) == 1 and None not in {runs.get(i) for i in best}:
+            return best[min(best, key=lambda i: ("@" in i, i))]  # the plain id, without the "@server" suffix
         if ambiguous is not None:
             ambiguous.extend(best)
         return None
@@ -79,10 +84,30 @@ def _service_of(e: dict) -> str:
     return f.split("/")[0].lower() if "/" in f else ""
 
 
+def served_by(nodes: dict, edges: list) -> dict:
+    """endpoint id -> the handler it runs. The same method and path running the same handler from several
+    server files is one route: the plain endpoint gets `servedBy`, the list of those server files."""
+    runs = {e["source"]: e["target"] for e in edges if e["kind"] == "handles" and e["source"] in nodes}
+    groups: dict = {}
+    for n in nodes.values():
+        if n["kind"] == "endpoint" and n["id"] in runs:
+            groups.setdefault((n.get("method"), n.get("path"), runs[n["id"]]), []).append(n)
+    for group in groups.values():
+        servers = sorted({n["server"] for n in group if n.get("server")})
+        if len(group) > 1 and len(servers) > 1:
+            main = min(group, key=lambda n: ("@" in n["id"], n["id"]))
+            main["servedBy"] = servers
+            for n in group:
+                if n is not main:
+                    n["sameAs"] = main["id"]
+    return runs
+
+
 def link_http(nodes: dict, edges: list, calls: list) -> None:
     """Add an `http` edge per frontend call; a call with no matching endpoint gets a `missing_endpoint` node."""
     endpoints = [n for n in nodes.values() if n["kind"] == "endpoint"]
     frontend = any(n["kind"] in ("page", "component") for n in nodes.values())
+    runs = served_by(nodes, edges)
     hosts = {"api.stripe.com": "Stripe", "api.openai.com": "OpenAI", "graph.facebook.com": "Facebook / Meta"}
     for c in calls:
         url = c["path"]
@@ -91,14 +116,14 @@ def link_http(nodes: dict, edges: list, calls: list) -> None:
         except ValueError:
             continue
         if (host or c.get("serviceHost")) in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}:
-            local = find_endpoint(c["method"], urlsplit(url).path, endpoints)
+            local = find_endpoint(c["method"], urlsplit(url).path, endpoints, runs=runs)
             if local:
                 edges.append({"source": c["source"], "target": local["id"], "kind": "http", "line": c["line"]})
             continue
         if c.get("serviceHost"):  # another service, named by its host (http://catalogue:8080/...)
             h = c["serviceHost"].lower()
             mine = [e for e in endpoints if _service_of(e) == h]
-            hit = find_endpoint(c["method"], url, mine) if mine else None
+            hit = find_endpoint(c["method"], url, mine, runs=runs) if mine else None
             if hit:
                 edges.append({"source": c["source"], "target": hit["id"], "kind": "http", "line": c["line"]})
                 continue
@@ -109,7 +134,7 @@ def link_http(nodes: dict, edges: list, calls: list) -> None:
         service = c.get("service")
         candidates = [e for e in endpoints if e.get("repo") == c["destination"]] if c.get("destination") else endpoints
         ambiguous = []
-        hit = find_endpoint(c["method"], urlsplit(url).path if host else url, candidates, ambiguous)
+        hit = find_endpoint(c["method"], urlsplit(url).path if host else url, candidates, ambiguous, runs)
         if host or service or (not hit and (c.get("server") or (frontend and not endpoints))):
             if hit and (c.get("destination") or (nodes[c["source"]].get("repo") and hit.get("repo") != nodes[c["source"]]["repo"])):
                 edges.append({"source": c["source"], "target": hit["id"], "kind": "http", "line": c["line"]})
@@ -137,13 +162,14 @@ def link_http(nodes: dict, edges: list, calls: list) -> None:
 def link_tests(nodes: dict, edges: list, tests: list) -> None:
     """Add test nodes, with `tests` edges to the endpoints they request and the functions they call."""
     endpoints = [n for n in nodes.values() if n["kind"] == "endpoint"]
+    runs = {e["source"]: e["target"] for e in edges if e["kind"] == "handles"}
     for t in tests:
         t = dict(t)
         http, calls = t.pop("http"), t.pop("calls")
         nodes[t["id"]] = t
         hit: dict = {}
         for c in http:
-            ep = find_endpoint(c["method"], c["path"], endpoints)
+            ep = find_endpoint(c["method"], c["path"], endpoints, runs=runs)
             if ep and ep["id"] not in hit:
                 hit[ep["id"]] = c["line"]
         t["endpointsHit"] = len(hit)

@@ -29,6 +29,15 @@ AUTH_HINT = re.compile(r"(auth|identity|current_user|ctx|require|session|token|l
 DB_CALLS = {"execute", "get", "scalar", "scalars", "scalar_one", "scalar_one_or_none", "query", "first", "all", "one"}
 NOISE_WRITES = {"audit_log", "activity", "sessions"}  # bookkeeping that reads also do
 # open on purpose in almost every web app: not flagged as "missing sign-in"
+IN_CODE_AUTH = re.compile(r"\b(getServerSession|getSession|getServerAuthSession|auth|currentUser|getCurrentUser|getUser|requireUser|requireAuth|getToken|verifyToken|validateSession|getUserFromSession|getAuth|withAuth|ensureSession)\s*\(")
+DENY = re.compile(r"\b(401|403)\b|Unauthori[sz]ed|UNAUTHORI[SZ]ED|Forbidden|FORBIDDEN|Not authenticated|redirect\(\s*['\"`]/(login|auth|signin|sign-in)")
+
+
+def _checks_sign_in(handler) -> bool:
+    code = review.strip_comments(handler.get("code") or "")
+    return bool(IN_CODE_AUTH.search(code) and DENY.search(code))
+
+
 NEST_AUTH = re.compile(r"auth|jwt|session|login|bearer|token|api.?key|passport|clerk|firebase|cognito|supabase|permission|roles?\b|Roles\(", re.I)
 DEFAULT_PUBLIC = re.compile(r"/(health|healthz|status|ping|ready|live|version|csrf|login|logout|signup|register|password|reset|forgot|verify|oauth|callback|webhooks?)(/|$)", re.I)
 DEV_PATH = re.compile(r"(^|/)(scripts?|seeds?|fixtures|tools|dev|examples?|benchmarks?|migrations)(/|$)|(^|/)(dev|seed)[-_][^/]*$", re.I)
@@ -180,6 +189,11 @@ def _endpoint_rules(n, nodes, out, public, cfg, custom):
         has_auth = any(NEST_AUTH.search(g) and not re.search(r"optional|maybe|anonymous", g, re.I) for g in n.get("guards", []))
     else:
         has_auth = has_auth or any(AUTH_HINT.search(g) for g in n.get("guards", []))
+    if not has_auth and n.get("framework") != "express" and _checks_sign_in(handler):
+        # the handler checks for itself: a session or user lookup, and a 401/403 when there is none
+        # (Next.js route handlers often do; the session helper may live in another workspace package)
+        has_auth = True
+        n["authVia"] = "inside the handler"
     has_auth = review.access(n, cfg.get("auth", {}), has_auth)
     flow = _closure(n["id"], out, {"handles", "depends", "calls", "reads", "writes"})
     writes = sorted({nodes[e["target"]]["name"] for x in flow | {handler["id"]} for e in out[x] if e["kind"] == "writes"})
