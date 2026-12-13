@@ -641,6 +641,7 @@
     ["tests", "Tests", cov ? `${fmtPct(headCov())}%` : "–", cov && fmtPct(headCov()) < 60],
     ["issues", "Issues", liveFindings.length, liveFindings.some((f) => f.severity === "high")],
     ["people", "People", authors.length],
+    ...(G.runtime || G.history ? [["evidence", "Activity", G.runtime?.routes.length ?? G.history.length]] : []),
     ...(G.compare ? [["compare", "Compare", G.compare.envs.reduce((a, e) => a + e.new.length, 0) ? "new" : "", G.compare.envs.some((e) => e.new.some((f) => f.severity === "high"))]] : []),
   ].filter(([k]) => !(UI.hideTabs || []).includes(k))
    .sort((a, b) => (UI.tabOrder ? (UI.tabOrder.indexOf(a[0]) + 1 || 99) - (UI.tabOrder.indexOf(b[0]) + 1 || 99) : 0));
@@ -817,6 +818,27 @@
         + (pick.endpointsAdded.length || pick.endpointsRemoved.length ? `<div class="grp">Endpoints in ${esc(pick.name)} · +${pick.endpointsAdded.length} −${pick.endpointsRemoved.length}</div>`
           + pick.endpointsAdded.slice(0, 30).map((n) => `<div class="row k"><span class="dot" style="color:${STATE.ok}">+</span><span class="nm">${esc(n)}</span></div>`).join("")
           + pick.endpointsRemoved.slice(0, 30).map((n) => `<div class="row k"><span class="dot" style="color:${SEV.high}">−</span><span class="nm">${esc(n)}</span></div>`).join("") : "");
+    } else if (state.tab === "evidence") {
+      const rt = G.runtime;
+      html = "";
+      if (rt) {
+        const routes = rt.routes.filter(r => byId.has(r.id));
+        html += `<div class="note">Observed server requests · ${rt.skipped} records unmatched or invalid. Select an API to compare the model.</div>`;
+        for (const failing of [true, false]) {
+          html += `<div class="grp">${failing ? "Failures grouped by route and status" : "Other traffic"}</div>`;
+          for (const r of routes.filter(r => Boolean(r.failed) === failing)) {
+            const summary = Object.entries(r.errors).map(([status, count]) => status+" × "+count).join(", ");
+            html += row(byId.get(r.id), esc(r.p95)+" ms p95", 'data-dtab="load"', r.count+" calls · "+(summary || "no errors"));
+          }
+        }
+      }
+      for (const [i, item] of (G.history || []).entries()) {
+        const prev = G.history[i-1];
+        const changes = prev ? [...item.endpoints.filter(x=>!prev.endpoints.includes(x)).map(x=>"+ "+x),
+          ...prev.endpoints.filter(x=>!item.endpoints.includes(x)).map(x=>"− "+x)] : [];
+        html += `<div class="grp">${esc(item.label)}</div><div class="note">${item.units} units · ${item.links} links · ${item.issues} issues · ${item.endpoints.length} APIs
+        ${changes.length ? `<details><summary>${changes.length} API changes</summary>${changes.map(esc).join("<br>")}</details>` : ""}</div>`;
+      }
     } else if (state.tab === "people") {
       // who knows which code: ownership, areas, what each person touched lately, and where the team depends on one person
       const area = (n) => { const parts = (n.file || "").split("/"); return parts.length > 2 ? parts.slice(0, 2).join("/") : parts.length > 1 ? parts[0] : "(root)"; };
@@ -1314,7 +1336,15 @@
     const verdict = s.fail > 0 ? `<b style="color:${STATE.high}">${Math.round(s.fail * 100)}% of requests fail</b> with a 500 or a timeout, because ${WHY[m.bottleneck](c, m, p)}.`
       : s.u > 0.7 ? `<b style="color:${STATE.medium}">It still works but slows down</b> (p95 ${fmtMs(s.p95)}): ${WHY[m.bottleneck](c, m, p)}.`
       : `<b style="color:${STATE.ok}">It copes comfortably.</b> One request takes about ${fmtMs(m.lat)}.`;
-    return `<div class="bento" style="padding:0 0 10px">
+    const observed = G.runtime?.routes.find(r => r.id === n.id);
+    let comparison = "";
+    if (observed) {
+      const rate = G.runtime.seconds > 0 ? observed.count/G.runtime.seconds : 0;
+      const expected = rate && at(m, p, rate);
+      comparison = `<div class="callout"><b>Observed · ${observed.count} requests</b><br>p95 ${observed.p95} ms · ${observed.failed} errors (including client errors)
+       <br>${expected ? "Model at "+rate.toFixed(2)+" req/s · p95 "+fmtMs(expected.p95)+" · "+(expected.fail*100).toFixed(1)+"% overload failures" : "Add --window-seconds for a rate comparison"}</div>`;
+    }
+    return comparison + `<div class="bento" style="padding:0 0 10px">
         <div class="card mint"><div class="cl">Breaks at about (requests / second)</div><div>${pixels(fmtN(m.cap), "#0b1a14")}<div class="cs">≈ ${fmtN(m.cap * 5)} people active at once*</div></div></div>
         <div class="card"><div class="cl">First thing to give out</div><div><div style="font:600 18px var(--mono);color:${STATE.medium};margin-top:10px">${m.bottleneck === "database" ? "Database" : m.bottleneck === "cpu" ? "CPU" : "Worker threads"}</div><div class="cs">${m.q} DB queries · ${c.ext.length} outside call${c.ext.length === 1 ? "" : "s"} per request</div></div></div>
       </div>

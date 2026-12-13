@@ -15,13 +15,19 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, baseline, compare, git, pipeline, report, sarif, site, skill, terminal, watch
+from . import __version__, baseline, compare, git, pipeline, report, runtime, sarif, site, skill, terminal, watch
 
 
 def cmd_analyze(args) -> None:
     if args.no_cache:
         os.environ["KEEL_NO_CACHE"] = "1"
     g = pipeline.build(args.repo, args.base, args.head, args.coverage, local_paths=not args.portable, repos=args.repos)
+    if args.telemetry:
+        g["runtime"] = runtime.summarize(g, args.telemetry)
+        g["runtime"]["seconds"] = args.window_seconds
+    if args.history:
+        g["history"] = [runtime.snapshot(pipeline.build(args.repo, head=ref, repos=args.repos), ref) for ref in args.history]
+        g["history"].append(runtime.snapshot(g, args.head or "working tree"))
     out = args.out or (args.repo / ".keel")
     site.write(g, out)
     md = report.render(g)
@@ -45,7 +51,7 @@ def cmd_analyze(args) -> None:
 
 
 def cmd_watch(args) -> None:
-    watch.run(args.repo, args.out or (args.repo / ".keel"), args.port, base=args.base, repos=args.repos, open_browser=not args.no_open)
+    watch.run(args.repo, args.out or (args.repo / ".keel"), args.port, base=args.base, repos=args.repos, open_browser=not args.no_open, telemetry=args.telemetry)
 
 
 def cmd_status(args) -> None:
@@ -108,6 +114,9 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--out", type=Path, help="output folder (default: <repo>/.keel)")
     a.add_argument("--base", help="git ref to compare against: shows what changed and what it affects")
     a.add_argument("--head", help="git ref to map instead of the working tree (with --base: a commit range)")
+    a.add_argument("--telemetry", type=Path, help="local OTLP JSON or HTTP log JSONL")
+    a.add_argument("--window-seconds", type=float, help="duration of the complete telemetry sample")
+    a.add_argument("--history", nargs="+", help="ordered git refs for the architecture timeline")
     a.add_argument("--coverage", type=Path, help="coverage.py JSON, Istanbul JSON or LCOV, for measured line coverage")
     a.add_argument("--report", type=Path, help="also write the Markdown report to this file")
     a.add_argument("--no-cache", action="store_true", help="analyze from scratch; do not read or write the cache (~/.cache/keel)")
@@ -149,6 +158,7 @@ def parser() -> argparse.ArgumentParser:
     w.add_argument("repos", type=Path, nargs="*", help="additional repositories to link")
     w.add_argument("--base", help="also show what changed since this git ref")
     w.add_argument("--out", type=Path, help="output folder (default: <repo>/.keel)")
+    w.add_argument("--telemetry", type=Path, help="refresh when this JSON or JSONL file changes")
     w.add_argument("--port", type=int, default=7357)
     w.add_argument("--no-open", action="store_true", help="do not open the browser")
     w.set_defaults(func=cmd_watch)
