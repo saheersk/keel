@@ -19,6 +19,7 @@ const fs = require("node:fs");
       if (shots) await page.screenshot({path:path.join(shots,name+".png")});
     };
     await page.addInitScript(() => {
+      localStorage.setItem("keel.view","game");
       // Augment the small demo with a dense deployment and deterministic ownership.
       Object.defineProperty(window,"KEEL",{set(g) {
         g.servers=Array.from({length:40},(_,i)=>"billing-worker-"+i);
@@ -27,7 +28,9 @@ const fs = require("node:fs");
       },configurable:true});
     });
     await page.goto(pathToFileURL(path.join(dir,"index.html")).href);
-    for (const view of ["map","3d","game","system"]) {
+    await page.waitForSelector('body[data-view="3d"]');
+    assert.equal(await page.locator('button[data-view=game]').count(),0);
+    for (const view of ["map","3d","system"]) {
       await page.click('button[data-view="'+view+'"]');
       await page.waitForSelector('body[data-view="'+view+'"]');
       await capture(view);

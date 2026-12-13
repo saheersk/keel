@@ -24,17 +24,14 @@
   .fx.vignette { background: radial-gradient(ellipse 75% 65% at 50% 50%, transparent 45%, rgba(0,0,0,.7) 100%); }
   .fx.scan { background: repeating-linear-gradient(0deg, rgba(125,255,168,.014) 0 1px, transparent 1px 3px); mix-blend-mode: screen; }
   body:not([data-view="3d"]) .fx.scan { opacity: 0; }
-  body[data-view="game"] .fx.vignette { opacity: .45; }
 
-  /* panels: glass with corner brackets (hologram), rounded cards (game), flat (2D) */
+  /* panels: glass with corner brackets (hologram), flat (2D) */
   .hud { position: fixed; z-index: 5; background: var(--glass); border: 1px solid var(--edge); backdrop-filter: blur(14px) saturate(140%);
     box-shadow: 0 18px 60px rgba(0,0,0,.45); }
   .hud::before, .hud::after { content: ""; position: absolute; width: 8px; height: 8px; border: 1px solid var(--cyan); pointer-events: none; opacity: .55; }
   .hud::before { top: -2px; left: -2px; border-right: 0; border-bottom: 0; }
   .hud::after { bottom: -2px; right: -2px; border-left: 0; border-top: 0; }
-  body[data-view="game"] { --bg: #141c3b; --glass: rgba(22, 30, 64, .9); --edge: rgba(150, 170, 255, .3); --cyan: #6ee7ff; --text: #eef2ff; --dim: #93a0d6; --faint: #3c4a86; }
-  body[data-view="game"] .hud { border-radius: 14px; border-width: 2px; }
-  body[data-view="game"] .hud::before, body[data-view="game"] .hud::after, body[data-view="2d"] .hud::before, body[data-view="2d"] .hud::after { display: none; }
+  body[data-view="2d"] .hud::before, body[data-view="2d"] .hud::after { display: none; }
   body[data-view="2d"] .hud { background: rgba(9, 18, 15, .95); backdrop-filter: none; }
 
   /* top bar */
@@ -51,7 +48,6 @@
   .views button { background: none; border: 0; padding: 6px 14px; cursor: pointer; color: var(--dim); font: 600 10.5px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
   .views button + button { border-left: 1px solid var(--edge); }
   .views button.on { color: #06140e; background: var(--cyan); }
-  body[data-view="game"] .views { border-radius: 999px; overflow: hidden; }
   .gauges { display: flex; gap: 14px; align-items: center; justify-content: flex-end; min-width: 0; }
   .gauge { display: flex; align-items: center; gap: 7px; cursor: pointer; white-space: nowrap; }
   .gauge svg { width: 32px; height: 32px; transform: rotate(-90deg); }
@@ -206,8 +202,6 @@
   .fl.focus { box-shadow: 0 0 0 1px var(--c), 0 0 18px var(--c); }
   .fl .eye { font-size: 11px; color: var(--dim); padding-left: 4px; }
   .fl .eye:hover { color: var(--text); }
-  body[data-view="game"] .fl { border-radius: 10px; border-width: 2px; border-left-width: 2px; background: rgba(22, 30, 64, .92); }
-  body[data-view="game"] .fl .no { border-radius: 50%; }
 
   /* right drawer */
   #right { top: calc(var(--top) + var(--gut)); right: var(--gut); bottom: calc(var(--bottom) + var(--gut)); width: var(--right-w); display: none; flex-direction: column; }
@@ -227,7 +221,6 @@
   .btn:hover { background: rgba(56,220,255,.14); border-color: var(--edge-hi); }
   .btn.on { background: var(--cyan); color: #06140e; }
   .btn { border-radius: 6px; }
-  body[data-view="game"] .btn { border-radius: 999px; }
   .x { position: absolute; top: 10px; right: 12px; background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 18px; line-height: 1; }
   .x:hover { color: var(--text); }
   .dtabs { display: flex; border-bottom: 1px solid var(--edge); padding: 0 8px; overflow-x: auto; }

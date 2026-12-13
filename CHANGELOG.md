@@ -1,5 +1,14 @@
 # Keel releases
 
+## v1.7.1
+
+- Simplify navigation to Map (1), 3D (2), and System (3). Retire Game and migrate saved Game preferences to 3D.
+- Regenerate existing maps after upgrading to replace the embedded viewer.
+
+```bash
+python -m pip install https://github.com/saheersk/keel/releases/download/v1.7.1/keel_code_map-1.7.1-py3-none-any.whl
+```
+
 ## v1.7.0
 
 - Parse Go and Java with Tree-sitter. Trace named Go routes and Spring controllers, local calls, and supported cross-service HTTP calls.

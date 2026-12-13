@@ -1,4 +1,4 @@
-/* keel viewer: the codebase as floors (screens → app logic → API → server logic → data), drawn in 2D, 3D or Game view.
+/* keel viewer: the codebase as floors (screens → app logic → API → server logic → data), drawn in Map, 3D or System view.
    Data comes from graph.js (window.KEEL), written by `keel analyze`. */
 (() => {
   const { ForceGraph3D, THREE, UnrealBloomPass, SpriteText } = window.HV;
@@ -32,7 +32,6 @@
     map: { label: "Map", bg: "#070f0d", floor: GREENS, dim: "#1b2b26", bloom: 0 },
     "2d": { label: "2D", hidden: true, bg: "#070f0d", floor: GREENS, dim: "#1b2b26", bloom: 0 },
     "3d": { label: "3D", bg: "#070f0d", floor: GREENS, dim: "#16241f", bloom: 0.16 },
-    game: { label: "Game", bg: "#141c3b", floor: ["#6ee7ff", "#b69cff", "#ff7ac8", "#5dffb0", "#ffc65c", "#d4ff6e"], dim: "#26305a", bloom: 0 },
     system: { label: "System", bg: "#070f0d", floor: GREENS, dim: "#16241f", bloom: 0 },
   };
   const EDGE = {
@@ -49,7 +48,7 @@
   const UI = G.config?.ui || {};
   const COL = 520, CELL = 46, PER_ROW = 9;
   const kindOf = (n) => (n.kind === "function" && n.lang === "ts" ? "function_ts" : n.kind);
-  const layerY = (l, view) => (2.5 - l) * ((view ?? state.view) === "game" ? 320 : 170);
+  const layerY = l => (2.5 - l) * 170;
   const colX = (l) => (l - 2) * COL;
 
   // pixel numerals (3×5 LED cells) for the big numbers
@@ -108,9 +107,9 @@
   }
 
   // ================================================================ state
-  const savedView = localStorage.getItem("keel.view");
+  const savedView = localStorage.getItem("keel.view") || UI.defaultView;
   const state = {
-    view: savedView === "2d" ? "map" : VIEWS[savedView] ? savedView : VIEWS[UI.defaultView] ? UI.defaultView : "map",
+    view: savedView === "game" ? "3d" : ["map","3d","system"].includes(savedView) ? savedView : "map",
     sel: null, flow: null, trail: [], colorMode: G.diff ? "change" : "floor", hiddenFloors: new Set([5]), focusFloor: null,
     labels: "key", detail: nodes.length > 3000 || links.length > 15000 ? "key" : localStorage.getItem("keel.detail") || (LIBRARY ? "all" : "key"), isolate: false, tab: G.diff ? "impact" : UI.defaultTab || "brief", explore: "api", dtab: "overview",
     q: "", author: null, catFilter: null, tour: null, focus: null, fitPending: false,
@@ -268,7 +267,7 @@
     if(state.tour) return activeLink(l)?"#93ffbf":"#264d40";
     if (state.flow) return state.flow.links.has(l) ? EDGE[l.kind] ?? "#8fb8a8" : "rgba(60,90,80,0.04)";
     if (state.colorMode === "change") return l.change === "removed" ? STATE.removed : l.change === "added" ? STATE.added : "rgba(80,120,100,0.06)";
-    return state.view === "game" ? "rgba(170,190,255,0.10)" : "rgba(125,255,168,0.07)";
+    return "rgba(125,255,168,0.07)";
   };
 
   // ================================================================ problem chips: colour only where something matters
@@ -297,14 +296,11 @@
     cyl: new THREE.CylinderGeometry(0.6, 0.6, 1, 10), ring: new THREE.TorusGeometry(0.6, 0.22, 8, 18), barrel: new THREE.CylinderGeometry(0.7, 0.7, 1.1, 14),
     portal: new THREE.TorusKnotGeometry(0.45, 0.14, 48, 8), tetra: new THREE.TetrahedronGeometry(0.7), flat: new THREE.PlaneGeometry(1.15, 1.15),
   };
-  const toonRamp = (() => { const t = new THREE.DataTexture(new Uint8Array([90, 90, 90, 255, 170, 170, 170, 255, 255, 255, 255, 255]), 3, 1); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
   const matCache = new Map();
   function material(color, dim) {
     const key = `${state.view}|${color}|${dim}`;
     if (!matCache.has(key)) {
-      matCache.set(key, state.view === "game"
-        ? new THREE.MeshToonMaterial({ color, gradientMap: toonRamp, transparent: dim, opacity: dim ? 0.35 : 1 })
-        : new THREE.MeshBasicMaterial({ color, transparent: true, opacity: dim ? 0.28 : 0.95, side: THREE.DoubleSide }));
+      matCache.set(key, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: dim ? 0.28 : 0.95, side: THREE.DoubleSide }));
     }
     return matCache.get(key);
   }
@@ -312,23 +308,17 @@
   function nodeObject(n) {
     const g = new THREE.Group();
     const dim = !state.tour && !inScope(n);
-    const s = Math.cbrt(nodeScale(n)) * (state.view === "game" ? 6.5 : 4.2);
+    const s = Math.cbrt(nodeScale(n)) * 4.2;
     const shape = state.view === "2d" ? "flat" : state.view === "3d" ? (["page", "table", "external"].includes(n.k) ? "box" : "cube") : KINDS[n.k]?.shape ?? "cube";
     const mesh = new THREE.Mesh(geo[shape], material(nodeColor(n), dim));
     mesh.scale.setScalar(state.tour ? (n.id===state.focus || n.id===state.tour.cur?.from ? 17 : 9) : s);
     g.add(mesh);
-    if (state.view === "game" && !dim) {  // a halo under each unit so it reads like a game piece
-      const halo = new THREE.Mesh(geo.ring, new THREE.MeshBasicMaterial({ color: nodeColor(n), transparent: true, opacity: 0.35 }));
-      halo.rotation.x = Math.PI / 2; halo.scale.setScalar(s * 1.1); halo.position.y = -s * 0.7;
-      g.add(halo);
-    }
     const labelled = !state.tour && !dim && (state.labels === "all" || (state.labels !== "none" && (["page", "table", "external", "job", "missing_endpoint"].includes(n.k) || (state.flow && state.flow.all.has(n.id)) || n.id === state.sel)));
     if (labelled) {
       const txt = shortName(n);
       const t = new SpriteText(txt.length > 40 ? txt.slice(0, 39) + "…" : txt, n.k === "page" || n.k === "table" ? 3.4 : 2.6,
-        n.id === state.sel ? "#ffffff" : state.view === "game" ? "#eef2ff" : "#b9d6c8");
+        n.id === state.sel ? "#ffffff" : "#b9d6c8");
       t.fontFace = MONO;
-      if (state.view === "game") { t.backgroundColor = "rgba(20,28,60,0.85)"; t.padding = 1.2; t.borderRadius = 2; }
       t.material.depthWrite = false;
       t.position.y = s * 0.9 + 4;
       g.add(t);
@@ -346,7 +336,7 @@
   const large = nodes.length > 3000 || links.length > 15000;
   const ranked = large ? [...nodes].sort((a,b) => (b.degree || 0) - (a.degree || 0)) : [];
   function sceneData() {
-    if (state.scope) {  // set by the Map view: 3D and Game show only the level you were inside
+    if (state.scope) {  // set by the Map view: 3D shows only the level you were inside
       const inScope = ranked.length ? ranked : [...nodes].sort((a, b) => (b.degree || 0) - (a.degree || 0));
       const shown = inScope.filter((n) => state.scope.has(n.id) && !state.hiddenFloors.has(n.layer)).slice(0, 900);
       const keep = new Set(shown.map((n) => n.id));
@@ -468,7 +458,7 @@
   graph.postProcessingComposer().addPass(bloom);
 
   // per-view scenery, built once and shown only in its view
-  const scenery = { "3d": new THREE.Group(), game: new THREE.Group(), "2d": new THREE.Group() };
+  const scenery = { "3d": new THREE.Group(), "2d": new THREE.Group() };
   Object.values(scenery).forEach((g) => scene.add(g));
   LAYERS.forEach((_, i) => {
     const y = layerY(i, "3d") - 8;
@@ -479,19 +469,12 @@
     scenery["3d"].add(grid);
     const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(1400, 1400)), new THREE.LineBasicMaterial({ color: VIEWS["3d"].floor[i], transparent: true, opacity: 0.35 }));
     edge.rotation.x = -Math.PI / 2; edge.position.y = y; scenery["3d"].add(edge);
-    // Game: chunky hexagonal islands, cel-shaded
-    const isle = new THREE.Mesh(new THREE.CylinderGeometry(700, 660, 16, 6), new THREE.MeshToonMaterial({ color: new THREE.Color(VIEWS.game.floor[i]).lerp(new THREE.Color("#1d2550"), 0.75), gradientMap: toonRamp, transparent: true, opacity: 0.16, depthWrite: false }));
-    isle.position.y = layerY(i, "game") - 18; scenery.game.add(isle);
-    const rim = new THREE.LineSegments(new THREE.EdgesGeometry(isle.geometry), new THREE.LineBasicMaterial({ color: VIEWS.game.floor[i], transparent: true, opacity: 0.45 }));
-    rim.position.copy(isle.position); scenery.game.add(rim);
     // 2D: one column per floor, read left to right
     const colm = new THREE.Mesh(new THREE.PlaneGeometry(PER_ROW * CELL + 30, 2400), new THREE.MeshBasicMaterial({ color: VIEWS["2d"].floor[i], transparent: true, opacity: 0.025, depthWrite: false }));
     colm.position.set(colX(i), 0, -30); scenery["2d"].add(colm);
     const colEdge = new THREE.LineSegments(new THREE.EdgesGeometry(colm.geometry), new THREE.LineBasicMaterial({ color: VIEWS["2d"].floor[i], transparent: true, opacity: 0.18 }));
     colEdge.position.copy(colm.position); scenery["2d"].add(colEdge);
   });
-  scenery.game.add(new THREE.HemisphereLight(0xbfd4ff, 0x302050, 1.4));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(400, 900, 600); scenery.game.add(sun);
 
   function applyView(view) {
     if (state.tour) { stopTour(); renderDetail(); }
@@ -545,7 +528,7 @@
     bloom.strength = ["coverage","issues"].includes(state.colorMode) ? 0 : theme().bloom;
     renderFloors(); renderKey(); renderReview();
   }
-  function flyTo(n, dist = state.view === "game" ? 150 : 110) {
+  function flyTo(n, dist = 110) {
     clearTimeout(state.fitTimer);
     state.fitPending = false;
     if (n?.x === undefined) return;
@@ -907,7 +890,7 @@
       const ch = d.changed.map((x) => byId.get(x)).filter(Boolean);
       const all = [...ch, ...d.impacted.map((x) => byId.get(x)).filter(Boolean)];
       const eps = all.filter((n) => n.k === "endpoint"), pages = all.filter((n) => n.k === "page");
-      html = `<div class="filters"><button class="btn ${state.prOnly ? "on" : ""}" data-pronly title="show only what this branch changes and what runs that code, in 3D and Game">◎ Only this PR on the map</button></div>
+      html = `<div class="filters"><button class="btn ${state.prOnly ? "on" : ""}" data-pronly title="show only what this branch changes and what runs that code, in 3D">◎ Only this PR on the map</button></div>
         <div class="bento">${card("Units changed", ch.length, `${esc(d.base)} → ${esc(d.head || "working tree")}`, "impact", { mint: true })}
           ${card("Endpoints affected", eps.length, `${pages.length} screens`, "impact", { color: STATE.impacted })}</div>`
         + group("Changed · endpoints that depend on each", ch.sort((a, b) => (d.radius?.[b.id]?.endpoints || 0) - (d.radius?.[a.id]?.endpoints || 0)), (n) => row(n, `<span>${d.radius?.[n.id]?.endpoints ?? 0} ep</span>`))
@@ -1649,7 +1632,7 @@
     }
     if (state.tour && e.key === "ArrowRight") tourMove(1);
     if (state.tour && e.key === "ArrowLeft") tourMove(-1);
-    if (!state.tour && ["1", "2", "3", "4"].includes(e.key) && !e.metaKey && !e.ctrlKey) applyView(["map", "3d", "game", "system"][+e.key - 1]);
+    if (!state.tour && ["1", "2", "3"].includes(e.key) && !e.metaKey && !e.ctrlKey) applyView(["map", "3d", "system"][+e.key - 1]);
   });
   addEventListener("resize", () => { if(state.tour) return sizeTourMap(); graph.width(innerWidth).height(innerHeight); bloom.setSize(innerWidth, innerHeight); });
 
