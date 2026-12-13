@@ -8,7 +8,8 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const ts = require("typescript");
 
-const SKIP = new Set(["node_modules", "dist", "build", ".next", ".expo", "android", "ios", "coverage", "legacy", ".git", "public", "vendor"]);
+// sample and fixture folders hold code that never runs in the product (test fixtures, code-fix examples)
+const SKIP = new Set(["node_modules", "dist", "build", ".next", ".expo", "android", "ios", "coverage", "legacy", ".git", "public", "vendor", "fixtures", "__fixtures__", "__mocks__", "testdata", "codefixes", "snippets", "samples"]);
 const EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"];
 const HTTP_VERBS = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", del: "DELETE", delete: "DELETE", upload: "POST" };
 const HTTP_CLIENTS = new Set(["api", "http", "client", "axios", "apiClient", "request"]);

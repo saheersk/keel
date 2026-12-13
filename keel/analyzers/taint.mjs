@@ -8,7 +8,7 @@ const REQ_PROPS = new Set(["body", "query", "params", "headers", "cookies", "fil
 const REQ_NAME = /^(req|request)$/;
 const DB_FILTER = new Set([
   "find", "findOne", "findOneAndUpdate", "findOneAndDelete", "findOneAndReplace", "updateOne", "updateMany",
-  "deleteOne", "deleteMany", "countDocuments", "count", "exists", "replaceOne",
+  "deleteOne", "deleteMany", "countDocuments", "count", "exists", "replaceOne", "update", "remove", "findAndModify",
 ]);
 const DB_WRITE_DOC = { create: 0, insertMany: 0, insertOne: 0, updateOne: 1, updateMany: 1, findOneAndUpdate: 1, findByIdAndUpdate: 1 };
 const HTTP_FN = /^(axios|fetch|got|request|needle|nodeFetch|superagent|undici\.request)$|^(axios|got|superagent|needle|https?|undici)\.(get|post|put|patch|delete|head|request)$/;
@@ -25,7 +25,8 @@ const SAFE_FOR = [
 ];
 // route parameters are always strings: they cannot carry {"$ne": ...} or a whole object
 const fromReq = (name, prop) => ({ src: `${name}.${prop}`, exact: true, whole: prop !== "params", path: [], safe: prop === "params" ? ["nosql", "mass"] : [] });
-const PASS = /^(trim|trimStart|trimEnd|toLowerCase|toUpperCase|split|slice|substring|substr|replace|replaceAll|concat|join|padStart|padEnd|normalize|at|flat|map|filter|values|keys|entries)$/;
+const STRING_ONLY = /^(trim|trimStart|trimEnd|toLowerCase|toUpperCase|toLocaleLowerCase|toLocaleUpperCase|split|substring|substr|replace|replaceAll|padStart|padEnd|normalize|join|charAt|repeat)$/;
+const PASS = /^(trim|trimStart|trimEnd|toLowerCase|toUpperCase|toLocaleLowerCase|toLocaleUpperCase|charAt|repeat|split|slice|substring|substr|replace|replaceAll|concat|join|padStart|padEnd|normalize|at|flat|map|filter|values|keys|entries)$/;
 
 export function taint({ ts, units, resolveCall, line }) {
   const text = (n) => n?.getText() || "";
@@ -78,7 +79,11 @@ export function taint({ ts, units, resolveCall, line }) {
             const inner = re.source.includes("toString") && ts.isPropertyAccessExpression(e.expression) ? T(e.expression.expression) : args.map(T).find(Boolean);
             return inner ? { ...inner, safe: [...(inner.safe || []), ...kinds], path: [...inner.path, callee + "()"] } : null;
           }
-        if (ts.isPropertyAccessExpression(e.expression) && PASS.test(last)) return step(T(e.expression.expression), "." + last + "()");
+        if (ts.isPropertyAccessExpression(e.expression) && PASS.test(last)) {
+          const t = step(T(e.expression.expression), "." + last + "()");
+          // only strings have these methods, and they return strings (or arrays of strings): no {"$ne": ...} and no whole object
+          return t && STRING_ONLY.test(last) ? { ...t, whole: false, safe: [...new Set([...(t.safe || []), "nosql", "mass"])] } : t;
+        }
         if (/^JSON\.parse$|^Object\.assign$|^structuredClone$|^_\.(merge|cloneDeep|clone)$/.test(callee)) return step(args.map(T).find(Boolean), callee + "()");
         return null;
       }
@@ -92,7 +97,13 @@ export function taint({ ts, units, resolveCall, line }) {
         if (k === ts.SyntaxKind.BarBarToken || k === ts.SyntaxKind.QuestionQuestionToken) return T(e.left) || T(e.right);
         return null;
       }
-      if (ts.isConditionalExpression(e)) return T(e.whenTrue) || T(e.whenFalse);
+      if (ts.isConditionalExpression(e)) {
+        // ['jpg', 'png'].includes(x) ? x : 'jpg' : the value is one from the allow-list
+        const c = e.condition;
+        const allowed = ts.isCallExpression(c) && ts.isPropertyAccessExpression(c.expression) && c.expression.name.text === "includes"
+          && ts.isArrayLiteralExpression(c.expression.expression) && c.arguments[0] && text(c.arguments[0]) === text(e.whenTrue);
+        return (allowed ? null : T(e.whenTrue)) || T(e.whenFalse);
+      }
       if (ts.isObjectLiteralExpression(e)) {
         for (const p of e.properties) {
           const t = ts.isSpreadAssignment(p) ? T(p.expression) : ts.isPropertyAssignment(p) ? T(p.initializer) : ts.isShorthandPropertyAssignment(p) ? env.get(p.name.text) : null;
@@ -122,6 +133,25 @@ export function taint({ ts, units, resolveCall, line }) {
         for (const el of name.elements) if (el.name && ts.isIdentifier(el.name)) t ? env.set(el.name.text, step(t, el.name.text)) : env.delete(el.name.text);
       }
     }
+    // 'http://' + host + '/product/' + sku: the caller picks only the end of the path, not where the request goes
+    function hostFixed(e) {
+      if (!e) return false;
+      const parts = [];
+      (function flat(x) {
+        if (ts.isParenthesizedExpression(x)) return flat(x.expression);
+        if (ts.isBinaryExpression(x) && x.operatorToken.kind === ts.SyntaxKind.PlusToken) { flat(x.left); flat(x.right); return; }
+        if (ts.isTemplateExpression(x)) { parts.push(x.head.text); for (const sp of x.templateSpans) { parts.push(sp.expression); parts.push(sp.literal.text); } return; }
+        parts.push(ts.isStringLiteral(x) || ts.isNoSubstitutionTemplateLiteral(x) ? x.text : x);
+      })(e);
+      if (parts.length < 2) return false;
+      let prefix = "";
+      for (const x of parts) {
+        if (typeof x === "string") { prefix += x; continue; }
+        if (T(x)) return /^\//.test(prefix) || /:\/\/[^/]+\//.test(prefix);
+        prefix += "h"; // a fixed value such as a service host variable
+      }
+      return false;
+    }
     function sink(kind, at, t, expr) {
       if (!t || (t.safe || []).includes(kind)) return;
       if (kind === "ssrf" && guarded) return;
@@ -140,8 +170,11 @@ export function taint({ ts, units, resolveCall, line }) {
         if (t) sink("sql", n, t, n);
       }
       // a Sequelize/TypeORM filter ({ where: ... }) is SQL with bound values: JSON cannot carry its operators
-      const sqlOrm = a0 && ts.isObjectLiteralExpression(a0) && a0.properties.some((pr) => pr.name && ts.isIdentifier(pr.name) && pr.name.text === "where");
-      if (!sqlOrm && ts.isPropertyAccessExpression(n.expression) && DB_FILTER.has(last) && a0 && !ts.isArrowFunction(a0) && !ts.isFunctionExpression(a0)) {
+      // Sequelize's update(values, { where }) and destroy({ where }) put the filter in a `where` object too
+      const hasWhere = (x) => x && ts.isObjectLiteralExpression(x) && x.properties.some((pr) => pr.name && ts.isIdentifier(pr.name) && pr.name.text === "where");
+      const sqlOrm = hasWhere(a0) || hasWhere(args[1]);
+      const oneArgUpdate = last === "update" && args.length < 2;
+      if (!sqlOrm && !oneArgUpdate && ts.isPropertyAccessExpression(n.expression) && DB_FILTER.has(last) && a0 && !ts.isArrowFunction(a0) && !ts.isFunctionExpression(a0)) {
         // the whole filter from the request, or a field value that may carry {$ne: ...}
         const t = T(a0);
         if (t && !t.inString) sink("nosql", n, t, n);
@@ -156,7 +189,7 @@ export function taint({ ts, units, resolveCall, line }) {
         let t = T(a0);
         if (!t && ts.isObjectLiteralExpression(a0))
           for (const p of a0.properties) if (ts.isPropertyAssignment(p) && /^(url|baseURL|host|hostname|uri)$/.test(text(p.name))) t = T(p.initializer) || t;
-        if (t) sink("ssrf", n, t, n);
+        if (t && !hostFixed(ts.isObjectLiteralExpression(a0) ? null : a0)) sink("ssrf", n, t, n);
       }
       if ((callee === "eval" || callee === "Function" || /^vm\.run\w*$/.test(callee)) && a0) sink("eval", n, T(a0), n);
       if (/^(setTimeout|setInterval)$/.test(callee) && a0 && !ts.isArrowFunction(a0) && !ts.isFunctionExpression(a0) && !ts.isIdentifier(a0)) sink("eval", n, T(a0), n);
@@ -168,7 +201,7 @@ export function taint({ ts, units, resolveCall, line }) {
         args.forEach((a, i) => {
           const t = T(a);
           if (!t) return;
-          const rec = { target, arg: i, src: t.src, path: [...t.path, callee + "()"], line: line(n), whole: t.whole, safe: t.safe };
+          const rec = { target, arg: i, src: t.src + (t.field && !t.path.length ? "." + t.field : ""), path: [...t.path, callee + "()"], line: line(n), whole: t.whole, safe: t.safe };
           if (t.param !== undefined) sum.calls.push({ ...rec, param: t.param });
           else hits.push({ ...rec, kind: "call" });
         });
@@ -205,7 +238,8 @@ export function taint({ ts, units, resolveCall, line }) {
   const seen = new Set();
   while (queue.length) {
     const c = queue.shift();
-    const key = c.target + ":" + c.arg + ":" + c.src;
+    // a safe path (trimmed text) must not block an unsafe one (the raw value) into the same function
+    const key = c.target + ":" + c.arg + ":" + c.src + ":" + [...new Set(c.safe || [])].sort().join(",") + ":" + !!c.whole;
     if (seen.has(key) || c.depth > 5) continue;
     seen.add(key);
     const sum = summaries.get(c.target);

@@ -192,7 +192,7 @@ def python_checks(n, fn, offset, make):
             if not any(k.arg == "timeout" for k in c.keywords):
                 note("reliability.no-timeout", "medium", "An outside service could keep the request waiting", "Set a deadline on the request or client.")
             url = next((k.value for k in c.keywords if k.arg == "url"), next(iter(c.args[1:] if name.endswith(".request") else c.args), None))
-            if n["kind"] == "handler" and from_args(fn, url) and not name.endswith(".create"):
+            if n["kind"] == "handler" and from_args(fn, url) and not name.endswith(".create") and not _py_host_fixed(fn, url, from_args):
                 note("security.ssrf", "high", "A caller may control the destination of a server request", "Restrict destinations to approved services and validate redirects.", confidence="exact")
     return res
 
@@ -292,23 +292,73 @@ TAINT_RULES = {
 }
 
 
+def _py_host_fixed(fn, url, from_args) -> bool:
+    """'http://{user}:8080/check/{id}'.format(...) or f'http://{HOST}/x/{id}': the caller only picks the end of the path."""
+    import string
+
+    parts = []
+    if isinstance(url, ast.JoinedStr):
+        parts = [v.value if isinstance(v, ast.Constant) else v.value for v in url.values]
+    elif isinstance(url, ast.Call) and isinstance(url.func, ast.Attribute) and url.func.attr == "format" and isinstance(url.func.value, ast.Constant) and isinstance(url.func.value.value, str):
+        kw = {k.arg: k.value for k in url.keywords}
+        i = 0
+        try:
+            for lit, field, _, _ in string.Formatter().parse(url.func.value.value):
+                parts.append(lit)
+                if field is not None:
+                    if field in kw:
+                        parts.append(kw[field])
+                    elif (field == "" or field.isdigit()) and len(url.args) > (int(field) if field else i):
+                        parts.append(url.args[int(field) if field else i])
+                        i += 1
+                    else:
+                        parts.append(None)
+        except ValueError:
+            return False
+    elif isinstance(url, ast.BinOp) and isinstance(url.op, ast.Add):
+        def flat(x):
+            return flat(x.left) + flat(x.right) if isinstance(x, ast.BinOp) and isinstance(x.op, ast.Add) else [x.value if isinstance(x, ast.Constant) else x]
+        parts = flat(url)
+    else:
+        return False
+    prefix = ""
+    for x in parts:
+        if isinstance(x, str):
+            prefix += x
+        elif x is not None and from_args(fn, x):
+            return prefix.startswith("/") or bool(re.search(r"://[^/]+/", prefix))
+        else:
+            prefix += "h"
+    return False
+
+
 def _taint_findings(n, make):
     """Findings from the request-data tracer (taint.mjs): the value is traced from the request (exact)
-    or from a parameter whose name says it carries a payload (likely)."""
-    res, seen = [], set()
+    or from a parameter whose name says it carries a payload (likely). Several paths into one line are one
+    finding that shows the traced (exact) path first and lists the others."""
+    groups: dict = {}
     for t in n.get("taint") or []:
-        if t["kind"] not in TAINT_RULES or (t["kind"], t["line"]) in seen:
-            continue
-        seen.add((t["kind"], t["line"]))
-        rule, level, title, plain, fix = TAINT_RULES[t["kind"]]
+        if t["kind"] in TAINT_RULES:
+            groups.setdefault((t["kind"], t["line"]), []).append(t)
+    res = []
+    for (kind, line), ts in groups.items():
+        ts.sort(key=lambda t: not t.get("exact"))
+        t = ts[0]
+        rule, level, title, plain, fix = TAINT_RULES[kind]
         exact = t.get("exact")
-        steps = [t["src"] + (("." + t["field"]) if t.get("field") and not t["path"] else ""), *t["path"]]
-        detail = f"`{t['expr']}` at line {t['line']}. Value path: " + " → ".join(dict.fromkeys(steps)) + "."
+        steps_of = lambda t: list(dict.fromkeys([t["src"] + (("." + t["field"]) if t.get("field") and not t["path"] else ""), *t["path"]]))  # noqa: E731
+        steps = steps_of(t)
+        detail = f"`{t['expr']}` at line {line}. Value path: " + " → ".join(steps) + "."
+        others = list(dict.fromkeys(" → ".join(steps_of(x)) for x in ts[1:]))
+        if others:
+            detail += " Also reached from: " + "; ".join(others[:3]) + ("…" if len(others) > 3 else "") + "."
+        # code run from outside data stays serious even when the source is a payload parameter, not req.*
+        if not exact and kind not in ("eval", "shell"):
+            level = "medium" if level == "high" else level  # a likely regex stays medium: the text still comes from outside
         if not exact:
-            level = "medium" if level == "high" else "low"
             detail += " The value comes from a parameter named like request data; no caller was traced."
-        f = make(rule, rule.split(".")[0], level, n, title, plain, detail, fix, line=t["line"], extra={"confidence": "exact" if exact else "likely", "path": steps})
-        f["id"] += ":" + str(t["line"])
+        f = make(rule, rule.split(".")[0], level, n, title, plain, detail, fix, line=line, extra={"confidence": "exact" if exact else "likely", "path": steps, "paths": len(ts)})
+        f["id"] += ":" + str(line)
         res.append(f)
     return res
 

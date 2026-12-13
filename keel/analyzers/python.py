@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .workspace import walk as source_walk
 
-SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".git", "migrations", "tests", "test", "legacy", "dist", "build", ".tox", "site-packages"}
+SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".git", "migrations", "tests", "test", "legacy", "dist", "build", ".tox", "site-packages", "fixtures", "__fixtures__", "__mocks__", "testdata", "codefixes", "snippets", "samples"}
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 WRITE_CALLS = {"insert", "update", "delete", "add", "add_all", "merge"}
 EXTERNAL_MODULES = {
@@ -118,6 +118,7 @@ class Func:
     writes: dict = field(default_factory=dict)  # target -> first line
     enqueues: dict = field(default_factory=dict)  # target -> first line
     externals: dict = field(default_factory=dict)  # target -> first line
+    http: list = field(default_factory=list)  # (method, path, service host, line): calls to other services
     routes: list = field(default_factory=list)  # (method, path, router_var)
 
 
@@ -472,7 +473,11 @@ def analyze(repo: Path) -> dict:
     for x in {e["target"][4:] for e in edges if e["target"].startswith("ext:")}:
         nodes.append({"id": f"ext:{x}", "name": x, "kind": "external", "lang": "ext", "group": "external"})
 
-    return {"nodes": nodes, "edges": edges, "tests": _analyze_tests(repo, modules, by_qual), "parseErrors": parse_errors}
+    http = [
+        {"source": f.id, "method": meth, "path": path, "serviceHost": host, "line": ln, "server": True}
+        for m in modules.values() for f in m.funcs.values() for meth, path, host, ln in f.http
+    ]
+    return {"nodes": nodes, "edges": edges, "httpCalls": http, "tests": _analyze_tests(repo, modules, by_qual), "parseErrors": parse_errors}
 
 
 MAX_CODE_LINES = 90
@@ -564,6 +569,47 @@ def _collect_defs(m: Module, models: dict[str, str]) -> None:
                 for t in n.targets:
                     if isinstance(t, ast.Name):
                         m.routers[t.id] = ""
+
+
+PY_HTTP_VERBS = {"get": "GET", "post": "POST", "put": "PUT", "patch": "PATCH", "delete": "DELETE"}
+
+
+def _env_default(name: str, m: Module) -> str | None:
+    """USER = os.getenv('USER_HOST', 'user') at module level -> 'user'."""
+    for top in m.tree.body:
+        if isinstance(top, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in top.targets):
+            v = top.value
+            if isinstance(v, ast.Call) and ast.unparse(v.func) in ("os.getenv", "os.environ.get", "getenv") and len(v.args) > 1:
+                return _str_const(v.args[1])
+            return _str_const(v)
+    return None
+
+
+def _service_call(call: ast.Call, m: Module) -> tuple[str, str] | None:
+    """requests.get('http://{user}:8080/check/{id}'.format(user=USER, ...)) or f'http://{CART}:8080/cart/{id}'
+    -> ('user', '/check/{}'): a call to another service of this system, named by its host."""
+    if not call.args:
+        return None
+    a, host_expr, url = call.args[0], None, None
+    if isinstance(a, ast.Call) and isinstance(a.func, ast.Attribute) and a.func.attr == "format" and (tpl := _str_const(a.func.value)):
+        mm = re.match(r"^https?://\{(\w*)\}(?::\d+)?(/.*)?$", tpl)
+        if not mm:
+            return None
+        kw = {k.arg: k.value for k in a.keywords}
+        host_expr = kw.get(mm.group(1)) if mm.group(1) else (a.args[0] if a.args else None)
+        url = mm.group(2) or "/"
+    elif isinstance(a, ast.JoinedStr) and len(a.values) >= 2 and isinstance(a.values[1], ast.FormattedValue):
+        head = _str_const(a.values[0]) or ""
+        if not re.match(r"^https?://$", head):
+            return None
+        host_expr = a.values[1].value
+        url = "".join(_str_const(v) or "" if isinstance(v, ast.Constant) else "{}" for v in a.values[2:])
+        url = re.sub(r"^:\d+", "", url) or "/"
+    if host_expr is None or url is None:
+        return None
+    host = _env_default(host_expr.id, m) if isinstance(host_expr, ast.Name) else None
+    host = host or (host_expr.id.lower().removesuffix("_host") if isinstance(host_expr, ast.Name) else None)
+    return (host, re.sub(r"\{\w*\}", "{}", url)) if host else None
 
 
 def _resolve_name(name: str, m: Module, by_qual: dict, cls: str | None = None) -> str | None:
@@ -674,13 +720,24 @@ def _analyze_body(f: Func, m: Module, modules, by_qual, models, unique_methods=N
                     elif base.id in ("self", "cls") and f.cls and f"{m.name}.{f.cls}.{func.attr}" in by_qual:
                         target = by_qual[f"{m.name}.{f.cls}.{func.attr}"].id
                     elif base.id in m.ext_imports:
-                        f.externals.setdefault(m.ext_imports[base.id], getattr(n, "lineno", fn.lineno))
+                        svc = _service_call(n, m) if func.attr in PY_HTTP_VERBS else None
+                        if svc:
+                            f.http.append((PY_HTTP_VERBS[func.attr], svc[1], svc[0], n.lineno))
+                        else:
+                            f.externals.setdefault(m.ext_imports[base.id], getattr(n, "lineno", fn.lineno))
                     if func.attr == "enqueue" and q:
                         k = next((s for a in n.args if (s := _str_const(a))), None)
                         if k:
                             f.enqueues.setdefault(k, n.lineno)
                 if target is None and unique_methods and func.attr in unique_methods:
                     target = unique_methods[func.attr]  # obj.method(): the only class in the project with that method
+                if func.attr in ("basic_publish", "publish_message") or (func.attr == "send_task" and n.args):
+                    # RabbitMQ (pika) and Celery: work handed to another process through a queue
+                    kw = {k.arg: k.value for k in n.keywords}
+                    consts = {t.id: _str_const(st.value) for c in ast.walk(m.tree) if isinstance(c, ast.ClassDef) for st in c.body if isinstance(st, ast.Assign) for t in st.targets if isinstance(t, ast.Name)}
+                    val = lambda x, consts=consts: _str_const(x) or (consts.get(x.attr) if isinstance(x, ast.Attribute) else None)  # noqa: E731
+                    name = next((v for x in (kw.get("routing_key"), kw.get("exchange"), n.args[0] if n.args else None) if x is not None and (v := val(x))), "rabbitmq")
+                    f.enqueues.setdefault(name, n.lineno)
                 if func.attr in WRITE_CALLS:
                     for a in n.args:
                         if isinstance(a, ast.Name) and (t := _model_of(a.id, m, models)):

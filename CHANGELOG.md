@@ -1,5 +1,40 @@
 # Keel releases
 
+## v1.4.0
+
+### CI
+- `keel analyze --fail-on high|medium|low` exits 1 when a finding at or above that level exists; with `--base`, only findings the change introduced count. Name-only guesses never fail a build.
+- `--sarif <file>` writes SARIF 2.1.0 (GitHub code scanning, GitLab, Azure DevOps), with `security-severity` on security rules.
+- **Cache.** Analyses are cached outside the repository (`~/.cache/keel` or `$KEEL_CACHE`): a git ref by its commit, the working tree by a fingerprint of the files keel reads. Unchanged code re-runs in a fraction of a second, and the `--base` branch is analyzed only once. `--no-cache` / `KEEL_NO_CACHE=1` turns it off. Git ownership is cached by commit too.
+- **Benchmark on real apps** (`bench/`): OWASP Juice Shop and Instana Robot Shop at pinned commits, scored against an answer key of real problems, past false alarms and map parts. Runs in CI.
+
+### Precision (1.3 retest and the benchmark)
+- **I24.** String-only methods (`trim`, `toLowerCase`, `split`, `replace`, ...) return strings, so the value can no longer carry `{"$ne": ...}`: no NoSQL or mass-assignment finding after them. Regex, SQL, shell and path findings still follow them.
+- A safe path into a function no longer hides an unsafe one into the same function. When several paths reach one line, the finding shows the traced one first and lists the others.
+- `eval` and shell commands on a payload-named parameter stay high; a regex from one is medium.
+- SSRF only when the caller controls where the request goes: `'http://' + host + '/product/' + sku`, `` `http://${host}/x/${id}` `` and `'http://{user}/check/{id}'.format(...)` keep the host fixed.
+- `['jpg', 'png'].includes(x) ? x : 'jpg'` is an allow-list, not request data.
+- Passwords in test files are low, not high.
+- Sample and fixture folders (`fixtures`, `__mocks__`, `testdata`, `samples`, `snippets`, `codefixes`) are skipped by default. On Juice Shop this removed 9 SQL-injection reports from code-fix snippets.
+- Legacy MongoDB `update(filter, doc)` and `remove(filter)` are checked (found Juice Shop's `noSqlReviewsChallenge`); Sequelize `update(values, { where })` and `instance.update(values)` are not filters.
+
+
+### Map: microservices and more data stores (found on Robot Shop and Juice Shop)
+- Raw MongoDB driver collections (`db.collection('users')`) are tables, with reads and writes.
+- Redis and ioredis clients are a data store; `get` and friends are reads, `set`, `del`, `incr` and friends are writes.
+- Sequelize models (`User.init(..., { tableName, sequelize })`, `sequelize.define`) are tables; `destroy`, `upsert`, `increment` count as writes.
+- Calls between services link to the other service's endpoint: `request('http://' + catalogueHost + ':8080/product/' + sku)` in Node and `requests.get('http://{user}:8080/check/{id}'.format(user=USER))` or f-strings in Python, where the host variable's default (`process.env.X || 'catalogue'`, `os.getenv('X', 'user')`) names the service folder or repo.
+- `request`, `got`, `needle` and `superagent` count as HTTP clients.
+- RabbitMQ (`basic_publish`) and Celery (`send_task`) publishes are background work, named by routing key or exchange.
+- `export { User as UserModel }` is followed, so imports of the alias reach the model.
+
+### Viewer
+- People tab: each person shows the areas they own (with their share), what they touched most recently and when, the API they own and how much of it is untested, issues in their code, and the code only they have changed. A team list shows folders that only one person knows.
+- Spin is on by default in 3D; turning it off is remembered.
+- Issues tab: filter by severity (High, Medium, Low) with counts; issues are sorted by severity, then confidence. Name-only guesses are hidden behind a **Show guesses** button.
+
+- The 3D glow is off by default; the **glow** checkbox turns it on and the choice is remembered.
+
 ## v1.3.0
 
 Findings people can trust (request data is traced through the code, every finding says how sure keel is, one cause is one finding), and `keel compare` for branches and environments.

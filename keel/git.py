@@ -44,8 +44,9 @@ def ownership(repo: Path) -> dict:
         if line.startswith("@@"):
             author, date = line[2:].split("|", 1)
         elif line.strip() and author:
-            f = files.setdefault(line.strip(), {"authors": collections.Counter(), "commits": 0, "last": None})
+            f = files.setdefault(line.strip(), {"authors": collections.Counter(), "commits": 0, "last": None, "authorLast": {}})
             f["authors"][author] += 1
+            f["authorLast"][author] = max(f["authorLast"].get(author) or date, date)
             f["commits"] += 1
             f["last"] = max(f["last"] or date, date)
     return files
@@ -55,6 +56,7 @@ def annotate_owners(nodes: dict, owners: dict) -> None:
     for n in nodes.values():
         o = owners.get(n.get("file") or "")
         if o:
-            n["owners"] = [{"name": a, "commits": c} for a, c in o["authors"].most_common(3)]
+            top = sorted(o["authors"].items(), key=lambda x: -x[1])[:5]  # a Counter, or a plain dict from the cache
+            n["owners"] = [{"name": a, "commits": c, "last": o.get("authorLast", {}).get(a)} for a, c in top]
             n["churn"] = o["commits"]
             n["lastChange"] = o["last"]
