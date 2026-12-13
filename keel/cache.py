@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import __version__, git
 
-SOURCE = (".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".jsonc", ".toml", ".cfg", ".ini", ".yaml", ".yml")
+SOURCE = (".go", ".java", ".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".jsonc", ".toml", ".cfg", ".ini", ".yaml", ".yml")
 NOT_READ = {"node_modules", ".git", ".venv", "venv", "__pycache__", "dist", "build", ".next", ".expo", "coverage", "site-packages", ".tox"}
 KEEP = 40  # entries kept; older ones are removed
 _HERE = Path(__file__).parent

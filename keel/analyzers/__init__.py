@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .. import graph, linking
-from . import python, typescript
+from . import polyglot, python, typescript
 
 
 def analyze_tree(repo: Path, *, defer=False) -> dict:
@@ -20,6 +20,11 @@ def analyze_tree(repo: Path, *, defer=False) -> dict:
         "servers": ts.get("servers", []),
         "skippedFiles": ts.get("skippedFiles", []),
     }
+    extra = polyglot.analyze(repo)
+    result["nodes"].update(extra["nodes"])
+    result["edges"].extend(extra["edges"])
+    result["http"].extend(extra["calls"])
+    result["parseErrors"].extend(extra["errors"])
     return result if defer else finish(result)
 
 
