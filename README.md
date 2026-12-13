@@ -1,5 +1,7 @@
 # keel
 
+[Keel 2.0 guide](docs/operations.md) · Live traces, team actions and load calibration.
+
 A holographic map of how your codebase actually flows: **screens → app logic → API → server logic → data & outside services**.
 
 Click a screen or endpoint to follow the calls Keel can infer from its source. See what a change touches before you merge it, which flows no test covers, roughly where each endpoint breaks under load, and where the security, performance and readability problems are, each explained in plain English anyone in the company can follow.
@@ -22,7 +24,7 @@ Install the release wheel in an active virtual environment. The executable is `k
 The unrelated PyPI package named `keel` is a different tool.
 
 ```bash
-python -m pip install https://github.com/saheersk/keel/releases/download/v1.7.1/keel_code_map-1.7.1-py3-none-any.whl
+python -m pip install https://github.com/saheersk/keel/releases/download/v2.0.0/keel_code_map-2.0.0-py3-none-any.whl
 ```
 
 The wheel includes the viewer and TypeScript library. Pip installs a third-party
@@ -184,7 +186,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: saheersk/keel@v1.7.1
+      - uses: saheersk/keel@v2.0.0
 ```
 
 ## Activity, history and infrastructure costs

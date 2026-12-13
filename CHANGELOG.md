@@ -1,5 +1,12 @@
 # Keel releases
 
+## v2.0.0
+
+- Add local OTLP monitoring, failed request timelines, clearer mapping uncertainty and expanded pull request summaries.
+- Add Health, owner and status filters and portable team assignments.
+- Add resource profiles from manifests and per-endpoint load interpolation. See the [operations guide](docs/operations.md).
+- Replace the landing video and screenshots with Map, 3D and System examples.
+
 ## v1.7.1
 
 - Simplify navigation to Map (1), 3D (2), and System (3). Retire Game and migrate saved Game preferences to 3D.

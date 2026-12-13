@@ -43,11 +43,22 @@ const fs = require("node:fs");
     await page.click('button[data-view=3d]'.replace("=3d",'="3d"'));
     if (await page.locator('[data-tab=evidence]').count()) {
       await page.click('[data-tab=evidence]');
-      await page.locator('#list [data-dtab=load]').first().click();
+      await page.locator('#list [data-dtab=load]:visible').first().click();
       await page.waitForSelector('#right .callout');
       console.log(await page.locator('#right .callout').first().innerText());
       await capture("runtime");
       await page.keyboard.press("Escape");
+    }
+    if (await page.locator("[data-tab=work]").count()) {
+      await page.click("[data-tab=work]");
+      const input = page.locator(".work input").first();
+      await input.fill("Orders");
+      await input.press("Tab");
+      await page.locator(".work article select").first().selectOption("Review");
+      await page.selectOption("[data-filter=owners]", "Orders");
+      assert.equal(await page.locator(".work article").count(), 1);
+      assert.equal(await page.locator(".work article select").inputValue(), "Review");
+      await capture("health");
     }
     await page.click('[data-tab=people]');
     await page.click('[data-author="Demo developer"]');
