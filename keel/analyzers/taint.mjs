@@ -30,6 +30,21 @@ const PASS = /^(trim|trimStart|trimEnd|toLowerCase|toUpperCase|toLocaleLowerCase
 
 export function taint({ ts, units, resolveCall, line }) {
   const text = (n) => n?.getText() || "";
+  // NestJS handler parameters: @Body() dto, @Body('email') email, @Query('q') q, @Param('id') id, @Headers('x') h
+  const NEST_PARAM = { Body: "body", Query: "query", Param: "params", Params: "params", Headers: "headers" };
+  function nestSource(param) {
+    const d = (ts.canHaveDecorators?.(param) ? ts.getDecorators(param) : param?.decorators)?.find(
+      (x) => ts.isCallExpression(x.expression) && NEST_PARAM[text(x.expression.expression)],
+    );
+    if (!d) return null;
+    const prop = NEST_PARAM[text(d.expression.expression)], field = d.expression.arguments[0]?.text;
+    const t = fromReq("@" + text(d.expression.expression) + "()", prop);
+    if (field) return { ...t, src: `${prop}.${field}`, whole: false, field };
+    // a DTO class with class-validator: the ValidationPipe checks each field and drops unknown ones
+    const type = param.type && text(param.type);
+    if (prop === "body" && type && /^[A-Z]\w*$/.test(type) && !/^(Object|Record|Any)$/.test(type)) return { ...t, safe: [...t.safe, "nosql", "mass"] };
+    return t;
+  }
   const summaries = new Map(); // unit id -> {params: [name], sinks: [{param, ...}], calls: [{param, target, arg, path}]}
   const found = new Map(); // unit id -> [sink hits]
 
@@ -47,8 +62,10 @@ export function taint({ ts, units, resolveCall, line }) {
     });
     // the request: first parameter of a route handler, or anything called req/request
     params.forEach((names, i) => {
+      const nest = nestSource(fn.parameters[i]);
       for (const name of names) {
-        if ((u.handler && i === 0) || REQ_NAME.test(name)) env.set(name, { req: true, src: name, path: [] });
+        if (nest) env.set(name, nest);
+        else if ((u.handler && i === 0 && !fn.parameters.some(nestSource)) || REQ_NAME.test(name)) env.set(name, { req: true, src: name, path: [] });
         else env.set(name, { param: i, src: name, path: [] });
       }
     });
@@ -193,7 +210,10 @@ export function taint({ ts, units, resolveCall, line }) {
       }
       if ((callee === "eval" || callee === "Function" || /^vm\.run\w*$/.test(callee)) && a0) sink("eval", n, T(a0), n);
       if (/^(setTimeout|setInterval)$/.test(callee) && a0 && !ts.isArrowFunction(a0) && !ts.isFunctionExpression(a0) && !ts.isIdentifier(a0)) sink("eval", n, T(a0), n);
-      if (SHELL_FN.test(callee) && a0 && !/^(this\.)?\w*(regex|re|pattern|query|db|model)\w*\.exec$/i.test(callee)) sink("shell", n, T(a0), n);
+      const receiver = ts.isPropertyAccessExpression(n.expression) && n.expression.expression;
+      const regexExec = receiver && n.expression.name.text === "exec" &&
+        (ts.isRegularExpressionLiteral(receiver) || (ts.isNewExpression(receiver) && text(receiver.expression) === "RegExp"));
+      if (!regexExec && SHELL_FN.test(callee) && a0 && !/^(this\.)?\w*(regex|re|pattern|query|db|model)\w*\.exec$/i.test(callee)) sink("shell", n, T(a0), n);
       if (FS_FN.test(callee) && a0) sink("path", n, T(a0), n);
       // across calls: a value from the request passed into another function keel knows
       const target = resolveCall(u, n);

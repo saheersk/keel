@@ -16,18 +16,33 @@ def inventory(root: Path):
 
 
 def walk(root):
+    """os.walk over `root`, limited to the files git tracks (or would track) when it is a git repository.
+
+    Folders that hold no such file (node_modules, build output) are not entered at all."""
     seen = set()
     allowed = inventory(root)
-    allowed = set(allowed) if allowed is not None else None
+    if allowed is not None:
+        allowed = set(allowed)
+        folders = {"."}
+        for f in allowed:
+            d = os.path.dirname(f)
+            while d and d not in folders:
+                folders.add(d)
+                d = os.path.dirname(d)
     for directory, dirs, files in os.walk(root, followlinks=True):
-        path = Path(directory)
-        real = path.resolve()
-        if real in seen or (allowed is not None and not real.is_relative_to(root)):
+        if allowed is None:
+            path = Path(directory)
+            real = path.resolve()
+            if real in seen:
+                dirs.clear()
+                continue
+            seen.add(real)
+            yield directory, dirs, [f for f in files if not (path / f).is_symlink()]
+            continue
+        rel = os.path.relpath(directory, root).replace(os.sep, "/")
+        if rel not in folders:  # also stops symlinked folders that lead outside the repository
             dirs.clear()
             continue
-        seen.add(real)
-        yield (
-            directory,
-            dirs,
-            [f for f in files if not (path / f).is_symlink() and (allowed is None or str((path / f).relative_to(root)) in allowed)],
-        )
+        prefix = "" if rel == "." else rel + "/"
+        dirs[:] = [d for d in dirs if (prefix + d).rstrip("/") in folders]
+        yield directory, dirs, [f for f in files if prefix + f in allowed]

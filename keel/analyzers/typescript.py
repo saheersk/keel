@@ -28,12 +28,57 @@ def node_binary() -> str | None:
     return nvm[-1] if nvm else None
 
 
+class _Server:
+    """One Node process kept running (keel watch): it keeps every parsed file, so a run after an edit re-reads only that file."""
+
+    def __init__(self, node: str):
+        self.proc = subprocess.Popen([node, str(SCRIPT), "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+
+    def ask(self, request: dict) -> dict | None:
+        try:
+            self.proc.stdin.write(json.dumps(request) + "\n")
+            self.proc.stdin.flush()
+            line = self.proc.stdout.readline()
+        except (BrokenPipeError, OSError):
+            return None
+        if not line:
+            return None
+        out = json.loads(line)
+        if "error" in out:
+            print(f"keel: TypeScript analysis failed:\n{out['error']}", file=sys.stderr)
+            return dict(EMPTY)
+        return out
+
+    def close(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=5)
+
+
+_server: _Server | None = None
+
+
+def keep_running(on: bool) -> None:
+    """Keep one Node process (and its parsed files) between analyses, for keel watch."""
+    global _server
+    if on and _server is None and node_binary():
+        _server = _Server(node_binary())
+    elif not on and _server is not None:
+        _server.close()
+        _server = None
+
+
 def analyze(repo: Path) -> dict:
     """Map the TS/JS code under `repo`: {"nodes", "edges", "httpCalls"}. Empty (with a warning) when Node is missing."""
     node = node_binary()
     if not node:
         print("keel: Node.js not found, skipping TypeScript/JavaScript (set KEEL_NODE)", file=sys.stderr)
         return dict(EMPTY)
+    if _server is not None:
+        out = _server.ask({"repo": str(repo), "files": inventory(repo), "config": config.load(repo)})
+        if out is not None:
+            return out
+        keep_running(False)  # the process died: fall back to a one-off run
     out = subprocess.run([node, str(SCRIPT), str(repo)], input=json.dumps({"files": inventory(repo), "config": config.load(repo)}), capture_output=True, text=True)
     if out.returncode != 0:
         print(f"keel: TypeScript analysis failed:\n{out.stderr.strip()}", file=sys.stderr)
