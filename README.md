@@ -22,7 +22,7 @@ Install the release wheel in an active virtual environment. The executable is `k
 The unrelated PyPI package named `keel` is a different tool.
 
 ```bash
-python -m pip install https://github.com/saheersk/keel/releases/download/v1.7.0/keel_code_map-1.7.0-py3-none-any.whl
+python -m pip install https://github.com/saheersk/keel/releases/download/v1.7.1/keel_code_map-1.7.1-py3-none-any.whl
 ```
 
 The wheel includes the viewer and TypeScript library. Pip installs a third-party
@@ -69,7 +69,7 @@ Alternatively, give your agent this prompt:
 
 **Decide what to test next.** Open **Tests**. Filter to *Untested · changes data*; click one; its **Tests** tab lists what a good test should check and copies a ready-made prompt for Claude Code.
 
-**Plan for growth.** Open the **System** view (key `4`). Move the traffic slider: the board shows where your system breaks and why. **Next step** is the cheapest fix at that traffic; **Auto** adds each upgrade at the traffic it becomes needed; **Growth path** lists them all with the traffic for each. Put your real server sizes in `keel.json → capacity.profiles` first.
+**Plan for growth.** Open the **System** view (key `3`). Move the traffic slider: the board shows where your system breaks and why. **Next step** is the cheapest fix at that traffic; **Auto** adds each upgrade at the traffic it becomes needed; **Growth path** lists them all with the traffic for each. Put your real server sizes in `keel.json → capacity.profiles` first.
 
 **Test one feature at a time.** In the System view, pick a feature area (each part of your API) or a single flow from the menu. The board shows only that feature's traffic and the parts of the backend it uses, with its own breaking point and growth path. **Trace a request** flies through the functions one of its requests runs, in order, on the 3D map.
 
@@ -87,7 +87,7 @@ Alternatively, give your agent this prompt:
 
 Tests sit on a sixth floor, hidden until you open the Tests tab. Hover a floor label to read what it means.
 
-The viewer opens on the **Map** (key `1`): a canvas you scroll to zoom, drag to move, and click to go inside, from the whole system down to one function's flow. **Folders** groups by code location, **API** by feature and endpoint. Press `Esc` to go back up. **3D / Game** (keys `2 3`) draw the same units in space; from the Map, **3D of this** shows only the part you are in. The **System** view (key `4`) draws the running parts as boxes with traffic flowing between them; double-click a box to open it in the Map. By default it shows key units only; set **Show → everything** to see every helper.
+The viewer opens on the **Map** (key `1`): a canvas you scroll to zoom, drag to move, and click to go inside, from the whole system down to one function's flow. **Folders** groups by code location, **API** by feature and endpoint. Press `Esc` to go back up. **3D** (key `2`) draws the same units in space; from the Map, **3D of this** shows only the part you are in. The **System** view (key `3`) draws the running parts as boxes with traffic flowing between them; double-click a box to open it in the Map. By default it shows key units only; set **Show → everything** to see every helper.
 
 ## What you get
 
@@ -184,7 +184,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: saheersk/keel@v1.7.0
+      - uses: saheersk/keel@v1.7.1
 ```
 
 ## Activity, history and infrastructure costs

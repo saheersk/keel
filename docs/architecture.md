@@ -37,7 +37,7 @@ Nodes have `id`, `kind`, `name`, `file`, `line`, `layer` (0 to 5) and, depending
 
 ## Viewer
 
-`viewer/app.js` draws the graph with 3d-force-graph and three.js (bundled into `viewer/vendor.js` by `npm install`). Floors are fixed heights (3D, Game) or columns (2D). `viewer/system.js` draws the System view: the running parts as boxes, with a capacity estimate per box and suggested upgrades. All capacity numbers are estimates from the code's shape and are labelled as such.
+`viewer/app.js` draws the graph with 3d-force-graph and three.js (bundled into `viewer/vendor.js` by `npm install`). Floors are fixed heights (3D) or columns (2D). `viewer/system.js` draws the System view: the running parts as boxes, with a capacity estimate per box and suggested upgrades. All capacity numbers are estimates from the code's shape and are labelled as such.
 
 ## Testing
 

@@ -519,7 +519,7 @@
     $("#atlas-hint").textContent = `${n} boxes here · scroll to zoom · drag to move · click a box to go inside · + and − to go in and out · Esc to go back`;
   }
 
-  // the 3D and Game views show only what is inside the level you are on
+  // the 3D view shows only what is inside the level you are on
   function scopeIds() {
     if (!S.view || (!S.view.flow && !S.view.g.parent)) return null;
     if (S.view.flow) return new Set(flowOf(S.view.flow).keys());
