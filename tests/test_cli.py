@@ -32,3 +32,24 @@ def test_not_a_repo_is_a_clear_error(tmp_path, capsys):
     with pytest.raises(SystemExit) as e:
         cli.main(["analyze", str(tmp_path), "--base", "HEAD~1", "--quiet", "--out", str(tmp_path / "o")])
     assert e.value.code != 0
+
+
+def test_branch_prompt_and_local_default(sample_repo, monkeypatch, capsys):
+    from keel import baseline
+    from tests.conftest import git
+    git(sample_repo, "branch", "production", "HEAD~1")
+    monkeypatch.setattr("builtins.input", lambda _: "production")
+    assert baseline.choose(sample_repo, True) == "production"
+    assert baseline.choose(sample_repo, False) is None
+    cli.main(["status", str(sample_repo), "--set-base", "production"])
+    assert "1 ahead" in capsys.readouterr().out
+    assert baseline.choose(sample_repo, False) == "production"
+    cli.main(["status", str(sample_repo), "--no-color"])
+    assert "production → main" in capsys.readouterr().out
+    cli.main(["status", str(sample_repo), "--commit", "HEAD"])
+    assert "production →" not in capsys.readouterr().out
+
+
+def test_bad_branch(sample_repo):
+    with pytest.raises(SystemExit, match="Unknown comparison branch"):
+        cli.main(["status", str(sample_repo), "--set-base", "not-a-branch"])

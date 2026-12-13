@@ -40,7 +40,7 @@ def clean_edges(nodes: dict, edges: list) -> list:
     """Drop edges whose ends are unknown, self-loops and duplicates (same source, target and kind)."""
     seen, clean = set(), []
     for e in edges:
-        key = (e["source"], e["target"], e["kind"])
+        key = (e["source"], e["target"], e["kind"], e.get("connection"))
         if e["source"] in nodes and e["target"] in nodes and e["source"] != e["target"] and key not in seen:
             seen.add(key)
             clean.append(e)

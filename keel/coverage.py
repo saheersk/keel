@@ -36,21 +36,25 @@ def compute(nodes: dict, edges: list, measured: Path | None = None) -> dict:
             n["tests"] = len(tested_by[n["id"]])
             n["testedBy"] = tested_by[n["id"]][:MAX_TESTED_BY]
     if measured:
-        apply_measured(nodes, json.loads(Path(measured).read_text()))
+        apply_measured(nodes, read_report(Path(measured)))
 
     def area(kinds):
         units = [n for n in nodes.values() if n["kind"] in kinds and n.get("change") != "removed"]
         return {"total": len(units), "covered": sum(1 for n in units if n["tests"])}
 
-    untested = sorted((risk(n, nodes, edges, down) for n in nodes.values() if n["kind"] == "endpoint" and not n["tests"]),
-                      key=lambda r: -r["score"])
+    untested = sorted((risk(n, nodes, edges, down) for n in nodes.values() if n["kind"] == "endpoint" and not n["tests"]), key=lambda r: -r["score"])
     return {
-        "tests": len(tests), "measured": bool(measured),
-        "backend": area(BACKEND), "endpoints": area(("endpoint",)), "frontend": area(FRONTEND), "tables": area(("table",)),
+        "tests": len(tests),
+        "measured": bool(measured),
+        "backend": area(BACKEND),
+        "endpoints": area(("endpoint",)),
+        "frontend": area(FRONTEND),
+        "tables": area(("table",)),
         "untestedEndpoints": untested,
         "thinEndpoints": sorted(n["id"] for n in nodes.values() if n["kind"] == "endpoint" and n["tests"] == 1),
-        "untestedFunctions": [n["id"] for n in sorted((n for n in nodes.values() if n["kind"] in ("function", "service", "handler", "job")
-                                                        and not n["tests"]), key=lambda n: -n.get("degree", 0))],
+        "untestedFunctions": [
+            n["id"] for n in sorted((n for n in nodes.values() if n["kind"] in ("function", "service", "handler", "job") and not n["tests"]), key=lambda n: -n.get("degree", 0))
+        ],
         "frontendTests": any(n["kind"] == "test" and n.get("lang") == "ts" for n in nodes.values()),
     }
 
@@ -61,17 +65,20 @@ def risk(n: dict, nodes: dict, edges: list, down: dict) -> dict:
     writes = sorted({e["target"].removeprefix("table:") for e in edges if e["kind"] == "writes" and e["source"] in below})
     external = sorted({nodes[x]["name"] for x in below if x in nodes and nodes[x]["kind"] in ("external", "job")})
     screens = sorted({nodes[e["source"]]["name"] for e in edges if e["target"] == n["id"] and e["kind"] == "http"})
-    return {"id": n["id"], "writes": writes, "external": external, "screens": screens,
-            "score": 3 * len(writes) + 3 * len(external) + len(screens)}
+    return {"id": n["id"], "writes": writes, "external": external, "screens": screens, "score": 3 * len(writes) + 3 * len(external) + len(screens)}
 
 
 def apply_measured(nodes: dict, report: dict) -> None:
-    """Merge a coverage.py JSON report: per Python unit, the share of its lines that ran, and which did not."""
+    """Match path components to avoid applying a.ts data to data.ts."""
     files = report.get("files", {})
     for n in nodes.values():
-        if n.get("lang") != "py" or not n.get("file") or not n.get("line"):
+        if n.get("lang") not in ("py", "ts") or not n.get("file") or not n.get("line"):
             continue
-        rec = next((v for k, v in files.items() if n["file"].endswith(k) or k.endswith(n["file"])), None)
+        path = n["file"].replace(chr(92), "/")
+        rec = files.get(path)
+        if not rec:
+            matches = [v for k, v in files.items() if ("/" + path).endswith("/" + k.removeprefix("./")) or ("/" + k).endswith("/" + path)]
+            rec = matches[0] if len(matches) == 1 else None
         if not rec:
             continue
         lo, hi = n["line"], n.get("endLine", n["line"])
@@ -80,3 +87,27 @@ def apply_measured(nodes: dict, report: dict) -> None:
         if ran or miss:
             n["lineCoverage"] = round(len(ran) / (len(ran) + len(miss)), 3)
             n["missingLines"] = miss[:40]
+
+
+def read_report(path):
+    """Normalize coverage.py, Istanbul statements and LCOV line hits."""
+    raw = path.read_text()
+    hits = collections.defaultdict(dict)
+    if raw.lstrip().startswith("{"):
+        data = json.loads(raw)
+        if "files" in data:
+            return data
+        for key, record in data.items():
+            name = record.get("path", key)
+            for sid, loc in record.get("statementMap", {}).items():
+                line = loc["start"]["line"]
+                hits[name][line] = max(hits[name].get(line, 0), record["s"].get(sid, 0))
+    else:
+        name = None
+        for row in raw.splitlines():
+            if row.startswith("SF:"):
+                name = row[3:]
+            if name and row.startswith("DA:"):
+                line, count, *_ = row[3:].split(",")
+                hits[name][int(line)] = int(count)
+    return {"files": {name: {"executed_lines": [i for i, c in lines.items() if c], "missing_lines": [i for i, c in lines.items() if not c]} for name, lines in hits.items()}}

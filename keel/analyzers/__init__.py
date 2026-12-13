@@ -1,5 +1,4 @@
-"""Language analyzers. Each reads source text only (nothing in the target repo is imported or run)
-and returns plain dicts of nodes and edges; `analyze_tree` merges them into one graph."""
+"""Collect only source facts first, then resolve HTTP and tests across all roots."""
 
 from __future__ import annotations
 
@@ -9,14 +8,80 @@ from .. import graph, linking
 from . import python, typescript
 
 
-def analyze_tree(repo: Path) -> dict:
-    """Analyze every supported language under `repo` and link them: {"nodes": {id: node}, "edges": [...], "parseErrors": [...]}."""
+def analyze_tree(repo: Path, *, defer=False) -> dict:
     py = python.analyze(repo)
     ts = typescript.analyze(repo)
-    nodes = {n["id"]: n for n in py["nodes"]}
-    nodes.update({n["id"]: n for n in ts["nodes"]})
-    edges = py["edges"] + ts["edges"]
-    linking.link_http(nodes, edges, ts["httpCalls"])
-    linking.link_tests(nodes, edges, py.get("tests", []))
+    result = {
+        "nodes": {n["id"]: n for n in py["nodes"] + ts["nodes"]},
+        "edges": py["edges"] + ts["edges"],
+        "http": ts["httpCalls"],
+        "tests": py.get("tests", []) + ts.get("tests", []),
+        "parseErrors": py.get("parseErrors", []) + ts.get("parseErrors", []),
+        "servers": ts.get("servers", []),
+        "skippedFiles": ts.get("skippedFiles", []),
+    }
+    return result if defer else finish(result)
+
+
+def finish(result):
+    nodes, edges = result["nodes"], result["edges"]
+    calls = result.pop("http")
+    # The generic TS pass also sees some framework-specific calls.
+    specific = {(c["source"], c["line"], c["method"]) for c in calls if "server" in c}
+    calls = [c for c in calls if "server" in c or (c["source"], c["line"], c["method"]) not in specific or not c["path"].startswith("{}")]
+    # Propagate the server boundary over local calls only. HTTP starts a new process.
+    downstream, _ = graph.adjacency([e for e in edges if e["kind"] in ("handles", "depends", "calls", "runs")])
+    for endpoint in list(nodes.values()):
+        if endpoint["kind"] not in ("endpoint", "job"):
+            continue
+        process = endpoint.get("server") or endpoint.get("repo") or "API"
+        for nid in graph.reach([endpoint["id"]], downstream):
+            n = nodes.get(nid)
+            if not n:
+                continue
+            if n.get("lang") == "ts" and n["kind"] == "function":
+                n["kind"] = "service"
+            if endpoint["kind"] == "endpoint" and process not in n.setdefault("servers", []):
+                n["servers"].append(process)
+    for c in calls:
+        if nodes[c["source"]].get("servers"):
+            c["server"] = True
+    linking.link_http(nodes, edges, calls)
+    linking.link_tests(nodes, edges, result.pop("tests"))
+    for edge in edges:
+        if edge.get("connection") and edge["target"] in nodes:
+            conns = nodes[edge["target"]].setdefault("connections", [])
+            if edge["connection"] not in conns:
+                conns.append(edge["connection"])
     graph.assign_layers(nodes)
-    return {"nodes": nodes, "edges": graph.clean_edges(nodes, edges), "parseErrors": py.get("parseErrors", [])}
+    result["edges"] = graph.clean_edges(nodes, edges)
+    return result
+
+
+def combine(parts, services):
+    result = {"nodes": {}, "edges": [], "tests": [], "http": [], "parseErrors": [], "skippedFiles": [], "servers": []}
+    for label, data in parts.items():
+
+        def scoped(nid, label=label):
+            return nid.replace(":", ":" + label + "/", 1)
+
+        for n in [*data["nodes"].values(), *data["tests"]]:
+            n["repo"] = label
+            n["id"] = scoped(n["id"])
+            if n.get("file"):
+                n["file"] = label + "/" + n["file"]
+            if n.get("server"):
+                n["server"] = label + "/" + n["server"]
+            if n["kind"] == "test":
+                n["calls"] = [scoped(x) for x in n["calls"]]
+                result["tests"].append(n)
+            else:
+                result["nodes"][n["id"]] = n
+        for e in data["edges"]:
+            result["edges"].append({**e, "source": scoped(e["source"]), "target": scoped(e["target"])})
+        for c in data["http"]:
+            result["http"].append({**c, "source": scoped(c["source"]), "destination": services.get(c.get("service"))})
+        result["servers"].extend(label + "/" + x for x in data["servers"])
+        for k in ("parseErrors", "skippedFiles"):
+            result[k].extend({**x, "file": label + "/" + x["file"]} for x in data[k])
+    return finish(result)

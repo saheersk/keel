@@ -2,7 +2,7 @@
 
 A holographic map of how your codebase actually flows: **screens → app logic → API → server logic → data & outside services**.
 
-Click any screen or endpoint to watch a request travel through every function in the order the code runs. See what a change touches before you merge it, which flows no test covers, roughly where each endpoint breaks under load, and where the security, performance and readability problems are, each explained in plain English anyone in the company can follow.
+Click a screen or endpoint to follow the calls Keel can infer from its source. See what a change touches before you merge it, which flows no test covers, roughly where each endpoint breaks under load, and where the security, performance and readability problems are, each explained in plain English anyone in the company can follow.
 
 ```bash
 keel analyze path/to/repo --serve          # map it and open the viewer
@@ -12,6 +12,8 @@ keel install-skill path/to/repo --hook     # Claude Code skill, a starter keel.j
 ```
 
 Everything runs on your machine. Nothing in the target repo is installed, imported or executed, and the viewer works offline.
+
+Interactive `keel status` asks for a comparison branch. Use `keel status --base origin/main` once or `keel status --set-base origin/main` to save a local default. Use `git config --local --unset keel.base` to forget it. Keel compares the selected tip with the working tree, including committed branch changes. Remote-tracking refs reflect your last fetch. Hooks using `--commit` never prompt.
 
 ## Install
 
@@ -87,13 +89,15 @@ The map is computed from code, so it can be wrong about dynamic calls or framewo
 ## Languages today
 
 - **Python**: FastAPI routes (router prefixes, `include_router`, `Depends`), SQLAlchemy models and raw SQL, job queues, boto3/httpx/smtplib/Google clients, pytest tests through fixtures and helpers.
-- **TypeScript / JavaScript**: React and React Native screens, components and hooks, file-based routing, API calls through `api.get(...)`-style clients and `fetch`.
+- **TypeScript / JavaScript**: Express routers, CommonJS, Angular routes and templates, injected clients, MongoDB models, BullMQ, Supertest, Jasmine, React and React Native screens, components and hooks, file-based routing, API calls through `api.get(...)`-style clients and `fetch`.
+
+[Map several repositories and configure review rules](docs/stack-review.md).
 
 Adding a framework means adding an extractor under `keel/analyzers/`. See [docs/architecture.md](docs/architecture.md).
 
 ## Output
 
-`<out>/index.html` (viewer), `graph.json` (everything, for tools and AI), and with `--report`, a PR-ready `REPORT.md`. `--portable` leaves your local paths out so the output can be shared.
+`<out>/index.html` (viewer), `graph.json` (everything, for tools and AI), and with `--report`, a PR-ready `REPORT.md`. `--portable` omits the absolute repository root. Maps still contain source excerpts, file names and contributor names. Review them before sharing.
 
 ## Development
 
