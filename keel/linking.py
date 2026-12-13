@@ -47,6 +47,14 @@ def find_endpoint(method: str, path: str, endpoints: list) -> dict | None:
     return None
 
 
+def _service_of(e: dict) -> str:
+    """The service an endpoint belongs to: its repo in a combined map, else the top folder of its file."""
+    if e.get("repo"):
+        return str(e["repo"]).lower()
+    f = (e.get("file") or "").replace("\\", "/")
+    return f.split("/")[0].lower() if "/" in f else ""
+
+
 def link_http(nodes: dict, edges: list, calls: list) -> None:
     """Add an `http` edge per frontend call; a call with no matching endpoint gets a `missing_endpoint` node."""
     endpoints = [n for n in nodes.values() if n["kind"] == "endpoint"]
@@ -57,6 +65,17 @@ def link_http(nodes: dict, edges: list, calls: list) -> None:
         try:
             host = urlsplit(url).hostname if re.match("^https?://", url) else None
         except ValueError:
+            continue
+        if c.get("serviceHost"):  # another service, named by its host (http://catalogue:8080/...)
+            h = c["serviceHost"].lower()
+            mine = [e for e in endpoints if _service_of(e) == h]
+            hit = find_endpoint(c["method"], url, mine) if mine else None
+            if hit:
+                edges.append({"source": c["source"], "target": hit["id"], "kind": "http", "line": c["line"]})
+                continue
+            target = "ext:" + h
+            nodes.setdefault(target, {"id": target, "kind": "external", "name": h + " service", "group": "external", "lang": "ext"})
+            edges.append({"source": c["source"], "target": target, "kind": "external", "line": c["line"]})
             continue
         service = c.get("service")
         candidates = [e for e in endpoints if e.get("repo") == c["destination"]] if c.get("destination") else endpoints

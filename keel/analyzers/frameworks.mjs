@@ -134,6 +134,9 @@ export function frameworks({
           }
           if (ts.isNewExpression(v)) p.alias.set(d.name.text, text(v.expression));
         }
+      // export { User as UserModel }: importers ask for UserModel and mean User
+      if (ts.isExportDeclaration(st) && !st.moduleSpecifier && st.exportClause && ts.isNamedExports(st.exportClause))
+        for (const el of st.exportClause.elements) if (el.propertyName) p.alias.set(el.name.text, el.propertyName.text);
       if (ts.isClassDeclaration(st) && st.name) {
         const name = st.name.text,
           fields = new Map();
@@ -467,6 +470,44 @@ export function frameworks({
       else if (ts.isBinaryExpression(n.parent) && /^module\.exports$/.test(text(n.parent.left))) p.models.set("default", model);
       add("table:" + collection, collection, "table", p, n, { connections: [] });
     });
+  // raw MongoDB driver (db.collection('users')) and Redis / ioredis clients are data stores too
+  const remember = (p, n, model) => {
+    n.keelModel = model;
+    const par = n.parent;
+    if (ts.isVariableDeclaration(par)) p.models.set(text(par.name), model);
+    else if (ts.isBinaryExpression(par) && par.operatorToken.kind === ts.SyntaxKind.EqualsToken && (ts.isIdentifier(par.left) || ts.isPropertyAccessExpression(par.left)))
+      p.models.set(text(par.left).replace(/^this\./, ""), model);
+  };
+  for (const p of parsed)
+    walk(p.sf, (n) => {
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "collection" && n.arguments[0]) {
+        const name = constString(p, n.arguments[0]);
+        if (!name) return;
+        remember(p, n, { collection: name, connection: text(n.expression.expression) });
+        add("table:" + name, name, "table", p, n, { connections: [] });
+      }
+      // Sequelize: User.init({...}, { sequelize, tableName: 'Users' }) and sequelize.define('User', {...}, { tableName })
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
+        const m = n.expression.name.text, opts = m === "init" ? n.arguments[1] : m === "define" ? n.arguments[2] : null;
+        const isInit = m === "init" && ts.isIdentifier(n.expression.expression) && opts && ts.isObjectLiteralExpression(opts) && /\bsequelize\b/.test(text(opts));
+        const isDefine = m === "define" && /sequelize|db/i.test(text(n.expression.expression)) && n.arguments[0] && constString(p, n.arguments[0]);
+        if (isInit || isDefine) {
+          const cls = isInit ? n.expression.expression.text : constString(p, n.arguments[0]);
+          const name = (opts && text(opts).match(/tableName\s*:\s*['"]([^'"]+)/)?.[1]) || cls;
+          const model = { collection: name, connection: "sequelize" };
+          if (isInit) p.models.set(cls, model); else remember(p, n, model);
+          add("table:" + name, name, "table", p, n, { connections: [] });
+        }
+      }
+      const redisNew = (ts.isNewExpression(n) && /^(Redis|IORedis|Cluster|Redis\.Cluster)$/.test(text(n.expression)))
+        || (ts.isCallExpression(n) && /(^|\.)createClient$/.test(text(n.expression)) && /\bredis\b|ioredis/.test(p.sf.text));
+      if (redisNew) {
+        remember(p, n, { collection: "redis", connection: "redis", store: "redis" });
+        add("table:redis", "Redis", "table", p, n, { connections: [], store: "redis" });
+      }
+    });
+  const REDIS_READ = /^(get|mget|hget|hgetall|hmget|exists|keys|scan|smembers|sismember|lrange|zrange\w*|ttl|getAsync|hgetallAsync)$/;
+  const REDIS_WRITE = /^(set|setex|setnx|mset|del|unlink|incr\w*|decr\w*|hset|hmset|hdel|expire\w*|lpush|rpush|lpop|rpop|sadd|srem|zadd|zrem|publish|setAsync|delAsync)$/;
   for (const p of parsed) {
     const server = /\b(express|mongoose|bullmq)\b/.test(p.sf.text);
     for (const st of p.sf.statements) {
@@ -500,15 +541,19 @@ export function frameworks({
         )
           (item.floating ||= []).push({ line: line(n), call: text(n).replace(/\s+/g, " ").slice(0, 80) });
         const [other, symbol] = binding(p, object);
-        const model = n.expression.expression?.keelModel || other.models.get(symbol);
-        if (
-          model &&
-          /^(find\w*|aggregate|countDocuments|create|insert\w*|update\w*|delete\w*|bulkWrite|replaceOne)$/.test(method)
+        const model = n.expression.expression?.keelModel || other.models.get(symbol) || p.models.get(object.replace(/^this\./, ""));
+        if (model?.store === "redis" && (REDIS_READ.test(method) || REDIS_WRITE.test(method))) {
+          const conns = byId.get("table:redis").connections;
+          if (!conns.includes("redis")) conns.push("redis");
+          edges.push({ source: t.id, target: "table:redis", kind: REDIS_WRITE.test(method) ? "writes" : "reads", line: line(n), connection: "redis" });
+        } else if (
+          model && !model.store &&
+          /^(find\w*|aggregate|count\w*|create|bulkCreate|insert\w*|update\w*|upsert|delete\w*|destroy|increment|decrement|bulkWrite|replaceOne)$/.test(method)
         ) {
           const table = "table:" + model.collection,
             conns = byId.get(table).connections;
           if (!conns.includes(model.connection)) conns.push(model.connection);
-          const kind = /update|delete|insert|write|create|replace/i.test(method) ? "writes" : "reads";
+          const kind = /update|delete|insert|write|create|replace|upsert|destroy|increment|decrement/i.test(method) ? "writes" : "reads";
           edges.push({ source: t.id, target: table, kind, line: line(n), connection: model.connection });
         }
         const q = p.queues.get(object) || other.queues.get(symbol);
@@ -519,12 +564,16 @@ export function frameworks({
           const job = n.arguments[0].text || expr;
           link(add("job:" + job, job, "job", p, n), handler(p, n.arguments.at(-1), "job " + job), "runs", n);
         }
+        // request(url, cb), request.post(url), got(url), needle('get', url), superagent.get(url)
+        const fnClient = /^(request|got|needle|superagent|rp|requestPromise|nodeFetch)$/.test(expr) || /^require\(['"](request|got|node-fetch|axios)['"]\)$/.test(expr);
         const verb =
-          expr === "fetch" ? text(n.arguments[1]).match(/method\s*:\s*['"]([A-Z]+)/)?.[1] || "GET" : HTTP_VERBS[method];
+          expr === "fetch" || fnClient
+            ? text(n.arguments[1]).match(/method\s*:\s*['"]([A-Za-z]+)/)?.[1]?.toUpperCase() || "GET"
+            : HTTP_VERBS[method];
         if (
           !verb ||
           !(
-            expr === "fetch" ||
+            expr === "fetch" || fnClient || /^(request|got|superagent|needle)$/.test(object) ||
             ["axios", "http", "api", "client", "apiClient", ...(config.http?.clients || [])].includes(
               object.replace(/^this\./, ""),
             ) ||
@@ -559,6 +608,19 @@ export function frameworks({
           }
         }
         if (!url) return;
+        // 'http://' + catalogueHost + ':8080/product/' + sku: another service, named by its host variable's default
+        let hostService = null;
+        const hostMatch = url.match(/^https?:\/\/\{\}(?::\d+)?(\/.*)?$/);
+        if (hostMatch) {
+          const hostExpr = ts.isBinaryExpression(arg) ? (function first(e) { return ts.isBinaryExpression(e) ? (ts.isStringLiteral(e.left) && /^https?:\/\/$/.test(e.left.text) ? e.right : first(e.left)) : e; })(arg)
+            : ts.isTemplateExpression(arg) ? arg.templateSpans[0]?.expression : null;
+          const hostName = hostExpr && (ts.isBinaryExpression(hostExpr) ? hostExpr.left : hostExpr);
+          // var catalogueHost = process.env.CATALOGUE_HOST || 'catalogue' -> "catalogue"
+          const init = hostName && ts.isIdentifier(hostName) ? p.consts.get(hostName.text) : null;
+          const lit = init && text(init).match(/(?:\|\||\?\?)\s*['"]([\w.-]+)['"]/)?.[1];
+          hostService = lit || (hostName ? text(hostName).split(".").at(-1).replace(/_?(host|url|addr|address)$/i, "").toLowerCase() : null) || null;
+          url = hostMatch[1] || "/";
+        }
         let base = text(arg).match(/^\x60\$\{([^}]+)\}/)?.[1];
         // `const domain = environment.apiDomain` in the registry file: follow the alias
         const alias = base && argFile.consts.get(base);
@@ -579,6 +641,7 @@ export function frameworks({
           !config.http?.clients?.includes(object)
         )
           return;
+        if (hostService) { httpCalls.push({ source: t.id, path: url, service: null, serviceHost: hostService, method: verb, line: line(n), server }); return; }
         httpCalls.push({ source: t.id, path: url, service, method: verb, line: line(n), server });
       });
     }

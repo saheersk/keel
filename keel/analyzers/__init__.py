@@ -14,7 +14,7 @@ def analyze_tree(repo: Path, *, defer=False) -> dict:
     result = {
         "nodes": {n["id"]: n for n in py["nodes"] + ts["nodes"]},
         "edges": py["edges"] + ts["edges"],
-        "http": ts["httpCalls"],
+        "http": py.get("httpCalls", []) + ts["httpCalls"],
         "tests": py.get("tests", []) + ts.get("tests", []),
         "parseErrors": py.get("parseErrors", []) + ts.get("parseErrors", []),
         "servers": ts.get("servers", []),

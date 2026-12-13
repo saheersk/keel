@@ -437,3 +437,67 @@ def test_flask_routes(tmp_path):
     )
     eps = {n["name"] for n in g["nodes"] if n["kind"] == "endpoint"}
     assert {"POST /pay/{id}", "GET /health", "GET /admin/stats"} <= eps
+
+
+# ---------------------------------------------------------------- microservices (Robot Shop shapes)
+def test_raw_mongo_redis_and_service_calls(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {
+                "catalogue/server.js": """const express = require('express'); const app = express(); var collection;
+mongoClient.connect(url, (e, client) => { const db = client.db('catalogue'); collection = db.collection('products'); });
+app.get('/product/:sku', (req, res) => { collection.findOne({ sku: req.params.sku }).then((p) => res.json(p)); });
+app.listen(8080);""",
+                "cart/server.js": """const express = require('express'); const request = require('request'); const redis = require('redis');
+var catalogueHost = process.env.CATALOGUE_HOST || 'catalogue';
+const redisClient = redis.createClient({ host: 'redis' });
+const app = express();
+app.get('/add/:id/:sku', (req, res) => {
+  request('http://' + catalogueHost + ':8080/product/' + req.params.sku, (err, r, body) => { redisClient.set(req.params.id, body); res.json({}); });
+});
+app.get('/cart/:id', (req, res) => redisClient.get(req.params.id, (e, d) => res.send(d)));
+app.listen(8080);""",
+                "payment/payment.py": """import os
+import requests
+from flask import Flask
+USER = os.getenv('USER_HOST', 'user')
+app = Flask(__name__)
+
+class Publisher:
+    EXCHANGE = 'robot-shop'
+    ROUTING_KEY = 'orders'
+
+    def publish(self, msg):
+        self._channel.basic_publish(exchange=self.EXCHANGE, routing_key=self.ROUTING_KEY, body=msg)
+
+@app.route('/pay/<id>', methods=['POST'])
+def pay(id):
+    requests.get('http://{user}:8080/check/{id}'.format(user=USER, id=id))
+    Publisher().publish('x')
+    return 'ok'
+""",
+                "user/server.js": "const express = require('express'); const app = express();\napp.get('/check/:id', (req, res) => res.send('ok'));\napp.listen(8080);",
+            },
+        )
+    )
+    tables = {n["name"] for n in g["nodes"] if n["kind"] == "table"}
+    assert {"products", "Redis"} <= tables
+    e = names(g)
+    assert ("GET /add/:id/:sku handler", "http", "GET /product/:sku") in e
+    assert ("pay", "http", "GET /check/:id") in e
+    assert ("GET /add/:id/:sku handler", "writes", "Redis") in e and ("GET /cart/:id handler", "reads", "Redis") in e
+    assert any(n["kind"] == "job" and n["name"] == "job: orders" for n in g["nodes"])
+
+
+def test_sequelize_models_and_export_aliases(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {
+                "models/user.ts": "import { Model } from 'sequelize'\nclass User extends Model {}\nconst init = (sequelize) => { User.init({}, { tableName: 'Users', sequelize }) }\nexport { User as UserModel, init }",
+                "routes/login.ts": "import { UserModel } from '../models/user'\nexport function find () { return UserModel.findOne({ where: { id: 1 } }) }\nexport function drop (id) { return UserModel.destroy({ where: { id } }) }",
+            },
+        )
+    )
+    assert {("find", "reads", "Users"), ("drop", "writes", "Users")} <= names(g)
