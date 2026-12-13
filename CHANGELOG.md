@@ -10,6 +10,12 @@ Run `keel analyze` again to rebuild existing maps with the new viewer. Expect:
 - **Handler names change.** Unnamed route handlers are now named after their route, so a `keel status --base` comparison against a map built with 1.1.0 shows them as changed once.
 - **Findings change.** Some security findings change severity or disappear, and some new rules fire for the first time.
 
+### Large codebases
+
+- New **Map** view (key `1`, the default): a zoomable canvas you click into, from the whole system to folders, files and one function's flow. It draws one level at a time, so a 60,000-unit codebase opens in under a second and stays at 60 fps. Switch between **Folders** and **API** (features → sub-features → endpoints). Boxes on the right show what this level talks to outside itself. **3D of this** shows only the part you are inside. It replaces the 2D view.
+- System view: double-click a box to open that part in the Map. Big systems show the busiest outside services and group the rest. Endpoint counts per server are fixed, and maps that list servers as objects no longer break the view.
+- Big maps (over 3,000 units) load a lighter `graph.js`: source code moves to `code/` files fetched when you open a unit's code, and links are stored compactly. On a 63,000-unit map this cuts the first load from 55 MB to 25 MB (2 MB gzipped). `graph.json` keeps the full format for tools.
+
 ### Map accuracy (from the 1.x field report)
 
 - Express sign-in middleware wrapped in an arrow function, `(req, res, next) => Auth.verifyToken(req, res, next)`, now counts as sign-in. Role middleware wrapped the same way, `requireRole(['ADMIN'])(req, res, next)`, keeps its roles. Without `auth.middleware` in keel.json, the route's own middleware names are used. (I1)
@@ -29,10 +35,6 @@ Run `keel analyze` again to rebuild existing maps with the new viewer. Expect:
 - Floating-promise findings point at the call itself and name it. Every JS rule's detail shows the exact expression. (I9)
 - New for JavaScript: `eval` / `new Function` / string timers (I11), SSRF and missing timeouts on `axios`, `fetch` and `got` in request paths (I13). Secret names like `accessToken` and `WHATSAPP_API_KEY` are caught (I12).
 - New rule `security.webhook-signature`: a POST webhook whose code never reads a signature header or computes an HMAC. Commented-out checks do not count. Add header names under `webhooks.signatureHeaders`. (I16)
-
-- New **Map** view (key `1`, the default): a zoomable canvas you click into, from the whole system to folders, files and one function's flow. It draws one level at a time, so a 60,000-unit codebase opens in under a second and stays at 60 fps. Switch between **Folders** and **API** (features → sub-features → endpoints). Boxes on the right show what this level talks to outside itself. **3D of this** shows only the part you are inside. It replaces the 2D view.
-- System view: double-click a box to open that part in the Map. Big systems show the busiest outside services and group the rest. Endpoint counts per server are fixed, and maps that list servers as objects no longer break the view.
-- Big maps (over 3,000 units) load a lighter `graph.js`: source code moves to `code/` files fetched when you open a unit's code, and links are stored compactly. On a 63,000-unit map this cuts the first load from 55 MB to 25 MB (2 MB gzipped). `graph.json` keeps the full format for tools.
 
 ## v1.1.0
 
