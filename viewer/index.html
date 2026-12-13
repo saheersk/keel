@@ -299,6 +299,7 @@
   .chipx { display: inline-block; font: 700 9.5px var(--mono); letter-spacing: .06em; text-transform: uppercase; padding: 1px 6px; border-radius: 3px; color: #120606; }
   .boot.gone { opacity: 0; pointer-events: none; }
   @media (max-width: 1200px) { :root { --left-w: 310px; --right-w: 390px; } .gauge .t { display: none; } }
+.live{color:#5be3a0;margin-left:6px;font-size:11px}
 </style>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%227%22%20fill%3D%22%23081612%22%2F%3E%3Cpath%20fill%3D%22%238fffc0%22%20d%3D%22M5%206h6v20H5zM14%2014%2021%206h7l-9%2010%209%2010h-7l-7-8z%22%2F%3E%3C%2Fsvg%3E">
 <style>
@@ -420,13 +421,18 @@ body[data-view="system"] #system{display:block;overflow:auto}
 </style><style>
 
 /* System view: zoomable board and the "what this part does" card */
-.sys-board{position:relative;min-height:0;overflow:hidden;border-radius:8px}
-.sys-board .sys-svg{cursor:grab;touch-action:none}
+.sys-port{min-height:0;overflow:auto;display:grid;justify-items:safe center;align-items:safe center;scrollbar-color:#42765e #0b1714;user-select:none}
+.sys-board{display:grid;grid-template-rows:auto minmax(0,1fr);position:relative;min-height:0;overflow:hidden;border-radius:8px}
+.sys-board .sys-svg{cursor:grab;touch-action:auto}
 .sys-board .sys-svg.panning{cursor:grabbing}
-.sys-zoom{position:absolute;right:10px;top:10px;display:flex;gap:4px;z-index:2}
+.sys-zoom{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;padding:4px;font:12px var(--mono);gap:4px;z-index:2}
 .sys-zoom button{background:rgba(10,20,17,.9);border:1px solid var(--edge);color:var(--dim);font:600 12px var(--mono);min-width:30px;height:28px;border-radius:5px;cursor:pointer}
 .sys-zoom button:hover{color:var(--cyan);border-color:var(--edge-hi)}
-.sys-hint{position:absolute;left:10px;bottom:8px;font:10.5px var(--mono);color:var(--dim);opacity:.75;pointer-events:none}
+.sys-hint{margin-right:auto;color:var(--dim)}
+.sys-scale{min-width:46px;text-align:center}
+.sys-board .sb-t{font-size:13px}
+.sys-board .sb-s,.sys-board .sb-v{font-size:11.5px}
+@media(max-width:1100px){.sys-hint{display:none}}
 .sbox.picked rect:first-child{stroke:var(--cyan);stroke-width:2.5px}
 .about{border:1px solid var(--edge-hi);border-radius:8px;padding:12px;margin-bottom:12px;background:rgba(125,255,168,.04)}
 .about.empty{border-style:dashed;border-color:var(--edge);background:none}
@@ -471,7 +477,7 @@ select optgroup{color:#7dffa8;font-style:normal;font-weight:600}
 body[data-view="map"] #atlas{display:block}
 body[data-view="map"]:has(#right.open) #atlas{right:calc(var(--right-w) + 24px)}
 body[data-view="map"] :is(#graph,#floors,#map-review,#jump){display:none!important}
-#atlas-cv{position:absolute;inset:44px 0 0 0;width:100%;height:calc(100% - 44px);cursor:grab;touch-action:none}
+#atlas-cv{position:absolute;inset:44px 0 0 0;width:100%;height:calc(100% - 44px);cursor:grab;touch-action:auto}
 #atlas-bar{position:absolute;left:0;right:0;top:0;height:44px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 12px;border-bottom:1px solid var(--edge);background:rgba(10,20,17,.9)}
 #atlas-bar .crumbs{font:12px var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 #atlas-bar .crumbs a{color:var(--cyan);cursor:pointer;text-decoration:none}
@@ -491,7 +497,16 @@ body[data-view="map"] :is(#graph,#floors,#map-review,#jump){display:none!importa
 #atlas-tip i{color:var(--cyan);font-style:normal}
 #atlas-hint{position:absolute;left:12px;bottom:10px;font:10.5px var(--mono);color:var(--dim);pointer-events:none;opacity:.8}
 </style>
-</head>
+<style>
+.person .row[data-area],.person .row:not(:has(.dot)):not(:has(.tag)){grid-template-columns:minmax(0,1fr) auto}
+.person .row[data-area] .nm{display:block;white-space:normal;overflow-wrap:anywhere}
+.person .bar{width:55px}
+.person button.card,.person-issue{color:inherit;text-align:left;cursor:pointer;font:inherit}
+.person button.card[aria-pressed=true]{border-color:var(--cyan);background:#16352b}
+.person .cs,.person-issue small{display:block;color:var(--dim)}
+.person-issue{width:100%;border:0;border-bottom:1px solid var(--edge);background:transparent;padding:12px 6px;overflow-wrap:anywhere}
+.person-issue:hover{background:#143026}
+</style></head>
 <body data-view="3d">
 <div id="graph"></div>
 <div class="fx vignette"></div><div class="fx scan"></div>

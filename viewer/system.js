@@ -179,7 +179,7 @@
     const apiId = i => i === 0 ? "api" : "api"+i;
     processes.forEach((name,i) => {
       const count = sys.eps.filter(e => srvOf(e) === name).length;
-      add(apiId(i),apiX,mid - 50 + 102*i,(name === "API" ? "API server" : name.slice(-20)) + (S.servers > 1 ? " ×"+S.servers : ""),count+" endpoints","api");
+      add(apiId(i),apiX,mid - 50 + 102*i,(name === "API" ? "API server" : name) + (S.servers > 1 ? " ×"+S.servers : ""),count+" endpoints","api");
       boxes[boxes.length - 1].process = name;
     });
     if (S.added.has("split")) add("svc", apiX, mid - 50 + 102*processes.length, (sys.groups[0]?.name || "API").slice(-14)+" service", "split out", "api");
@@ -217,6 +217,12 @@
     }
     if (S.added.has("queue")) for (const b of boxes.filter((x) => x.kind === "ext")) links.push(["workers", b.id, "ext"]);
     else if (ids.has("workers")) for (const b of boxes.filter((x) => x.kind === "ext").slice(0, 1)) links.push(["workers", b.id, "ext"]);
+    // Start each long column near the top so the first viewport shows useful routes.
+    if (processes.length > 5) {
+      const starts = new Map();
+      for (const b of boxes) starts.set(b.x, Math.min(starts.get(b.x) ?? Infinity, b.y));
+      for (const b of boxes) b.y += 32 - starts.get(b.x);
+    }
     return { boxes, links };
   }
   const boxLoad = (b, r) => (b.kind === "api" ? Math.max(r.load.api, r.load.threads) : b.kind === "db" ? r.load.db / (b.id === "replica" ? 1 : 1) : b.kind === "cache" ? r.load.cache
@@ -233,7 +239,7 @@
       else if (kind === "api") nodes = sys.eps.filter(e => srvOf(e) === b.process);
       if (["db", "replica", "cache"].includes(kind)) nodes = sys.tables;
       if (kind === "workers") nodes = sys.jobs;
-      if (kind === "ext") nodes = sys.externals.filter(n => n.name === b.title);
+      if (kind === "ext") nodes = b.id === "ext:more" ? sys.externals.slice(6) : sys.externals.filter(n => n.name === b.title);
       if (kind === "client" && sys.apps.length) {
         nodes = sys.eps.filter(e => S.clients.get(e.id)?.has(b.id.slice(4)));
       }
@@ -368,19 +374,32 @@
       ${body}<div class="actions"><button class="btn" data-fault-go="${esc(b.id)}">Simulate an outage here</button><button class="btn" data-open-map="${esc(b.id)}">Open in Map ↗</button></div></div>`;
   }
 
-  // zoom and pan on the board: the viewBox is kept in S.vb so redraws keep your view
-  function zoomBy(svg, f, cx, cy) {
-    const [x, y, w, h] = (svg.getAttribute("viewBox") || svg.dataset.full).split(" ").map(Number);
-    const full = svg.dataset.full.split(" ").map(Number);
-    const nw = Math.min(full[2] * 2, Math.max(full[2] / 12, w * f)), k = nw / w, nh = h * k;
-    cx ??= x + w / 2; cy ??= y + h / 2;
-    S.vb = [cx - (cx - x) * k, cy - (cy - y) * k, nw, nh].map((v) => Math.round(v * 10) / 10);
-    svg.setAttribute("viewBox", S.vb.join(" "));
+  // Preserve readable pixels per box even when a tall service list would shrink the SVG.
+  function sizeBoard(port, mode, anchor) {
+    const svg = port.querySelector("svg");
+    const {width, height} = svg.viewBox.baseVal;
+    const fit = Math.min(port.clientWidth / width, port.clientHeight / height);
+    const scale = mode === "fit" ? fit : mode === "read" ? Math.max(1, Math.min(1.4, fit)) : mode;
+    svg.style.width = width * scale + "px";
+    svg.style.height = height * scale + "px";
+    $(".sys-scale").textContent = Math.round(scale * 100) + "%";
+    if (anchor) {
+      const rect = svg.getBoundingClientRect();
+      port.scrollBy(rect.left + anchor.x * scale - anchor.cx, rect.top + anchor.y * scale - anchor.cy);
+    }
   }
-  function svgPoint(svg, ev) {
-    const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
-    return pt.matrixTransform(svg.getScreenCTM().inverse());
+  function zoomBoard(port, factor, event) {
+    const rect = port.getBoundingClientRect(), svg = port.querySelector("svg");
+    const cx = event?.clientX ?? rect.left + rect.width / 2;
+    const cy = event?.clientY ?? rect.top + rect.height / 2;
+    const box = svg.getBoundingClientRect(), scale = box.width / svg.viewBox.baseVal.width;
+    S.zoom = Math.min(3, Math.max(0.1, scale * factor));
+    sizeBoard(port, S.zoom, {cx, cy, x:(cx-box.left)/scale, y:(cy-box.top)/scale});
   }
+  const resizeBoard = new ResizeObserver(([entry]) => {
+    if (entry.target.isConnected && entry.target.clientWidth) sizeBoard(entry.target, S.zoom);
+  });
+  const short = (text, limit) => text.length > limit ? text.slice(0,limit-1) + "…" : text;
 
   function render() {
     const h = window.keel;
@@ -421,10 +440,18 @@
     const active = scenario.target?.kind === "table" ? "db" : scenario.target?.kind === "handler" ? "api" : scenario.target?.id;
     const color = S.repaired ? C.warn : C.bad;
     S.packets = [];
+    const focusBox = boxes.some(b => b.id === S.pick) ? S.pick : active;
+    const connected = l => !focusBox || l[0] === focusBox || l[1] === focusBox;
+    S.streams = links.map((l, i) => ({l, i})).filter(({l}) => connected(l));
     S.boxes = boxes; S.links = links; S.result = scenario.current || r;
     const W = Math.max(...boxes.map((b) => b.x + b.w)) + 40, H = Math.max(...boxes.map((b) => b.y + b.h)) + 40;
-    if (S.vbFor !== W + "x" + H) S.vb = null;  // the layout changed: start from the whole board
-    S.vbFor = W + "x" + H;
+    const previous = $(".sys-port");
+    const key = [S.feature, W, H].join("|");
+    const keep = previous && key === S.layoutKey;
+    const left = keep ? previous.scrollLeft : 0, top = keep ? previous.scrollTop : 0;
+    if (!keep) S.zoom = "read";
+    S.layoutKey = key;
+    resizeBoard.disconnect();
     const at = Object.fromEntries(boxes.map((b) => [b.id, b]));
     const path = ([a, b]) => { const s = at[a], t = at[b]; const x1 = s.x + s.w, y1 = s.y + s.h / 2, x2 = t.x, y2 = t.y + t.h / 2, mx = (x1 + x2) / 2;
       return x2 > x1 ? `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` : `M${s.x + s.w / 2},${s.y + s.h} C${s.x + s.w / 2},${y2} ${t.x + t.w / 2},${y2} ${t.x + t.w / 2},${t.y}`; };
@@ -445,19 +472,21 @@
           </div>
         </div>
         <div class="sys-board">
-        <div class="sys-zoom"><button data-zoom="in" title="zoom in">+</button><button data-zoom="out" title="zoom out">−</button><button data-zoom="fit" title="fit the whole system">Fit</button></div>
-        <div class="sys-hint">scroll to zoom · drag to move · click a part to see what it does · double-click to open it in the Map</div>
-        <svg class="sys-svg" viewBox="${S.vb && S.vbFor === W + "x" + H ? S.vb.join(" ") : `0 0 ${W} ${H}`}" data-full="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+        <div class="sys-zoom"><span class="sys-hint">Scroll or drag · Click to inspect</span>
+          <button data-zoom="out" aria-label="Zoom out">−</button><span class="sys-scale"></span><button data-zoom="in" aria-label="Zoom in">+</button>
+          <button data-zoom="read">Readable</button><button data-zoom="fit">Fit all</button></div>
+        <div class="sys-port" tabindex="0" aria-label="System diagram">
+        <svg class="sys-svg" viewBox="0 0 ${W} ${H}">
           <defs><pattern id="sysgrid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="rgba(125,255,168,.05)"/></pattern></defs>
           <rect width="${W}" height="${H}" fill="url(#sysgrid)"/>
-          ${links.map((l, i) => `<path id="sl${i}" d="${path(l)}" fill="none" stroke="${C.edge}" stroke-width="1.4" ${l[2] === "ext" || l[2] === "job" ? 'stroke-dasharray="4 4"' : ""}/>`).join("")}
+          ${links.map((l, i) => `<path id="sl${i}" d="${path(l)}" fill="none" stroke="${C.edge}" opacity="${connected(l) ? (links.length > 30 && !focusBox ? 0.35 : 1) : 0.09}" stroke-width="1.4" ${l[2] === "ext" || l[2] === "job" ? 'stroke-dasharray="4 4"' : ""}/>`).join("")}
           <g id="syspk"></g>
           ${boxes.map((b) => { const u = boxLoad(b, r); const col = b.kind === "client" ? C.ok : tone(u);
             return `<g class="sbox ${S.pick === b.id ? "picked" : ""}" role="button" tabindex="0" aria-label="${esc(b.title)}: show what it does" data-box="${esc(b.id)}" transform="translate(${b.x},${b.y})"><rect width="${b.w}" height="${b.h}" rx="6" fill="rgba(10,20,17,.92)" stroke="${active === b.id ? color : col}" stroke-width="${active === b.id ? 3 : 1}"/>
-              <text x="12" y="22" class="sb-t">${esc(b.title)}</text><text x="12" y="39" class="sb-s">${active === b.id ? (S.repaired ? "Fix simulated" : "Simulated outage") : esc(b.sub)}</text>
+              <title>${esc(b.title)} · ${esc(b.sub)}</title><text x="12" y="22" class="sb-t">${esc(short(b.title,18))}</text><text x="12" y="39" class="sb-s">${active === b.id ? (S.repaired ? "Fix simulated" : "Simulated outage") : esc(short(b.sub,21))}</text>
               ${b.kind === "client" ? "" : `<rect x="12" y="52" width="${b.w - 64}" height="7" rx="2" fill="rgba(125,255,168,.08)"/><rect x="12" y="52" width="${Math.min(1, u) * (b.w - 64)}" height="7" rx="2" fill="${col}"/>
               <text x="${b.w - 12}" y="59" text-anchor="end" class="sb-v" fill="${col}">${b.kind === "ext" ? fmt(r.load.ext) + "/s" : u >= 2 ? fmt(u) + "× over" : Math.round(u * 100) + "%"}</text>`}</g>`; }).join("")}
-        </svg>
+        </svg></div>
         </div>
         <div class="sys-foot">
           <div><span>Load limit</span><b>${fmt(r.cap)} req/s</b>${S.added.size ? `<i style="color:${r.cap > base.cap ? C.ok : C.dim}">was ${fmt(base.cap)}</i>` : ""}</div>
@@ -477,6 +506,10 @@
             <div class="up-w">${esc(u.why)}${S.firstAt?.[u.id] ? `<span class="when">needed from about ${fmt(S.firstAt[u.id])} req/s</span>` : `<span class="when">not on the growth path for this server</span>`}</div><div class="up-f"><span>alone: ${fmt(base.cap)} → <b style="color:${alone.cap > base.cap * 1.2 ? C.ok : C.dim}">${fmt(alone.cap)}</b> req/s</span><button class="btn ${on ? "on" : ""}">${on ? (u.count ? `✓ ${S[u.count]}` : "✓ added") : "+ add"}</button></div></div>`; }).join("")}
         <div class="sys-s" style="margin-top:10px">Estimates from the code's shape and the server sizes in <code>keel.json → capacity</code>, not measurements. Confirm with a load test before you spend money.</div>
       </div>`;
+    const port = $(".sys-port");
+    sizeBoard(port, S.zoom);
+    port.scrollTo(left, top);
+    resizeBoard.observe(port);
     S.paths = links.map((_, i) => $(`#sl${i}`));
   }
 
@@ -487,8 +520,8 @@
     if (!g || !S.paths?.length || document.body.dataset.view !== "system") return;
     const r = S.result;
     const spawn = Math.min(1.5, 0.08 + Math.log10(1 + S.rps) * 0.12);
-    S.links.forEach((l, i) => {
-      if (Math.random() < spawn * (l[2] === "req" ? 1 : 0.5)) S.packets.push({ i, t: 0, bad: Math.random() < r.fail, speed: 0.006 + Math.random() * 0.006 });
+    S.streams.forEach(({l, i}) => {
+      if (Math.random() < spawn * Math.min(1, 12 / S.streams.length) * (l[2] === "req" ? 1 : 0.5)) S.packets.push({ i, t: 0, bad: Math.random() < r.fail, speed: 0.006 + Math.random() * 0.006 });
     });
     if (S.packets.length > 400) S.packets.splice(0, S.packets.length - 400);
     let out = "";
@@ -515,28 +548,30 @@
         }
       });
       box.addEventListener("wheel", (e) => {
-        const svg = e.target.closest(".sys-svg");
-        if (!svg) return;
+        const port = e.target.closest(".sys-port");
+        if (!port || !(e.ctrlKey || e.metaKey)) return;
         e.preventDefault();
-        const pt = svgPoint(svg, e);
-        zoomBy(svg, Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), pt.x, pt.y);
+        zoomBoard(port, Math.exp(-e.deltaY * 0.008), e);
       }, { passive: false });
-      box.addEventListener("pointerdown", (e) => {
-        const svg = e.target.closest(".sys-svg");
-        if (!svg || e.button !== 0) return;
-        const start = svgPoint(svg, e), vb0 = (svg.getAttribute("viewBox") || svg.dataset.full).split(" ").map(Number);
-        let moved = false;
-        const move = (ev) => {
-          const r = svg.getBoundingClientRect(), k = Math.max(vb0[2] / r.width, vb0[3] / r.height);
-          const dx = (ev.clientX - e.clientX) * k, dy = (ev.clientY - e.clientY) * k;
-          if (!moved && Math.abs(ev.clientX - e.clientX) + Math.abs(ev.clientY - e.clientY) < 4) return;
-          moved = true; svg.classList.add("panning");
-          S.vb = [vb0[0] - dx, vb0[1] - dy, vb0[2], vb0[3]];
-          svg.setAttribute("viewBox", S.vb.join(" "));
+      box.addEventListener("pointerdown", e => {
+        const port = e.target.closest(".sys-port");
+        if (!port || e.button !== 0 || e.pointerType === "touch") return;
+        const left = port.scrollLeft, top = port.scrollTop;
+        const move = ev => {
+          const dx = ev.clientX - e.clientX, dy = ev.clientY - e.clientY;
+          if (Math.abs(dx) + Math.abs(dy) < 4) return;
+          S.dragged = true;
+          port.scrollTo(left - dx, top - dy);
         };
-        const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); svg.classList.remove("panning"); if (moved) S.dragged = true; setTimeout(() => (S.dragged = false), 0); };
-        addEventListener("pointermove", move); addEventListener("pointerup", up);
-        void start;
+        const up = () => {
+          removeEventListener("pointermove", move);
+          removeEventListener("pointerup", up);
+          removeEventListener("pointercancel", up);
+          setTimeout(() => S.dragged = false, 0);
+        };
+        addEventListener("pointermove", move);
+        addEventListener("pointerup", up);
+        addEventListener("pointercancel", up);
       });
       box.addEventListener("dblclick", (e) => {
         const b = e.target.closest("[data-box]");
@@ -548,8 +583,12 @@
       box.addEventListener("click", (e) => {
         const zoom = e.target.closest("[data-zoom]");
         if (zoom) {
-          const svg = $("#system .sys-svg");
-          if (zoom.dataset.zoom === "fit") { S.vb = null; svg.setAttribute("viewBox", svg.dataset.full); } else zoomBy(svg, zoom.dataset.zoom === "in" ? 0.75 : 1.33);
+          const port = $(".sys-port"), mode = zoom.dataset.zoom;
+          if (mode === "fit" || mode === "read") {
+            S.zoom = mode;
+            sizeBoard(port, mode);
+            port.scrollTo(0,0);
+          } else zoomBoard(port, mode === "in" ? 1.25 : 0.8);
           return;
         }
         if (S.dragged) { S.dragged = false; return; }
