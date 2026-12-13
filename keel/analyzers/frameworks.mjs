@@ -18,6 +18,7 @@ export function frameworks({
   repo,
   exportsOf,
   skippedImport,
+  prismaFiles = [],
 }) {
   const byFile = new Map(parsed.map((p) => [p.file, p])),
     byId = new Map(nodes.map((n) => [n.id, n]));
@@ -460,6 +461,27 @@ export function frameworks({
   // Persist the connection alongside each query, including imported global models.
   // (a per-run table, not a property on the parsed node: keel watch reuses parsed files between runs)
   const inlineModel = new WeakMap();
+  // Prisma: every `model X { ... }` in a .prisma schema is a table (named by @@map when it has one), and
+  // prisma.x.findMany() / tx.x.update() calls read and write it. The client accessor is the model name in lowerCamel.
+  const prismaModels = new Map(); // accessor -> table id
+  for (const f of prismaFiles) {
+    let src;
+    try { src = fs.readFileSync(f, "utf8"); } catch { continue; }
+    const r = path.relative(repo, f).split(path.sep).join("/");
+    for (const m of src.matchAll(/^[ \t]*model\s+(\w+)\s*\{([\s\S]*?)^[ \t]*\}/gm)) {
+      const model = m[1], name = m[2].match(/@@map\(\s*(?:name\s*:\s*)?["']([^"']+)/)?.[1] || model;
+      const id = "table:" + name, ln = src.slice(0, m.index).split("\n").length;
+      if (!byId.has(id)) {
+        const item = { id, name, kind: "table", lang: "ts", group: r.split("/")[0], file: r, line: ln, endLine: ln + m[0].split("\n").length - 1, hash: hash(m[0]), connections: ["prisma"], orm: "prisma", model, code: m[0] };
+        byId.set(id, item);
+        nodes.push(item);
+      }
+      prismaModels.set(model[0].toLowerCase() + model.slice(1), id);
+    }
+  }
+  const PRISMA_CLIENT = /(^|\.)(prisma\w*|\w*Prisma|tx|trx|transaction|db|dbRead|dbWrite|client|prismaClient|\$tx)$/i;
+  const PRISMA_READ = /^(findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findMany|count|aggregate|groupBy)$/;
+  const PRISMA_WRITE = /^(create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)$/;
   for (const p of parsed)
     walk(p.sf, (n) => {
       if (!ts.isCallExpression(n) || !text(n.expression).endsWith(".model") || !n.arguments[0]) return;
@@ -569,6 +591,12 @@ export function frameworks({
           if (!conns.includes(model.connection)) conns.push(model.connection);
           const kind = /update|delete|insert|write|create|replace|upsert|destroy|increment|decrement/i.test(method) ? "writes" : "reads";
           edges.push({ source: t.id, target: table, kind, line: line(n), connection: model.connection });
+        }
+        if (prismaModels.size && (PRISMA_READ.test(method) || PRISMA_WRITE.test(method)) && ts.isPropertyAccessExpression(n.expression.expression)) {
+          const acc = n.expression.expression;
+          const table = prismaModels.get(acc.name.text);
+          if (table && PRISMA_CLIENT.test(text(acc.expression).replace(/\s+/g, "").replace(/\?/g, "")))
+            edges.push({ source: t.id, target: table, kind: PRISMA_WRITE.test(method) ? "writes" : "reads", line: line(n), connection: "prisma" });
         }
         const q = p.queues.get(object) || other.queues.get(symbol);
         if (method === "add" && q) link(t.id, add("job:" + q, q, "job", p, n), "enqueues", n);
