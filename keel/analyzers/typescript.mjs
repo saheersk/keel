@@ -12,6 +12,7 @@ const ts = require(fs.existsSync(new URL("./typescript.cjs", import.meta.url)) ?
 const SKIP = new Set(["node_modules", "dist", "build", ".next", ".expo", "android", "ios", "coverage", "legacy", ".git", "public", "vendor", "fixtures", "__fixtures__", "__mocks__", "testdata", "codefixes", "snippets", "samples"]);
 const EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"];
 const HTTP_VERBS = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", del: "DELETE", delete: "DELETE", upload: "POST" };
+const STATIC_FILE = /\.(mp3|wav|ogg|png|jpe?g|gif|svg|ico|webp|avif|css|woff2?|ttf|otf|mp4|webm|pdf|txt)(\?|$)/i;
 const HTTP_CLIENTS = new Set(["api", "http", "client", "axios", "apiClient", "request"]);
 
 import { frameworks } from "./frameworks.mjs";
@@ -166,16 +167,23 @@ function docOf(node, sf) {
 }
 const hash = (s) => crypto.createHash("sha1").update(s.replace(/\s+/g, " ")).digest("hex").slice(0, 12);
 
-// a URL argument -> "/w/{}/projects": literals, templates, `a + b`, and local string constants (`const base = `/r/${t}``)
+// `base` or `this.host`: the key a string constant or class field is stored under
+const constKey = (e) => ts.isIdentifier(e) ? e.text
+  : ts.isPropertyAccessExpression(e) && e.expression.kind === ts.SyntaxKind.ThisKeyword ? "this." + e.name.text : null;
+
+// a URL argument -> "/w/{}/projects": literals, templates, `a + b`, local string constants (`const base = `/r/${t}``)
+// and class fields (`private readonly host = this.hostServer + '/api/Products'`, used as `${this.host}/${id}`)
 function pathOfArg(arg, consts, depth = 0) {
-  if (!arg || depth > 4) return null;
+  if (!arg || depth > 6) return null;
+  if (ts.isParenthesizedExpression(arg)) return pathOfArg(arg.expression, consts, depth + 1);
   if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) return arg.text;
-  if (ts.isIdentifier(arg)) return consts.has(arg.text) ? pathOfArg(consts.get(arg.text), consts, depth + 1) : null;
+  const key = constKey(arg);
+  if (key) return consts.has(key) ? pathOfArg(consts.get(key), consts, depth + 1) : null;
   if (ts.isTemplateExpression(arg)) {
     let s = arg.head.text;
     for (const span of arg.templateSpans) {
-      const inner = ts.isIdentifier(span.expression) && consts.has(span.expression.text) && s === ""
-        ? pathOfArg(consts.get(span.expression.text), consts, depth + 1) : null;
+      const k = constKey(span.expression);
+      const inner = k && consts.has(k) && s === "" ? pathOfArg(consts.get(k), consts, depth + 1) : null;
       s += (inner ?? "{}") + span.literal.text;
     }
     return s;
@@ -188,14 +196,25 @@ function pathOfArg(arg, consts, depth = 0) {
   return null;
 }
 
+const stringish = (e) => ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e) || ts.isTemplateExpression(e) ||
+  (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken && (stringish(e.left) || stringish(e.right)));
+
 // string-ish `const x = ...` declarations inside a node (and at file level)
 function stringConsts(root, into = new Map()) {
   (function walk(n) {
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer &&
-        (ts.isStringLiteral(n.initializer) || ts.isNoSubstitutionTemplateLiteral(n.initializer) || ts.isTemplateExpression(n.initializer)))
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && stringish(n.initializer))
       into.set(n.name.text, n.initializer);
     ts.forEachChild(n, walk);
   })(root);
+  return into;
+}
+
+// the fields of the class a method sits in, as `this.name` -> initializer (any expression: a base URL may come from config)
+function classFields(node, into) {
+  let c = node.parent;
+  while (c && !ts.isClassLike(c)) c = c.parent;
+  if (c) for (const m of c.members)
+    if (ts.isPropertyDeclaration(m) && m.initializer && ts.isIdentifier(m.name)) into.set("this." + m.name.text, m.initializer);
   return into;
 }
 
@@ -333,7 +352,7 @@ for (const { file, sf, r, tops, decls } of parsed) {
   const fileConsts = new Map();
   for (const st of sf.statements) if (ts.isVariableStatement(st)) stringConsts(st, fileConsts);
   for (const t of tops) {
-    const consts = stringConsts(t.node, new Map(fileConsts));
+    const consts = stringConsts(t.node, classFields(t.node, new Map(fileConsts)));
     const seen = new Set();
     let at = null; // line of the node being visited
     const link = (target, kind) => {
@@ -351,7 +370,7 @@ for (const { file, sf, r, tops, decls } of parsed) {
           link(resolve(callee.text), "calls");
           if (callee.text === "fetch" || callee.text === "api") {
             const p = pathOfArg(n.arguments[0], consts);
-            if (p && p.startsWith("/")) httpCalls.push({ source: t.id, method: n.arguments[1]?.getText().match(/method\s*:\s*['"]([A-Z]+)/)?.[1] || "GET", path: p, line: lineOf(n) });
+            if (p && p.startsWith("/") && !STATIC_FILE.test(p)) httpCalls.push({ source: t.id, method: n.arguments[1]?.getText().match(/method\s*:\s*['"]([A-Z]+)/)?.[1] || "GET", path: p, line: lineOf(n) });
           }
         } else if (ts.isPropertyAccessExpression(callee)) {
           const obj = callee.expression;
@@ -363,7 +382,8 @@ for (const { file, sf, r, tops, decls } of parsed) {
             if (HTTP_CLIENTS.has(obj.text) && HTTP_VERBS[prop]) {
               link(resolve(obj.text), "calls");
               const p = pathOfArg(n.arguments[0], consts);
-              if (p) httpCalls.push({ source: t.id, method: HTTP_VERBS[prop], path: p, line: lineOf(n) });
+              // request.get("Authorization") reads a header; fetch("/ring.mp3") loads a file: neither is an API call
+              if (p && !(prop === "get" && !p.includes("/")) && !STATIC_FILE.test(p)) httpCalls.push({ source: t.id, method: HTTP_VERBS[prop], path: p, line: lineOf(n) });
             }
           }
         }

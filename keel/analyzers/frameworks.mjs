@@ -27,6 +27,7 @@ export function frameworks({
     selectors = new Map(),
     mounts = [],
     routes = [],
+    autoRoutes = [],
     pages = [],
     lazy = new Map();
   const line = (n) => n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1;
@@ -255,6 +256,35 @@ export function frameworks({
       [p, name] = binding(p, base);
     }
   }
+  // a path inside `for (const { name } of models)`: one path per array element (`/api/${name}s` -> /api/Users, /api/Products)
+  function loopValues(e) {
+    if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return [e.text];
+    if (!ts.isTemplateExpression(e)) return null;
+    let loop = e.parent;
+    while (loop && !ts.isForOfStatement(loop)) loop = loop.parent;
+    const decl = loop && ts.isVariableDeclarationList(loop.initializer) ? loop.initializer.declarations[0] : null;
+    if (!decl || !ts.isIdentifier(loop.expression)) return null;
+    let arr = null;
+    (function find(n) {
+      if (!arr && ts.isVariableDeclaration(n) && text(n.name) === loop.expression.text && n.initializer && ts.isArrayLiteralExpression(n.initializer)) arr = n.initializer;
+      if (!arr) ts.forEachChild(n, find);
+    })(loop.getSourceFile());
+    if (!arr) return null;
+    const names = ts.isObjectBindingPattern(decl.name) ? decl.name.elements.map((b) => text(b.name)) : [];
+    const out = [];
+    for (const el of arr.elements) {
+      if (!ts.isObjectLiteralExpression(el)) return null;
+      const vals = Object.fromEntries(el.properties.filter((x) => x.initializer && (ts.isStringLiteral(x.initializer) || ts.isNoSubstitutionTemplateLiteral(x.initializer))).map((x) => [text(x.name), x.initializer.text]));
+      let s = e.head.text;
+      for (const span of e.templateSpans) {
+        const k = text(span.expression);
+        if (!names.includes(k) || vals[k] == null) return null;
+        s += vals[k] + span.literal.text;
+      }
+      out.push(s);
+    }
+    return out;
+  }
   // unnamed handlers are named after what they serve ("GET /orders/:id handler"), never by line number,
   // so deleting a line above them does not mark them as changed
   function handler(p, n, hint) {
@@ -330,6 +360,21 @@ export function frameworks({
         });
         tests.push(t);
       }
+      // finale-rest / epilogue: resource({ model, endpoints: ['/api/Users', '/api/Users/:id'] }) serves list + item routes
+      if (/\.resource$/.test(expr) && /['"](finale-rest|epilogue)['"]/.test(sf.text) && first && ts.isObjectLiteralExpression(first)) {
+        const eps = first.properties.find((x) => text(x.name) === "endpoints")?.initializer;
+        if (eps && ts.isArrayLiteralExpression(eps)) {
+          const [list, item] = eps.elements.map((e) => loopValues(e));
+          (list || []).forEach((path, i) => {
+            const target = add("ts:" + key(p, "auto REST " + path), "auto REST " + path, "handler", p, n);
+            for (const m of ["GET", "POST"]) autoRoutes.push({ p, n, router: key(p, "app"), path, method: m, target, mw: [] });
+            const one = item?.[i];
+            const itemTarget = one && add("ts:" + key(p, "auto REST " + one), "auto REST " + one, "handler", p, n);
+            if (one) for (const m of ["GET", "PUT", "DELETE"]) autoRoutes.push({ p, n, router: key(p, "app"), path: one, method: m, target: itemTarget, mw: [] });
+          });
+        }
+        return;
+      }
       const route = expr.match(/^(\w+)\.(use|get|post|patch|put|delete)$/);
       if (!route || !first || isTestFile(p.r)) return;
       const [, obj, verb] = route;
@@ -389,7 +434,7 @@ export function frameworks({
       const last = r.n.arguments.at(-1);
       r.target = add("ts:" + key(r.p, text(last)), text(last), "handler", r.p, last, { unresolved: true });
     }
-    const id = add("ep:" + name + (byId.has("ep:" + name) ? "@" + p.r : ""), name, "endpoint", r.p, r.n, {
+    const id = add("ep:" + name + (byId.has("ep:" + name) ? "@" + p.r : ""), name, "endpoint", r.p, r.at || r.n, {
       method: r.method,
       path: url,
       server: p.r,
@@ -412,7 +457,26 @@ export function frameworks({
       if (other && other !== mod && !lazy.has(other) && /RouterModule\.forChild\s*\(/.test(other.sf.text)) lazy.set(other, part);
     }
   }
-  for (const r of routes) emit(r, r, join(r.path), []);
+  // an auto REST route whose path also has `app.post('/api/Products', isAuthorized())` with no handler of its own:
+  // that call is the route's guard, not a second route
+  for (const a of autoRoutes) routes.push({ ...a, auto: true });
+  // app.post('/x', check) then app.post('/x', handler) on one router: Express runs them in order, so the earlier
+  // ones are middleware of the last. One endpoint; an auto REST route is always last (it is the one that answers)
+  const chains = new Map();
+  for (const r of routes) {
+    const k = r.router + " " + r.method + " " + r.path;
+    if (!chains.has(k)) chains.set(k, []);
+    chains.get(k).push(r);
+  }
+  const merged = [];
+  for (const group of chains.values()) {
+    group.sort((a, b) => (a.auto ?? 0) - (b.auto ?? 0) || a.n.pos - b.n.pos);
+    const last = group.at(-1);
+    last.mw = [...group.slice(0, -1).flatMap((r) => [...r.n.arguments].slice(1)), ...last.mw];
+    if (group.length > 1) last.at = group[0].n; // the endpoint sits on the first line written for it
+    merged.push(last);
+  }
+  for (const r of merged) emit(r, r, join(r.path), []);
   for (const page of pages) {
     const item = byId.get(page.id);
     if (!item) continue;
@@ -641,7 +705,10 @@ export function frameworks({
         if (ts.isTemplateExpression(arg) && arg.head.text === "") head = arg.templateSpans[0].expression;
         else if (ts.isBinaryExpression(arg) && arg.operatorToken.kind === ts.SyntaxKind.PlusToken && !ts.isStringLiteral(arg.left)) head = arg.left;
         const headValue = head && (ts.isPropertyAccessExpression(head) || ts.isIdentifier(head)) ? constValue(p, head) : null;
-        let url = pathOfArg(arg, new Map());
+        // this.host = this.hostServer + '/api/Products': the class's own fields resolve `${this.host}/${id}`
+        const own = new Map();
+        for (const [k, v] of fields || []) if (v && typeof v === "object") own.set("this." + k, v);
+        let url = pathOfArg(arg, own);
         if (headValue && !ts.isObjectLiteralExpression(headValue[1])) {
           const inner = pathOfArg(headValue[1], new Map());
           if (inner !== null && url) {

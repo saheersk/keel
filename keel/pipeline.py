@@ -8,7 +8,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import brief, cache, config, coverage, diff, findings, git, graph, identity, team
+from . import brief, cache, config, coverage, diff, findings, git, graph, identity, reach, team
 from .analyzers import analyze_tree, combine
 
 # keel watch keeps parsed files in memory and re-analyzes on every save: writing each working-tree
@@ -89,12 +89,14 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
     cov = coverage.compute(nodes, edges, measured)
     found = _findings(cur, cfg)
     assignments = cfg.get("owners") or {}
+    blamed = _blame(roots, found)
     for issue in found:
         target = issue.get("cause") or issue["node"]
         owners = nodes.get(target, {}).get("owners") or []
         assigned = assignments.get(issue["id"]) or assignments.get(target)
-        issue["owner"] = assigned or (owners[0]["name"] if owners else None)
-        issue["ownerSource"] = "assigned" if assigned else "history" if owners else "unassigned"
+        line_owner = blamed.get((issue.get("file"), issue.get("line")))
+        issue["owner"] = assigned or line_owner or (owners[0]["name"] if owners else None)
+        issue["ownerSource"] = "assigned" if assigned else "line" if line_owner else "history" if owners else "unassigned"
     findings.mark(nodes, found)
     if change is not None:
         change["newFindings"] = identity.introduced(_findings(before, cfg), found)
@@ -116,6 +118,7 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
         "servers": cur.get("servers", []),
         "skippedFiles": cur.get("skippedFiles", []),
         "issues": structural_issues(nodes, edges),
+        "callers": reach.breakdown(nodes, edges, cur.get("unresolvedCalls")),
         "parseErrors": cur.get("parseErrors", []),
         "config": {
             "file": config.FILENAME,
@@ -149,6 +152,37 @@ def _ownership(root: Path) -> dict:
     own = git.ownership(root)
     out = {f: {**v, "authors": dict(v["authors"])} for f, v in own.items()}
     cache.put(key, out)
+    return out
+
+
+def _blame(roots: list, found: list) -> dict:
+    """(file, line) -> who last changed the flagged line: `git blame`, run in parallel, one cache entry per repo
+    keyed by the files' content and the lines asked for."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    wanted: dict = {}
+    for issue in found:
+        if issue.get("file") and issue.get("line"):
+            wanted.setdefault(issue["file"], set()).add(issue["line"])
+    out: dict = {}
+    for root in roots:
+        if not wanted or not git.is_repo(root):
+            continue
+        prefix = root.name + "/" if len(roots) > 1 else ""
+        jobs = {f[len(prefix):]: sorted(lines) for f, lines in wanted.items() if f.startswith(prefix) and (root / f[len(prefix):]).is_file()}
+        digest = hashlib.sha1(f"blame:{root}".encode())
+        for rel in sorted(jobs):
+            digest.update(f"{rel}:{jobs[rel]}:".encode() + hashlib.sha1((root / rel).read_bytes()).digest())
+        key = digest.hexdigest()
+        got = cache.get(key)
+        if got is None:
+            with ThreadPoolExecutor(8) as pool:
+                found_lines = pool.map(lambda rel, root=root, jobs=jobs: (rel, git.blame_lines(root, rel, jobs[rel])), jobs)
+                got = {rel: {str(n): a for n, a in lines.items()} for rel, lines in found_lines}
+            cache.put(key, got)
+        for rel, lines in got.items():
+            for n, author in lines.items():
+                out[(prefix + rel, int(n))] = author
     return out
 
 

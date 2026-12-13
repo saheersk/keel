@@ -114,6 +114,14 @@ def wiring(g: dict, by_id: dict) -> list:
 
         counts = Counter(x["reason"] for x in skipped)
         out += [f"Skipped {len(skipped)} files (" + ", ".join(f"{k}: {v}" for k, v in counts.items()) + "). See graph.json.", ""]
+    c = g.get("callers") or {}
+    if c.get("endpoints") and c.get("reasons"):
+        rate = round(100 * c["linked"] / c["endpoints"])
+        out += [f"### Front-end link rate: {c['linked']} of {c['endpoints']} endpoints ({rate}%)", "", "Why the others have no front-end caller:", ""]
+        out += [f"- {r['count']}: {r['label']}" for r in sorted(c["reasons"].values(), key=lambda r: -r["count"])]
+        if c.get("unresolvedCalls"):
+            out += [f"- Front-end calls whose URL keel could not work out: {c['unresolvedCalls']} (some of the endpoints above may be theirs)"]
+        out += [""]
     missing = g.get("issues", {}).get("missingEndpoints", [])
     if missing:
         out += ["### Frontend calls with no matching backend endpoint", "", *[f"- `{by_id[x]['name']}`" for x in missing], ""]
