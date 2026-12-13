@@ -417,12 +417,39 @@ body[data-view="system"] #system{display:block;overflow:auto}
 .sys-side{margin-top:10px}
 .sys-foot{grid-template-columns:1fr 1fr}
 }
-</style></head>
+</style><style>
+/* Map view: zoomable canvas */
+#atlas{display:none;position:fixed;inset:76px 12px 56px 392px;z-index:3;border:1px solid var(--edge);background:radial-gradient(900px 500px at 60% 0%,rgba(125,255,168,.05),transparent 60%),#060d0b;border-radius:10px;overflow:hidden}
+body[data-view="map"] #atlas{display:block}
+body[data-view="map"]:has(#right.open) #atlas{right:calc(var(--right-w) + 24px)}
+body[data-view="map"] :is(#graph,#floors,#map-review,#jump){display:none!important}
+#atlas-cv{position:absolute;inset:44px 0 0 0;width:100%;height:calc(100% - 44px);cursor:grab;touch-action:none}
+#atlas-bar{position:absolute;left:0;right:0;top:0;height:44px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 12px;border-bottom:1px solid var(--edge);background:rgba(10,20,17,.9)}
+#atlas-bar .crumbs{font:12px var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#atlas-bar .crumbs a{color:var(--cyan);cursor:pointer;text-decoration:none}
+#atlas-bar .crumbs a:hover{text-decoration:underline}
+#atlas-bar .crumbs b{color:var(--text)}
+#atlas-bar .crumbs span{margin:0 6px;opacity:.5}
+#atlas-bar .ctl{display:flex;align-items:center;gap:8px;flex:none;font:11px var(--mono);color:var(--dim)}
+#atlas-bar .ctl button{height:26px;line-height:1;letter-spacing:.04em;text-transform:none;background:none;border:1px solid var(--edge);color:var(--dim);font:600 10.5px var(--mono);padding:5px 9px;border-radius:5px;cursor:pointer}
+#atlas-bar .ctl button:hover{color:var(--cyan);border-color:var(--edge-hi)}
+#atlas-bar .seg{display:inline-flex}
+#atlas-bar .seg button{border-radius:0}
+#atlas-bar .seg button:first-child{border-radius:5px 0 0 5px}
+#atlas-bar .seg button:last-child{border-radius:0 5px 5px 0;border-left:0}
+#atlas-bar .seg button.on{background:var(--cyan);color:#06140e;border-color:var(--cyan)}
+#atlas-tip{position:absolute;z-index:2;max-width:250px;pointer-events:none;background:rgba(10,20,17,.96);border:1px solid var(--edge-hi);border-radius:6px;padding:8px 10px;font:11.5px/1.5 var(--mono);color:var(--dim)}
+#atlas-tip b{color:var(--text)}
+#atlas-tip i{color:var(--cyan);font-style:normal}
+#atlas-hint{position:absolute;left:12px;bottom:10px;font:10.5px var(--mono);color:var(--dim);pointer-events:none;opacity:.8}
+</style>
+</head>
 <body data-view="3d">
 <div id="graph"></div>
 <div class="fx vignette"></div><div class="fx scan"></div>
 <div id="floors"></div>
 <div id="system"></div>
+<div id="atlas"></div>
 <header class="hud" id="top">
   <div class="brand"><div class="reactor"></div><div><b>KEEL</b><small id="meta"></small></div></div>
   <div class="views" id="views" title="how to draw the map"></div>
@@ -442,6 +469,6 @@ LOAD floors   // 5 layers
 <script src="vendor.js"></script>
 <script src="graph.js"></script>
 <script src="app.js"></script>
-<script src="failures.js"></script><script src="system.js"></script>
+<script src="failures.js"></script><script src="system.js"></script><script src="atlas.js"></script>
 </body>
 </html>

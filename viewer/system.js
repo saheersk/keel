@@ -159,20 +159,26 @@
     for (const st of ladder) if (st.at <= rps && st.cfg) cfg = st.cfg;
     return cfg;
   }
+  // servers can be plain names or {name, kind}; front ends (Angular, React…) are clients, not API processes
+  const FRONT = new Set(["angular", "react", "vue", "next", "svelte", "nuxt"]);
+  const srvOf = (e) => e.server || e.servers?.[0] || e.repo || "API";
+  const serverNames = () => (window.KEEL.servers || []).filter((x) => !FRONT.has(x?.kind)).map((x) => (typeof x === "string" ? x : x?.name)).filter(Boolean);
   function layout(sys) {
     const boxes = [];
     const add = (id, x, y, title, sub, kind = "") => boxes.push({ id, x, y, w: 170, h: 78, title, sub, kind });
     const appsY = 120, mid = 260;
-    sys.apps.forEach((a, i) => add(`app:${a}`, 40, appsY + i * 110, `${a} app`, "people click here", "client"));
+    const appsShown = sys.apps.length > 5 ? sys.apps.slice(0, 4) : sys.apps;
+    appsShown.forEach((a, i) => add(`app:${a}`, 40, appsY + i * 110, a === "app" ? "Front end" : `${a} app`, "people click here", "client"));
+    if (appsShown.length < sys.apps.length) add("app:more", 40, appsY + appsShown.length * 110, `+${sys.apps.length - appsShown.length} more apps`, "double-click to open", "client");
     if (!sys.apps.length) add("app:clients", 40, mid, "Callers", "scripts, other services", "client");
     const lb = S.servers > 1 || S.added.has("split");
     if (lb) add("lb", 250, mid, "Load balancer", "spreads requests", "lb");
     const apiX = lb ? 460 : 300;
-    const processes = [...new Set([...sys.eps.map(e => e.server || e.repo || "API"), ...(!S.feature || S.feature === "all" ? window.KEEL.servers || [] : [])])];
+    const processes = [...new Set([...sys.eps.map(e => srvOf(e)), ...(!S.feature || S.feature === "all" ? serverNames() : [])])];
     if (!processes.length) processes.push("API");
     const apiId = i => i === 0 ? "api" : "api"+i;
     processes.forEach((name,i) => {
-      const count = sys.eps.filter(e => (e.server || e.repo || "API") === name).length;
+      const count = sys.eps.filter(e => srvOf(e) === name).length;
       add(apiId(i),apiX,mid - 50 + 102*i,(name === "API" ? "API server" : name.slice(-20)) + (S.servers > 1 ? " ×"+S.servers : ""),count+" endpoints","api");
       boxes[boxes.length - 1].process = name;
     });
@@ -183,7 +189,10 @@
     if (S.replicas) add("replica", dataX, mid + 60, S.replicas > 1 ? `Read replicas ×${S.replicas}` : "Read replica", "copies for reads", "db");
     const queued = sys.jobs.length || S.added.has("queue");
     if (queued) add("workers", dataX, mid + (S.replicas ? 170 : 80), "Queue + workers", `${sys.jobs.length + (S.added.has("queue") ? 1 : 0)} kinds of background job`, "workers");
-    sys.externals.forEach((x, i) => add(`ext:${x.name}`, dataX + 250, 60 + i * 95, x.name, "outside company", "ext"));
+    // big systems: show the 6 busiest outside services, the rest as one box you can open in the Map
+    const extShown = sys.externals.length > 7 ? sys.externals.slice(0, 6) : sys.externals;
+    extShown.forEach((x, i) => add(`ext:${x.name}`, dataX + 250, 60 + i * 95, x.name, "outside company", "ext"));
+    if (extShown.length < sys.externals.length) add("ext:more", dataX + 250, 60 + extShown.length * 95, `+${sys.externals.length - extShown.length} more`, "double-click to open", "ext");
     const links = [];
     const ids = new Set(boxes.map((b) => b.id));
     const apis = boxes.filter((b) => b.kind === "api").map((b) => b.id);
@@ -191,7 +200,7 @@
     for (const edge of window.KEEL.edges) {
       if (edge.kind !== "http") continue;
       const target = lookup.get(edge.target);
-      const dest = processes.indexOf(target?.server || target?.repo || "API");
+      const dest = processes.indexOf(target ? srvOf(target) : "API");
       for (const server of lookup.get(edge.source)?.servers || []) {
         const src = processes.indexOf(server);
         if (src >= 0 && dest >= 0 && src !== dest && !links.some(l=>l[0]===apiId(src)&&l[1]===apiId(dest))) links.push([apiId(src),apiId(dest),"req"]);
@@ -221,7 +230,7 @@
       let kind = b.id === "replica" ? "replica" : b.kind;
       let nodes = sys.eps;
       if (b.id === "svc") nodes = sys.eps.filter(e => sys.groups[0].ids.includes(e.id));
-      else if (kind === "api") nodes = sys.eps.filter(e => (e.server || e.repo || "API") === b.process);
+      else if (kind === "api") nodes = sys.eps.filter(e => srvOf(e) === b.process);
       if (["db", "replica", "cache"].includes(kind)) nodes = sys.tables;
       if (kind === "workers") nodes = sys.jobs;
       if (kind === "ext") nodes = sys.externals.filter(n => n.name === b.title);
@@ -261,7 +270,7 @@
       ${targets.map(t => `<option value="${esc(t.id)}" ${target === t ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></label>`;
     if (!target) {
       S.fault = "";
-      return {html:menu+'<p>Click a box on the map or choose a component above to test an outage.</p></section>'};
+      return {html:menu+'<p>Click a box to test an outage. Double-click a box to go inside it in the Map.</p></section>'};
     }
     const {rows, affected, screens} = F.impact(S.idx, sys, target);
     const scoped = new Set(rows.map(x => x.e.id));
@@ -312,7 +321,7 @@
     const mods = modsFor(ups, S.added, S.servers, S.replicas);
     const base = simulate(sys, p, S.rps, BASE());
     const r = simulate(sys, p, S.rps, mods);
-    const { boxes, links } = layout(sys);
+    const { boxes, links } = (S.layout = layout(sys));
     const stepLabel = (st) => st.id === "scale" ? `Run ${st.n} API servers behind a load balancer` : st.id === "replica" ? `Add read replica ${st.n}`
       : st.id === "rethink" ? "Split the data and the busiest areas into their own services" : ups.find((u) => u.id === st.id)?.title;
     const isOn = (st) => st.id === "scale" ? S.servers >= st.n : st.id === "replica" ? S.replicas >= st.n : st.id === "rethink" ? false : S.added.has(st.id);
@@ -423,6 +432,13 @@
           e.preventDefault();
           e.target.dispatchEvent(new MouseEvent("click", {bubbles:true}));
         }
+      });
+      box.addEventListener("dblclick", (e) => {
+        const b = e.target.closest("[data-fault]");
+        if (!b || !window.keelAtlas) return;
+        const id = b.dataset.fault, proc = S.layout?.boxes?.find((x) => x.id === id)?.process;
+        window.keel.applyView("map");
+        window.keelAtlas.openPart(id, proc);
       });
       box.addEventListener("click", (e) => {
         const component = e.target.closest("[data-fault]");

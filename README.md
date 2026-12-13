@@ -61,7 +61,7 @@ Give your agent (Claude Code or another) this prompt:
 
 Tests sit on a sixth floor, hidden until you open the Tests tab. Hover a floor label to read what it means.
 
-The viewer has three looks of the map, **2D / 3D / Game** (keys `1 2 3`), and a **System** view (key `4`) that draws the running parts as boxes with traffic flowing between them. By default it shows key units only; set **Show → everything** to see every helper.
+The viewer opens on the **Map** (key `1`): a canvas you scroll to zoom, drag to move, and click to go inside, from the whole system down to one function's flow. **Folders** groups by code location, **API** by feature and endpoint. Press `Esc` to go back up. **3D / Game** (keys `2 3`) draw the same units in space; from the Map, **3D of this** shows only the part you are in. The **System** view (key `4`) draws the running parts as boxes with traffic flowing between them; double-click a box to open it in the Map. By default it shows key units only; set **Show → everything** to see every helper.
 
 ## What you get
 
