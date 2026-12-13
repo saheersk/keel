@@ -1,0 +1,76 @@
+"""Cross-language links: frontend HTTP calls to backend endpoints, and tests to the code they exercise."""
+
+from __future__ import annotations
+
+import re
+
+
+def segments(path: str) -> list[str]:
+    path = path.split("?")[0].split("#")[0]
+    return [s for s in path.strip("/").split("/") if s]
+
+
+def segments_match(client: list[str], server: list[str]) -> bool:
+    """Client segments ("{}" = built at runtime) against server segments ("{name}" = path parameter)."""
+    if len(client) != len(server):
+        return False
+    for c, s in zip(client, server, strict=False):
+        if s.startswith("{") or c == "{}":
+            continue
+        if "{}" in c:  # partly dynamic segment, e.g. "v{}": match the literal parts
+            if not re.fullmatch(".*".join(map(re.escape, c.split("{}"))), s):
+                return False
+            continue
+        if c != s:
+            return False
+    return True
+
+
+def has_literal(path: str) -> bool:
+    """A path worth matching has at least one fixed segment besides "api"."""
+    return any("{}" not in s and s != "api" for s in segments(path))
+
+
+def find_endpoint(method: str, path: str, endpoints: list) -> dict | None:
+    if not has_literal(path):
+        return None  # nothing literal to go on (a generic client wrapper building the URL)
+    segs = segments(path)
+    for cand in (segs, ["api", *segs]):
+        hits = [e for e in endpoints if e["method"] == method and segments_match(cand, segments(e["path"]))]
+        if hits:  # prefer the endpoint whose fixed and variable parts line up with the call's
+            return max(hits, key=lambda e: sum((c == "{}") == s.startswith("{") for c, s in zip(cand, segments(e["path"]), strict=False)))
+    return None
+
+
+def link_http(nodes: dict, edges: list, calls: list) -> None:
+    """Add an `http` edge per frontend call; a call with no matching endpoint gets a `missing_endpoint` node."""
+    endpoints = [n for n in nodes.values() if n["kind"] == "endpoint"]
+    for c in calls:
+        if not has_literal(c["path"]):
+            continue
+        hit = find_endpoint(c["method"], c["path"], endpoints)
+        if hit:
+            edges.append({"source": c["source"], "target": hit["id"], "kind": "http", "line": c["line"]})
+            continue
+        shown = "/" + "/".join(segments(c["path"]))
+        mid = f"missing:{c['method']} {shown}"
+        nodes.setdefault(mid, {"id": mid, "name": f"{c['method']} {shown}", "kind": "missing_endpoint", "lang": "http",
+                               "method": c["method"], "path": shown, "group": "missing", "file": None})
+        edges.append({"source": c["source"], "target": mid, "kind": "http", "line": c["line"]})
+
+
+def link_tests(nodes: dict, edges: list, tests: list) -> None:
+    """Add test nodes, with `tests` edges to the endpoints they request and the functions they call."""
+    endpoints = [n for n in nodes.values() if n["kind"] == "endpoint"]
+    for t in tests:
+        t = dict(t)
+        http, calls = t.pop("http"), t.pop("calls")
+        nodes[t["id"]] = t
+        hit: dict = {}
+        for c in http:
+            ep = find_endpoint(c["method"], c["path"], endpoints)
+            if ep and ep["id"] not in hit:
+                hit[ep["id"]] = c["line"]
+        t["endpointsHit"] = len(hit)
+        edges += [{"source": t["id"], "target": eid, "kind": "tests", "line": line} for eid, line in hit.items()]
+        edges += [{"source": t["id"], "target": c, "kind": "tests"} for c in calls]
