@@ -1121,6 +1121,8 @@
         ${issues.length ? `<h3>Needs attention</h3>${issues.map((x) => `<div class="callout ${x.severity === "high" ? "red" : ""}" style="margin:6px 0;cursor:pointer" data-dtab-go="issues">${CAT[x.category].icon} ${md(x.title)}</div>`).join("")}` : ""}
         <h3>Flow through this, floor by floor · ${f.all.size} units</h3>
         ${lanes.map(([l, a]) => `<div class="lane"><span style="color:${floorColor(l)}">${l + 1} ${esc(LAYERS[l]?.name ?? "")}</span><div class="chips">${chips(a)}</div></div>`).join("") || `<div class="note" style="padding:0">Stands alone: nothing connects to it.</div>`}
+        ${n.servedBy?.length ? `<h3>Served by</h3><div class="note">${n.servedBy.map(esc).join(" · ")}<br><span class="dim">The same handler is mounted by each of these server files.</span></div>` : ""}
+        ${n.sameAs && byId.has(n.sameAs) ? `<h3>Served by</h3><div class="note">Also mounted as <button class="linkish" data-id="${esc(n.sameAs)}">${esc(byId.get(n.sameAs).name)}</button>: front-end calls link there.</div>` : ""}
         ${n.access ? `<h3>Access · inferred</h3><div class="note">${esc(n.access)}${n.guards?.length ? "<br>"+esc(n.guards.join(" · ")) : ""}</div>` : ""}
         ${n.connections?.length ? `<h3>Database connections</h3><div class="note">${esc(n.connections.join(" · "))}</div>` : ""}
         ${n.server || (n.k === "page" && n.path) ? `<h3>Location</h3><div class="note">${esc(n.server || n.path)}</div>` : ""}
@@ -1675,6 +1677,9 @@
   window.keel = { graph, select, state, byId, startTour, goTab, applyView, costOf, PROFILES };
   applyView(new URLSearchParams(location.search).has("simulate") ? "system" : state.view);
   requestAnimationFrame(placeFloorLabels);
+  // loading screen: every step done, then fade out
+  for (const [id, cls] of [["#boot-s1", "done"], ["#boot-s2", "done"], ["#boot-s3", "done"]]) { const el = $(id); if (el) el.className = cls; }
+  $("#boot").classList.add("ready");
   setTimeout(() => $("#boot").classList.add("gone"), 700);
   const fromHash = decodeURIComponent(location.hash.slice(1));
   if (fromHash && byId.has(fromHash)) {

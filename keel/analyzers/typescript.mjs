@@ -39,7 +39,7 @@ function looksMinified(p) {
 }
 
 const repo = path.resolve(repoArg);
-const files = [];
+const files = [], prismaFiles = [];
 (function walk(d) {
   const real = fs.realpathSync(d);
   if (visited.has(real)) return;
@@ -49,6 +49,10 @@ const files = [];
     if (e.name.startsWith(".") || SKIP.has(e.name)) continue;
     const p = path.join(d, e.name);
     if (e.isDirectory() || (!allowed && e.isSymbolicLink() && fs.existsSync(p) && fs.statSync(p).isDirectory())) walk(p);
+    else if (e.isFile() && p.endsWith(".prisma")) {
+      const file = path.relative(repo, p);
+      if (!allowed || allowed.has(file)) prismaFiles.push(p);
+    }
     else if(e.isFile() && /\.(go|java|rs|rb|php|cs|vue|svelte)$/.test(p)){
       const file=path.relative(repo,p);
       if(!allowed||allowed.has(file))skippedFiles.push({file,reason:"unsupported language"});
@@ -380,7 +384,7 @@ for (const { file, sf, r, tops, decls } of parsed) {
 }
 
 for (const n of nodes) n.referenced = referenced.has(n.id);
-const {tests,servers} = frameworks({ts, parsed, nodes, edges, httpCalls, resolveImport, config, hash, codeOf, pathOfArg, HTTP_VERBS, repo, exportsOf, skippedImport});
+const {tests,servers} = frameworks({ts, parsed, nodes, edges, httpCalls, resolveImport, config, hash, codeOf, pathOfArg, HTTP_VERBS, repo, exportsOf, skippedImport, prismaFiles});
 return { nodes, edges, httpCalls, tests, servers, skippedFiles, parseErrors };
 }
 
