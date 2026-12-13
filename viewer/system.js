@@ -25,8 +25,8 @@
       if (e.kind === "reads") reads.set(e.target, (reads.get(e.target) || 0) + 1);
       if (e.kind === "writes") writers.set(e.target, (writers.get(e.target) || 0) + 1);
     }
-    const groups = {};
-    for (const x of costs) { const g = (x.e.group || "api").split(".").pop(); (groups[g] ??= { name: g, share: 0, eps: 0, ids: [] }).share += x.w; groups[g].eps++; groups[g].ids.push(x.e.id); }
+    const groups = Object.create(null);
+    for (const x of costs) { const g = x.e.server || (x.e.group || "api").split(".").pop(); (groups[g] ??= { name: g, share: 0, eps: 0, ids: [] }).share += x.w; groups[g].eps++; groups[g].ids.push(x.e.id); }
     const apps = [...new Set(kinds("page").map((p) => p.app).filter(Boolean))];
     return {
       apps: apps.length ? apps : kinds("page").length ? ["app"] : [], eps, costs,
@@ -168,8 +168,14 @@
     const lb = S.servers > 1 || S.added.has("split");
     if (lb) add("lb", 250, mid, "Load balancer", "spreads requests", "lb");
     const apiX = lb ? 460 : 300;
-    add("api", apiX, mid - 50, S.servers > 1 ? `API servers ×${S.servers}` : "API server", `${sys.eps.length} endpoints${S.added.has("fast") ? " · hot path in Go/Rust" : ""}`, "api");
-    if (S.added.has("split")) add("svc", apiX, mid + 60, `${sys.groups[0]?.name} service`, "split out", "api");
+    const processes = [...new Set([...sys.eps.map(e => e.server || e.repo || "API"), ...(!S.feature || S.feature === "all" ? window.KEEL.servers || [] : [])])];
+    if (!processes.length) processes.push("API");
+    const apiId = i => i === 0 ? "api" : "api"+i;
+    processes.forEach((name,i) => {
+      const count = sys.eps.filter(e => (e.server || e.repo || "API") === name).length;
+      add(apiId(i),apiX,mid - 50 + 102*i,(name === "API" ? "API server" : name.slice(-20)) + (S.servers > 1 ? " ×"+S.servers : ""),count+" endpoints","api");
+    });
+    if (S.added.has("split")) add("svc", apiX, mid - 50 + 102*processes.length, (sys.groups[0]?.name || "API").slice(-14)+" service", "split out", "api");
     const dataX = apiX + 260;
     if (S.added.has("cache")) add("cache", dataX, mid - 160, "Cache (Redis)", `hot: ${sys.hotReads.slice(0, 2).join(", ")}`, "cache");
     if (sys.tables.length) add("db", dataX, mid - 50, "Database", `${sys.tables.length} tables`, "db");
@@ -180,7 +186,17 @@
     const links = [];
     const ids = new Set(boxes.map((b) => b.id));
     const apis = boxes.filter((b) => b.kind === "api").map((b) => b.id);
-    for (const b of boxes.filter((x) => x.kind === "client")) for (const t of lb ? ["lb"] : ["api"]) links.push([b.id, t, "req"]);
+    const lookup = new Map(window.KEEL.nodes.map(n=>[n.id,n]));
+    for (const edge of window.KEEL.edges) {
+      if (edge.kind !== "http") continue;
+      const target = lookup.get(edge.target);
+      const dest = processes.indexOf(target?.server || target?.repo || "API");
+      for (const server of lookup.get(edge.source)?.servers || []) {
+        const src = processes.indexOf(server);
+        if (src >= 0 && dest >= 0 && src !== dest && !links.some(l=>l[0]===apiId(src)&&l[1]===apiId(dest))) links.push([apiId(src),apiId(dest),"req"]);
+      }
+    }
+    for (const b of boxes.filter((x) => x.kind === "client")) for (const t of lb ? ["lb"] : processes.map((_,i)=>apiId(i))) links.push([b.id, t, "req"]);
     if (lb) for (const a of apis) links.push(["lb", a, "req"]);
     for (const a of apis) {
       if (ids.has("cache")) links.push([a, "cache", "read"]);
@@ -239,7 +255,7 @@
     $("#system").innerHTML = `
       <div class="sys-main">
         <div class="sys-head">
-          <div><div class="sys-t">System design</div><div class="sys-s">${S.feature && S.feature !== "all" ? `Only <b>${esc(S.feature.replace(/^(area|ep):/, "").replace("ep:", ""))}</b>: its traffic and the parts of the backend it uses. ` : ""}Your running parts, read from the code. Dots are requests: green got an answer, red failed. Add an upgrade on the right to see what it changes.</div></div>
+          <div><div class="sys-t">System design</div><div class="sys-s">${S.feature && S.feature !== "all" ? `Only <b>${esc(S.feature.replace(/^(area|ep):/, "").replace("ep:", ""))}</b>: its traffic and the parts of the backend it uses. ` : ""}Inferred services. Load is simulated across the selected endpoints. Dots are requests: green got an answer, red failed. Add an upgrade on the right to see what it changes.</div></div>
           <div class="sys-ctl">
             <div class="feat"><select id="sysfeature" title="simulate one part of the product on its own">${(() => { const o = featureOptions(whole);
               const opt = (v, l) => `<option value="${esc(v)}" ${(S.feature || "all") === v ? "selected" : ""}>${esc(l)}</option>`;

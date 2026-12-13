@@ -30,7 +30,7 @@
   const GREENS = ["#a9ead0", "#7fc8ae", "#c6f59a", "#5fc795", "#e1e8a8", "#c6ff8a"];
   const VIEWS = {
     "2d": { label: "2D", bg: "#070f0d", floor: GREENS, dim: "#1b2b26", bloom: 0 },
-    "3d": { label: "3D", bg: "#070f0d", floor: GREENS, dim: "#16241f", bloom: 0.5 },
+    "3d": { label: "3D", bg: "#070f0d", floor: GREENS, dim: "#16241f", bloom: 0.16 },
     game: { label: "Game", bg: "#141c3b", floor: ["#6ee7ff", "#b69cff", "#ff7ac8", "#5dffb0", "#ffc65c", "#d4ff6e"], dim: "#26305a", bloom: 0 },
     system: { label: "System", bg: "#070f0d", floor: GREENS, dim: "#16241f", bloom: 0 },
   };
@@ -111,7 +111,7 @@
   const state = {
     view: VIEWS[savedView] ? savedView : VIEWS[UI.defaultView] ? UI.defaultView : "3d",
     sel: null, flow: null, trail: [], colorMode: G.diff ? "change" : "floor", hiddenFloors: new Set([5]), focusFloor: null,
-    labels: "key", detail: localStorage.getItem("keel.detail") || (LIBRARY ? "all" : "key"), isolate: false, tab: G.diff ? "impact" : UI.defaultTab || "brief", explore: "api", dtab: "overview",
+    labels: "key", detail: nodes.length > 3000 || links.length > 15000 ? "key" : localStorage.getItem("keel.detail") || (LIBRARY ? "all" : "key"), isolate: false, tab: G.diff ? "impact" : UI.defaultTab || "brief", explore: "api", dtab: "overview",
     q: "", author: null, catFilter: null, tour: null, focus: null, fitPending: false,
   };
   const theme = () => VIEWS[state.view];
@@ -197,27 +197,28 @@
   function walkthrough(id) {
     const steps = [], up = [];
     let cur = byId.get(id);
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 4 && cur.k !== "page"; i++) {
       const p = inc.get(cur.id).map((l) => ({ l, x: byId.get(idOf(l.source)) })).filter((o) => o.x && o.x.k !== "test")
         .sort((a, b) => a.x.layer - b.x.layer)[0];
       if (!p || up.some((u) => u.x.id === p.x.id) || p.x.id === id) break;
       up.unshift(p); cur = p.x;
       if (cur.k === "page") break;
     }
-    up.forEach((p, i) => steps.push({ id: p.x.id, depth: 0, via: i === 0 ? "starts at" : VIA[up[i - 1].l.kind] ?? up[i - 1].l.kind }));
-    steps.push({ id, depth: 0, via: up.length ? VIA[up[up.length - 1].l.kind] ?? "reaches" : "starts at", self: true });
-    const seen = new Set([id]);
+    up.forEach((p, i) => steps.push({ id: p.x.id, from:up[i-1]?.x.id, edge:up[i-1]?.l.kind, line:up[i-1]?.l.line, depth: 0, via: i === 0 ? "starts at" : VIA[up[i - 1].l.kind] ?? up[i - 1].l.kind }));
+    steps.push({ id, from:up.at(-1)?.x.id, edge:up.at(-1)?.l.kind, line:up.at(-1)?.l.line, depth: 0, via: up.length ? VIA[up[up.length - 1].l.kind] ?? "reaches" : "starts at", self: true });
+    const seen = new Set(steps.map(s => s.id));
     const order = (l) => (l.kind === "depends" ? -1 : l.kind === "handles" ? 0 : l.line ?? 1e9);
     (function down(x, depth) {
       if (depth > 6 || steps.length > 80) return;
-      for (const l of [...out.get(x)].filter((l) => l.kind !== "tests").sort((a, b) => order(a) - order(b))) {
+      for (const l of [...out.get(x)].filter((l) => l.kind !== "tests" || byId.get(x).k === "test").sort((a, b) => order(a) - order(b))) {
         const y = idOf(l.target);
+        if (steps.length >= 80) break;
         const again = seen.has(y);
-        steps.push({ id: y, depth, via: VIA[l.kind] ?? l.kind, line: l.line, again });
+        steps.push({ id: y, from:x, edge:l.kind, depth, via: VIA[l.kind] ?? l.kind, line: l.line, again });
         if (!again) { seen.add(y); down(y, depth + 1); }
       }
     })(id, 1);
-    return steps;
+    return steps.filter(s => !s.again);
   }
   function stepWhy(s) {
     const n = byId.get(s.id);
@@ -258,10 +259,12 @@
   const KEY_KINDS = new Set(["page", "endpoint", "missing_endpoint", "handler", "service", "job", "table", "external", "test"]);
   const important = (n) => KEY_KINDS.has(n.k) || n.change || n.worst === "high" || n.worst === "medium" || (n.degree || 0) >= 8
     || (state.flow && state.flow.all.has(n.id)) || n.id === state.sel;
-  const visible = (n) => !!n && !state.hiddenFloors.has(n.layer) && (state.listFocus ? state.listFocus.has(n.id) || (n.k === "test" && state.listFocusTests) : state.detail === "all" || important(n)) && (!state.isolate || !state.flow || state.flow.all.has(n.id));
-  const nodeColor = (n) => (n.id === state.focus ? "#ffffff" : inScope(n) ? baseColor(n) : theme().dim);
-  const nodeScale = (n) => (n.id === state.focus ? 2.2 : inScope(n) ? 1 : 0.45) * (KINDS[n.k]?.size ?? 1.5) * (1 + Math.sqrt(n.degree || 0) * 0.15);
+  const visible = (n) => state.tour ? state.tour.points.has(n?.id) : !!n && !state.hiddenFloors.has(n.layer) && (state.listFocus ? state.listFocus.has(n.id) || (n.k === "test" && state.listFocusTests) : state.detail === "all" || important(n) || (LIBRARY && nodes.length > 3000)) && (!state.isolate || !state.flow || state.flow.all.has(n.id));
+  const nodeColor = (n) => state.tour ? (n.id===state.focus ? "#93ffbf" : n.id===state.tour.cur?.from ? "#e3f1ff" : "#48756a") : (n.id === state.focus ? "#88ffc2" : inScope(n) ? baseColor(n) : theme().dim);
+  const nodeScale = (n) => (n.id === state.focus ? 1.35 : inScope(n) ? 1 : 0.45) * (KINDS[n.k]?.size ?? 1.5) * (1 + Math.sqrt(n.degree || 0) * 0.15);
+  const activeLink = l => state.tour ? idOf(l.target) === state.focus : state.flow?.links.has(l);
   const linkColor = (l) => {
+    if(state.tour) return activeLink(l)?"#93ffbf":"#264d40";
     if (state.flow) return state.flow.links.has(l) ? EDGE[l.kind] ?? "#8fb8a8" : "rgba(60,90,80,0.04)";
     if (state.colorMode === "change") return l.change === "removed" ? STATE.removed : l.change === "added" ? STATE.added : "rgba(80,120,100,0.06)";
     return state.view === "game" ? "rgba(170,190,255,0.10)" : "rgba(125,255,168,0.07)";
@@ -307,18 +310,18 @@
 
   function nodeObject(n) {
     const g = new THREE.Group();
-    const dim = !inScope(n);
+    const dim = !state.tour && !inScope(n);
     const s = Math.cbrt(nodeScale(n)) * (state.view === "game" ? 6.5 : 4.2);
     const shape = state.view === "2d" ? "flat" : state.view === "3d" ? (["page", "table", "external"].includes(n.k) ? "box" : "cube") : KINDS[n.k]?.shape ?? "cube";
     const mesh = new THREE.Mesh(geo[shape], material(nodeColor(n), dim));
-    mesh.scale.setScalar(s);
+    mesh.scale.setScalar(state.tour ? (n.id===state.focus || n.id===state.tour.cur?.from ? 17 : 9) : s);
     g.add(mesh);
     if (state.view === "game" && !dim) {  // a halo under each unit so it reads like a game piece
       const halo = new THREE.Mesh(geo.ring, new THREE.MeshBasicMaterial({ color: nodeColor(n), transparent: true, opacity: 0.35 }));
       halo.rotation.x = Math.PI / 2; halo.scale.setScalar(s * 1.1); halo.position.y = -s * 0.7;
       g.add(halo);
     }
-    const labelled = !dim && (state.labels === "all" || (state.labels !== "none" && (["page", "table", "external", "job", "missing_endpoint"].includes(n.k) || (state.flow && state.flow.all.has(n.id)) || n.id === state.sel)));
+    const labelled = !state.tour && !dim && (state.labels === "all" || (state.labels !== "none" && (["page", "table", "external", "job", "missing_endpoint"].includes(n.k) || (state.flow && state.flow.all.has(n.id)) || n.id === state.sel)));
     if (labelled) {
       const txt = shortName(n);
       const t = new SpriteText(txt.length > 40 ? txt.slice(0, 39) + "…" : txt, n.k === "page" || n.k === "table" ? 3.4 : 2.6,
@@ -329,20 +332,98 @@
       t.position.y = s * 0.9 + 4;
       g.add(t);
     }
+    // Status text lives in a screen-space review list, independent of zoom.
     const chip = chipFor(n);
-    if (chip) {
-      const c = new SpriteText(chip.text.toUpperCase(), 2.3, "#120606");
-      c.fontFace = MONO; c.fontWeight = "700";
-      c.backgroundColor = chip.color; c.padding = [1.6, 0.9]; c.borderRadius = 0.8;
-      c.material.depthTest = false; c.material.depthWrite = false; c.renderOrder = 10;
-      c.position.y = s * 0.9 + (labelled ? 9 : 5);
-      g.add(c);
+    if (chip && !state.tour) {
+      mesh.material = material(chip.color, false);
+      if (!state.sel) mesh.scale.multiplyScalar(1.28);
     }
     return g;
   }
 
+  // Limit GPU objects and force calculations for the overview. Search still uses the full index.
+  const large = nodes.length > 3000 || links.length > 15000;
+  const ranked = large ? [...nodes].sort((a,b) => (b.degree || 0) - (a.degree || 0)) : [];
+  function sceneData() {
+    if (!large || state.detail === "all") return {nodes,links};
+    const priority = n => n.id === state.sel || n.id === state.focus || state.flow?.all.has(n.id) || state.listFocus?.has(n.id);
+    const shown = ranked.filter(n => visible(n) && priority(n)).slice(0,700);
+    const keep = new Set(shown.map(n => n.id));
+    for (const n of ranked) {
+      if (keep.size >= 800) break;
+      if (visible(n) && !keep.has(n.id)) { shown.push(n); keep.add(n.id); }
+    }
+    for (const id of [state.sel,state.focus]) if (id && !keep.has(id) && byId.has(id)) { shown.push(byId.get(id)); keep.add(id); }
+    return {nodes:shown,links:links.filter(l => keep.has(idOf(l.source)) && keep.has(idOf(l.target))).slice(0,4000)};
+  }
+  function problemTab(n) {
+    if (n.k === "missing_endpoint") return "overview";
+    if (state.colorMode === "coverage" && (n.tests === 0 || n.lineCoverage < 1)) return "tests";
+    if (findingsOf.get(n.id)?.length) return "issues";
+    return "overview";
+  }
+  function inspect(n) {
+    select(n.id, {fly:true, dtab:problemTab(n)});
+  }
+
+  // A fixed-size target is usable even when several markers project onto the same pixel.
+  const review = document.createElement("details");
+  review.id = "map-review";
+  document.body.append(review);
+  const styles = document.createElement("style");
+  styles.textContent = `
+    #map-review {position:fixed;top:calc(var(--top) + var(--gut) + 8px);left:calc(var(--left-w) + 2 * var(--gut));z-index:6;
+      width:min(360px,calc(100vw - var(--left-w) - 4 * var(--gut)));background:#0d1918;color:#ecfff8;border:1px solid #475953;
+      border-radius:10px;font:500 14px/1.45 system-ui;box-shadow:0 6px 22px #0004}
+    #map-review summary {cursor:pointer;padding:10px 14px}
+    #map-review section {max-height:48vh;overflow:auto}
+    #map-review button {text-align:left;border:0;border-top:1px solid #344440;background:none;color:inherit;display:block;width:100%;font:inherit;padding:10px 14px;cursor:pointer;overflow-wrap:anywhere}
+    #map-review button:hover,#map-review button:focus-visible {background:#213b34}
+    #map-review small {display:block;font:13px/1.5 system-ui;margin-top:3px}
+    body[data-view="system"] #map-review {display:none}
+    #right .step .t {font-size:13px}
+    #right .step .why {font-size:13px;color:#bbd1c9}
+    #right .step.cur {background:#193931;border-left-color:var(--cyan)}
+    #tour .ctl {display:flex;gap:5px;flex-shrink:0}
+    #tour .btn {font-size:13px;padding:7px 10px}
+    #tour .hd {flex-wrap:wrap}
+    #tour .ttl {font-size:16px}
+    #tour .why {overflow:auto;max-height:12vh}
+    @media(max-width:1190px) {
+      body.touring #left,body.touring #floors {display:none}
+      body.touring #tour {left:var(--gut)}
+    }
+    @media(max-width:820px) {
+      body.touring #right {display:none}
+      body.touring #tour {right:var(--gut)}
+      #map-review {left:var(--gut);width:calc(100vw - 2 * var(--gut));top:auto;bottom:calc(var(--bottom) + var(--gut))}
+    }
+  `;
+  document.head.append(styles);
+  function renderReview() {
+    review.open = false;
+    review.hidden = true;
+    if (state.tour || state.sel || state.view === "system") return;
+    const items = nodes.filter(n => visible(n) && chipFor(n));
+    if (!items.length) return;
+    review.hidden = false;
+    const title = state.colorMode === "coverage" ? "Review test gaps and issues" : "Review map markers";
+    review.innerHTML = `<summary>${title} · ${items.length}</summary><section></section>`;
+    review.ontoggle = () => {
+      if (!review.open) return;
+      review.querySelector("section").innerHTML = items.map(n => {
+        const chip = chipFor(n);
+        const why = n.k === "missing_endpoint" ? "No matching server route" : problemTab(n) === "tests" ? "No linked test · See test ideas" : findingsOf.get(n.id)?.[0]?.title || chip.text;
+        return `<button data-id="${esc(n.id)}">${esc(n.name)}<small style="color:${chip.color}">${md(why)} →</small></button>`;
+      }).join("");
+    };
+  }
+  review.onclick = e => {
+    const button = e.target.closest("[data-id]");
+    if (button) inspect(byId.get(button.dataset.id));
+  };
   const graph = ForceGraph3D({ controlType: "orbit" })($("#graph"))
-    .graphData({ nodes, links })
+    .graphData(sceneData())
     .nodeId("id")
     .nodeThreeObject(nodeObject).nodeThreeObjectExtend(false)
     .nodeLabel((n) => `<div style="font:11.5px ${MONO};padding:6px 8px;background:rgba(7,15,13,.95);border:1px solid rgba(125,255,168,.3);border-radius:4px">
@@ -352,13 +433,13 @@
     .nodeVisibility(visible)
     .linkVisibility((l) => visible(byId.get(idOf(l.source))) && visible(byId.get(idOf(l.target))))
     .linkColor(linkColor).linkOpacity(0.7)
-    .linkWidth((l) => (state.flow?.links.has(l) ? 1 : 0))
-    .linkDirectionalParticles((l) => (state.flow?.links.has(l) ? 2 : 0))
+    .linkWidth((l) => (activeLink(l) ? state.tour ? 3 : 1 : 0))
+    .linkDirectionalParticles((l) => (activeLink(l) ? 2 : 0))
     .linkDirectionalParticleWidth(2.2).linkDirectionalParticleSpeed(0.006)
     .linkDirectionalParticleColor((l) => EDGE[l.kind] ?? "#fff")
-    .linkDirectionalArrowLength((l) => (state.flow?.links.has(l) ? 3.5 : 0)).linkDirectionalArrowRelPos(1)
+    .linkDirectionalArrowLength((l) => (activeLink(l) ? 4 : 0)).linkDirectionalArrowRelPos(1)
     .linkDirectionalArrowColor((l) => EDGE[l.kind] ?? "#fff")
-    .onNodeClick((n) => select(n.id, { fly: true }))
+    .onNodeClick(n => state.tour ? tourMove(state.tour.steps.findIndex(s=>s.id===n.id)-state.tour.i) : inspect(n))
     .onBackgroundClick(() => { if (!state.tour) select(null); })
     .onEngineStop(() => { if (state.fitPending) { state.fitPending = false; fit(); } })
     .cooldownTicks(240).warmupTicks(30);
@@ -366,7 +447,7 @@
   const RADIUS = 620;  // keep every floor inside its disc, so loose units do not drift off and shrink the view
   graph.d3Force("contain", () => {
     if (state.view === "2d") return;
-    for (const n of nodes) {
+    for (const n of graph.graphData().nodes) {
       const r = Math.hypot(n.x || 0, n.z || 0);
       if (r > RADIUS) { n.x *= RADIUS / r; n.z *= RADIUS / r; n.vx *= 0.5; n.vz *= 0.5; }
     }
@@ -405,6 +486,7 @@
   const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(400, 900, 600); scenery.game.add(sun);
 
   function applyView(view) {
+    if (state.tour) { stopTour(); renderDetail(); }
     localStorage.setItem("keel.view", view);
     document.body.dataset.view = view;
     if (view === "system") {  // the system-design board lives in system.js; the 3D scene pauses behind it
@@ -441,16 +523,24 @@
     graph.zoomToFit(700, state.view === "2d" ? 60 + side / 2 : 60 + side / 3, (n) => visible(n));
   }
   function refresh() {
+    if (large) {
+      const data = sceneData();
+      graph.graphData(data);
+      $("#meta").textContent = G.meta.name + " · " + data.nodes.length + " of " + nodes.length + " units · search all";
+    }
     graph.nodeThreeObject(nodeObject).linkColor(linkColor).linkWidth(graph.linkWidth()).linkDirectionalParticles(graph.linkDirectionalParticles())
       .linkDirectionalArrowLength(graph.linkDirectionalArrowLength()).nodeVisibility(visible).linkVisibility(graph.linkVisibility());
-    renderFloors(); renderKey();
+    bloom.strength = ["coverage","issues"].includes(state.colorMode) ? 0 : theme().bloom;
+    renderFloors(); renderKey(); renderReview();
   }
   function flyTo(n, dist = state.view === "game" ? 150 : 110) {
+    clearTimeout(state.fitTimer);
+    state.fitPending = false;
     if (n?.x === undefined) return;
     controls.autoRotate = false;
     if (state.view === "2d") return graph.cameraPosition({ x: n.x, y: n.y, z: dist * 3.2 }, { x: n.x, y: n.y, z: 0 }, 900);
-    const r = Math.hypot(n.x, n.z) || 1;
-    graph.cameraPosition({ x: n.x + (n.x / r) * dist, y: n.y + dist * 0.55, z: n.z + (n.z / r) * dist + dist * 0.6 }, n, 1000);
+    const target = {x:n.x, y:n.y, z:n.z || 0};
+    graph.cameraPosition({ x: target.x, y: target.y + dist * 0.32, z: target.z + dist }, target, 650);
   }
 
   // ================================================================ floor labels, pinned to the floors on screen
@@ -461,6 +551,7 @@
   }
   const tmp = new THREE.Vector3();
   function placeFloorLabels() {
+    if(state.tour){pinTourLabels();requestAnimationFrame(placeFloorLabels);return;}
     const cam = graph.camera();
     const left = $("#left").getBoundingClientRect().right + 16;
     const right = state.sel ? $("#right").getBoundingClientRect().left - 16 : innerWidth - 16;
@@ -491,16 +582,19 @@
 
   // ================================================================ selection
   function select(id, { fly = false, keepTrail = false, dtab } = {}) {
+    clearTimeout(state.deepLinkTimer);
+    if (state.tour) stopTour();
     if (id && !keepTrail && state.sel && state.sel !== id) state.trail = [...state.trail.filter((x) => x !== state.sel), state.sel].slice(-8);
     if (!id) { state.trail = []; state.isolate = false; stopTour(); }
     if (id !== state.sel) { clearInterval(sim.run?.timer); sim.run = null; state.simChip = null; }
     state.sel = id;
     state.flow = id ? flowOf(id) : null;
     if (id) state.focusFloor = null;
-    if (dtab) state.dtab = dtab;
+    state.dtab = dtab || "overview";
     refresh(); renderDetail(); renderList();
     history.replaceState(null, "", id ? "#" + encodeURIComponent(id) : location.pathname);
     if (id && fly) flyTo(byId.get(id));
+    if (!id) fit();
   }
 
   // ================================================================ top bar
@@ -549,6 +643,7 @@
     refresh(); fit();
   }
   function goTab(tab, cat = null) {
+    if (state.sel && state.tab !== tab) select(null);
     state.tab = tab; state.catFilter = cat;
     if (tab !== "tests" && state.listFocus) setListFocus(null);
     if (tab === "tests") { state.colorMode = "coverage"; state.hiddenFloors.delete(5); }
@@ -661,7 +756,7 @@
         html = `<div class="bento">${fcard(LIBRARY ? "Code a test reaches" : "API endpoints a test reaches", `${fmtPct(headCov())}%`, `${headCov().covered} of ${headCov().total} · show all`, "all", { mint: true })}
             ${fcard("Untested entry points", untested.length, "click to list them", "untested", { color: untested.length ? STATE.high : STATE.ok })}</div>
           <div class="filters">${Object.entries(F).map(([k, [l, n]]) => `<button class="btn ${tf === k ? "on" : ""}" data-tfilter="${k}">${l}${n === null ? "" : " " + n}</button>`).join("")}</div>`
-          + (tf === "all" ? `<div class="note">${cov.measured ? "Measured line coverage plus static reach" : "Static reach"}: which code each test runs through. <span class="chipx" style="background:${STATE.high}">untested</span> chips on the map mark entry points no test reaches. Click one for a ready-made test prompt.</div>`
+          + (tf === "all" ? `<div class="note">${cov.measured ? "Measured line coverage plus static reach" : "Static reach"}: which code each test runs through. <span class="chipx" style="background:${STATE.high}">untested</span> markers indicate gaps in static reach. Select a marker or open the review list to see test ideas.</div>`
             + `<div style="padding:8px 0 4px">${meter("API endpoints", cov.endpoints)}${meter("Server code", cov.backend)}${meter("DB tables", cov.tables)}${meter("App screens", cov.frontend)}</div>`
             + (!cov.frontendTests && cov.frontend.total ? `<div class="callout">No tests for the web or mobile screens: a broken button is only caught by a person.</div>` : "") : "")
           + (show("untested") ? group(tf === "writes" ? "Untested · changes saved data" : tf === "external" ? "Untested · calls an outside service" : "Untested · riskiest first", shownUntested, (n) => row(n, tagRisk(n), 'data-dtab="tests"')) : "")
@@ -789,7 +884,7 @@
         ${n.file ? (href ? `<a href="${href}" title="open in VS Code">${esc(n.file)}${n.line ? ":" + n.line : ""} ↗</a>` : `<a>${esc(n.file)}${n.line ? ":" + n.line : ""}</a>`) : ""}
         <div class="actions">
           <button class="btn ${state.isolate ? "on" : ""}" data-act="isolate" title="hide everything that is not part of this flow">◎ Isolate</button>
-          <button class="btn" data-act="tour" title="fly the camera through each step">▶ Walk through</button>
+          <button class="btn" data-act="tour" title="read the flow one step at a time">▶ Walk through</button>
           <button class="btn" data-act="frame" title="center the camera on it">⌖ Focus</button>
         </div>
       </div>
@@ -813,6 +908,10 @@
         ${issues.length ? `<h3>Needs attention</h3>${issues.map((x) => `<div class="callout ${x.severity === "high" ? "red" : ""}" style="margin:6px 0;cursor:pointer" data-dtab-go="issues">${CAT[x.category].icon} ${md(x.title)}</div>`).join("")}` : ""}
         <h3>Flow through this, floor by floor · ${f.all.size} units</h3>
         ${lanes.map(([l, a]) => `<div class="lane"><span style="color:${floorColor(l)}">${l + 1} ${esc(LAYERS[l]?.name ?? "")}</span><div class="chips">${chips(a)}</div></div>`).join("") || `<div class="note" style="padding:0">Stands alone: nothing connects to it.</div>`}
+        ${n.access ? `<h3>Access · inferred</h3><div class="note">${esc(n.access)}${n.guards?.length ? "<br>"+esc(n.guards.join(" · ")) : ""}</div>` : ""}
+        ${n.connections?.length ? `<h3>Database connections</h3><div class="note">${esc(n.connections.join(" · "))}</div>` : ""}
+        ${n.server || (n.k === "page" && n.path) ? `<h3>Location</h3><div class="note">${esc(n.server || n.path)}</div>` : ""}
+        ${n.info?.length ? `<div class="note">${esc(n.info.join(" · "))}</div>` : ""}
         <h3>Facts</h3>
         <div class="facts">
           <div><b>${inc.get(n.id).filter((l) => l.kind !== "tests").length}</b><span>used by</span></div>
@@ -824,8 +923,8 @@
         </div>`;
     }
     if (state.dtab === "walk") {
-      const steps = state.tour?.root === n.id ? state.tour.all : walkthrough(n.id);
-      return `<div class="note" style="padding:0 0 10px">How a request travels through <b>${esc(shortName(n))}</b>: first who calls it, then each function it runs, <b>in the order the code runs them</b>. Press <b>▶ Walk through</b> to fly through it (← → keys).</div>`
+      const steps = state.tour?.steps || walkthrough(n.id);
+      return `<div class="note" style="padding:0 0 10px">How a request travels through <b>${esc(shortName(n))}</b>: inferred from source, including possible branches. Click a step to pause there. Use ← → to move.</div>`
         + steps.map((s, i) => {
           const x = byId.get(s.id);
           return `<div class="step ${state.tour && state.tour.cur === s ? "cur" : ""}" data-step="${i}" data-id="${esc(s.id)}" style="padding-left:${6 + Math.min(s.depth, 6) * 14}px;${s.again ? "opacity:.45" : ""}">
@@ -866,7 +965,7 @@
       const ideas = testIdeas(n);
       const todo = ideas.filter((i) => !i.ok).length;
       const head = !by.length
-        ? `<div class="callout red" style="margin:0 0 12px"><b>Nothing tests this.</b> If it broke after a change, no automated check would notice; a customer would.`
+        ? `<div class="callout red" style="margin:0 0 12px"><b>No linked test found.</b> Keel could not trace a test to this unit. Check the cases below.`
           + (via.length ? ` The easiest way in is through ${list(via, 2)}.` : "") + `</div>`
         : `<div class="callout ${todo ? "" : "green"}" style="margin:0 0 12px"><b>${plural(n.tests, "test")} run through this.</b> `
           + (todo ? `${plural(todo, "case")} below ${todo === 1 ? "is" : "are"} probably not checked yet.` : "The usual cases look covered.")
@@ -900,8 +999,9 @@
     if (act === "isolate") { state.isolate = !state.isolate; refresh(); renderDetail(); return; }
     if (act === "frame") return flyTo(n);
     if (act === "tour") return startTour();
+    if (state.tour && (act || t.closest("[data-dtab]"))) stopTour();
     const dt = t.closest(".dtabs [data-dtab]")?.dataset.dtab || t.closest("[data-dtab-go]")?.dataset.dtabGo;
-    if (dt) { state.dtab = dt; renderDetail(); return; }
+    if (dt) { if (dt === "walk") return startTour(0, false); state.dtab = dt; renderDetail(); return; }
     const pr = t.closest("[data-profile]");
     if (pr) { stopSim(); sim.profile = pr.dataset.profile; renderDetail(); return; }
     const sa = t.closest("[data-sim]")?.dataset.sim;
@@ -916,7 +1016,10 @@
     const ign = t.closest("[data-ignore]");
     if (ign) { await copyText(`"${ign.dataset.ignore}"`); ign.textContent = "✓ Copied: add it to \"ignore\" in keel.json"; return; }
     const step = t.closest("[data-step]");
-    if (step && state.tour) { const s = (state.tour.root === state.sel ? state.tour.all : [])[+step.dataset.step]; const j = state.tour.steps.indexOf(s); if (j >= 0) { state.tour.i = j; state.tour.playing = false; return showStep(); } }
+    if (step) {
+      if (!state.tour) return startTour(+step.dataset.step, false);
+      return tourMove(+step.dataset.step - state.tour.i);
+    }
     const it = t.closest("[data-id]");
     if (it) select(it.dataset.id, { fly: true });
   };
@@ -1050,49 +1153,205 @@
     renderDetail();
   }
 
-  // ================================================================ walkthrough: fly through each step of a flow
-  function startTour() {
-    const all = walkthrough(state.sel);
-    state.tour = { root: state.sel, all, steps: all.filter((s) => !s.again), i: 0, playing: true };
-    state.dtab = "walk"; state.isolate = true;
-    refresh(); showStep(); schedule();
+  // ================================================================ request walkthrough
+  // The reader follows actual graph edges. A sibling step can have a different caller.
+  const actionNames = {
+    renders:"Show a component", calls:"Run a function", http:"Send the request",
+    handles:"Handle the request", depends:"Prepare a dependency", reads:"Read saved data",
+    writes:"Change saved data", enqueues:"Schedule background work", runs:"Start a worker",
+    external:"Contact another service", tests:"Run a test"
+  };
+  function stepSummary(s, n, parent) {
+    const a = parent?.name, b = n.name;
+    if (!parent) return n.k === "page" ? "The request starts on this screen. Follow the highlighted steps to see how the app reaches the server." : "This is the first unit Keel could trace for this path.";
+    return ({
+      renders: `${a} displays ${b} as part of the screen.`,
+      calls: `${a} calls ${b} to perform part of its work.`,
+      http: `${a} sends a ${n.method} request to ${n.path}. This is where the call crosses into the server.`,
+      handles: `The server routes ${a} to ${b}. This function handles the request.`,
+      depends: `Before ${a} can run, the server asks ${b} for a value or a check.`,
+      reads: `${a} looks up records in ${b}. This step reads stored data.`,
+      writes: `${a} can change records in ${b}. Check that tests verify the saved result.`,
+      external: `${a} contacts ${b}. The response depends on a service outside this codebase.`,
+      enqueues: `${a} places work on ${b} so a worker can process it later.`,
+      runs: `A worker picks up ${a} and runs ${b}.`,
+      tests: `The test ${a} exercises ${b}.`
+    })[s.edge] || `${a} reaches ${b}.`;
+  }
+  // Reuse the map renderer. Keep positions stable as the reader moves between calls.
+  function sizeTourMap() {
+    const windowEl = $("#tour .map-window");
+    if (!state.tour || !windowEl) return;
+    const {x,y,width,height}=windowEl.getBoundingClientRect();
+    const host=$("#graph");
+    Object.assign(host.style,{left:x+"px",top:y+"px",width:width+"px",height:height+"px",overflow:"hidden"});
+    graph.width(width).height(height);
+    const dist=Math.max(930, 920*height/Math.max(width,1));
+    graph.cameraPosition({x:0,y:state.view==="2d"?0:dist*.28,z:dist},{x:0,y:0,z:0},0);
+  }
+  function prepareTourMap(t) {
+    const rows = LAYERS.map(()=>[]);
+    t.points=new Map();
+    for(const s of t.steps) rows[byId.get(s.id).layer].push(s);
+    const occupied=rows.map((row,i)=>row.length?i:-1).filter(i=>i>=0);
+    const center=(occupied[0]+occupied.at(-1))/2;
+    for(const [layer,row] of rows.entries()) row.forEach((s,i)=>{
+      const x=(i-(row.length-1)/2)*Math.min(116,580/Math.max(1,row.length-1));
+      const y=(center-layer)*145;
+      const z=state.view==="2d"?0:(i%3-1)*40;
+      t.points.set(s.id,{...byId.get(s.id),x,y,z,fx:x,fy:y,fz:z});
+    });
+    t.route=t.steps.filter(s=>s.from).map(s=>({source:s.from,target:s.id,kind:s.edge}));
+    t.saved=graph.graphData();
+    t.spin=controls.autoRotate;
+    controls.autoRotate=false;
+    bloom.enabled=false;
+    graph.graphData({nodes:[...t.points.values()],links:t.route});
+    sizeTourMap();
+    t.observer=new ResizeObserver(sizeTourMap);
+    t.observer.observe($("#tour .map-window"));
+  }
+  function pinTourLabels() {
+    const t=state.tour;
+    if(!t?.cur) return;
+    const area=$("#tour .map-window");
+    for(const el of area.querySelectorAll("[data-pin]")){
+      const n=t.points.get(el.dataset.pin);
+      const pos=graph.graph2ScreenCoords(n.x,n.y,n.z);
+      const offset=el.classList.contains("current")?18:-el.offsetHeight-18;
+      const x=Math.max(4,Math.min(area.clientWidth-el.offsetWidth-4,pos.x-el.offsetWidth/2));
+      const y=Math.max(4,Math.min(area.clientHeight-el.offsetHeight-4,pos.y+offset));
+      el.style.transform=`translate(${x}px,${y}px)`;
+    }
+  }
+  function transferNotes(s,n,parent) {
+    const index=s.line-(parent?.codeStart||parent?.line||1);
+    const call=parent?.code?.split("\n")[index]?.trim();
+    const body=call?.match(/body\s*:\s*JSON\.stringify\(([^)]+)\)/)?.[1];
+    const notes={
+      http: body ? `The client serializes ${body} as JSON. The field values are only known when the request runs.` : "The route identifies the destination. Actual request values are unavailable in a source map.",
+      handles:"The handler receives the incoming request. Its dependencies can run before the function body.",
+      depends:"The result is supplied to the handler. If this dependency rejects the request, later work may never run.",
+      reads:"The caller uses the result of this lookup. Actual rows and values are private to the running system.",
+      writes:"This statement can modify stored records. A later rollback can still undo a change.",
+      enqueues:"The producer submits work. A worker can finish it after the response has returned.",
+      external:"The map stops at this service boundary. A runtime trace is needed to see the response.",
+      renders:"The component receives the inputs set by its parent. A user action may trigger later calls.",
+      calls:"The call site below shows the arguments available in source. The return value depends on the execution path.",
+    };
+    const note=notes[s.edge] || (parent ? stepWhy(s) : "Use Next to follow this feature. The bright node marks the current step. Click another node to jump there.");
+    return `<section class="payload"><small>${parent?"WHAT MOVES HERE":"HOW TO READ THE MAP"}</small>${esc(note)}${call ? `<code>${esc(call.slice(0,240))}</code>` : ""}</section>`;
+  }
+  function startTour(index = 0, playing = false) {
+    if (!state.sel) return;
+    if (state.tour) stopTour();
+    stopSim();
+    clearTimeout(state.fitTimer); state.fitPending = false;
+    const steps = walkthrough(state.sel);
+    state.tour = {root:state.sel, steps, i:index, playing, delay:5000};
+    document.body.classList.add("touring");
+    const panel = $("#tour");
+    panel.classList.add("open");
+    panel.innerHTML = `<header class="reader-head"><div>
+      <small>KEEL &nbsp; / &nbsp; REQUEST WALKTHROUGH</small>
+      <strong>${esc(byId.get(state.sel).name)}</strong>
+      <progress max="${steps.length}"></progress></div>
+      <button data-t="stop">Exit walkthrough ×</button></header>
+      <div class="reader"><nav class="steps" aria-label="Request path">
+        ${steps.map((s,i) => {
+          const n = byId.get(s.id);
+          return `<button data-step="${i}"><b>${String(i+1).padStart(2,"0")}</b><span><small>${esc(LAYERS[n.layer].name)} · ${esc(s.via)}</small>${esc(n.name)}</span></button>`;
+        }).join("")}
+      </nav><div class="map-window"></div><div class="read-pane"><article aria-live="polite"></article></div></div>
+      <footer class="reader-controls"><div><button data-t="prev">← Back</button><button class="primary" data-t="next">Next →</button></div>
+      <div><button data-t="play">Play</button><select aria-label="Time per step"><option value="2500">2.5 sec</option><option selected value="5000">5 sec</option><option value="9000">9 sec</option></select></div></footer>`;
+    prepareTourMap(state.tour);
+    panel.querySelector("select").onchange = e => { state.tour.delay = Number(e.target.value); schedule(); };
+    showStep();
+    panel.querySelector("[data-t=next]:not(:disabled),[data-t=stop]")?.focus({preventScroll:true});
   }
   function schedule() {
-    clearTimeout(state.tour?.timer);
-    if (!state.tour?.playing) return;
-    state.tour.timer = setTimeout(() => {
-      const t = state.tour; if (!t) return;
-      if (t.i < t.steps.length - 1) { t.i++; showStep(); schedule(); } else { t.playing = false; showStep(); }
-    }, 3400);
+    const t = state.tour;
+    if (!t) return;
+    clearTimeout(t.timer);
+    if (t.playing) t.timer = setTimeout(() => {
+      if (state.tour !== t || !t.playing) return;
+      t.i++; showStep();
+    }, t.delay);
   }
   function stopTour() {
     if (!state.tour) return;
-    clearTimeout(state.tour.timer); state.tour = null; state.focus = null;
+    const t=state.tour;
+    t.observer.disconnect();
+    clearTimeout(t.timer); state.tour = null; state.focus = null;
+    controls.autoRotate=t.spin;
+    bloom.enabled=theme().bloom>0 && $("#glow").checked;
+    $("#graph").removeAttribute("style");
+    graph.graphData(t.saved);
+    document.body.classList.remove("touring");
     $("#tour").classList.remove("open");
-    refresh();
+    $("#tour").replaceChildren();
+    graph.resumeAnimation();
+    graph.width(innerWidth).height(innerHeight);
+    refresh(); fit();
   }
   function showStep() {
-    const t = state.tour; if (!t) return;
-    const s = t.steps[t.i], n = byId.get(s.id);
-    t.cur = s; state.focus = n.id;
-    graph.nodeThreeObject(nodeObject);
-    flyTo(n, 120);
-    renderDetail();
-    $("#right .step.cur")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    $("#tour").classList.add("open");
-    $("#tour").innerHTML = `<div class="hd"><span>Step ${t.i + 1} / ${t.steps.length} · ${esc(s.via)} · floor ${n.layer + 1} ${esc(LAYERS[n.layer]?.name ?? "")}</span>
-      <div class="ctl"><button class="btn" data-t="prev" title="previous (←)">◀</button><button class="btn" data-t="play">${t.playing ? "❚❚" : "▶"}</button><button class="btn" data-t="next" title="next (→)">▶▶</button><button class="btn" data-t="stop" title="stop (esc)">✕</button></div></div>
-      <div class="ttl" style="color:${floorColor(n.layer)}">${esc(shortName(n))} <span class="tag">${esc(KINDS[n.k].label)}</span></div>
-      <div class="why">${mdb(explain(n).split(/(?<=\.)\s/).slice(0, 2).join(" "))}</div>
-      <div class="prog"><i style="width:${((t.i + 1) / t.steps.length) * 100}%"></i></div>`;
+    const t=state.tour, s=t.steps[t.i], n=byId.get(s.id), parent=byId.get(s.from);
+    const next=t.steps[t.i+1], panel=$("#tour");
+    t.cur=s; state.focus=n.id;
+    graph.nodeThreeObject(nodeObject).linkColor(linkColor).linkWidth(graph.linkWidth())
+      .linkDirectionalParticles(graph.linkDirectionalParticles()).linkDirectionalArrowLength(graph.linkDirectionalArrowLength());
+    const pin=(unit,active)=>`<button data-pin="${esc(unit.id)}" class="${active?"current":""}">${active?"Now":"From"} · ${esc(unit.name)}</button>`;
+    panel.querySelector(".map-window").innerHTML=`<span class="map-hint">Drag to rotate · Select a unit to jump</span>${parent ? pin(parent,false):""}${pin(n,true)}`;
+    pinTourLabels();
+    if (!next) t.playing=false;
+
+    const issue=findingsOf.get(n.id)?.[0];
+    const source=parent && s.line ? parent : n;
+    panel.querySelector("article").innerHTML=`
+      <div class="eyeline">Step ${t.i+1} of ${t.steps.length} &nbsp; / &nbsp; ${esc(LAYERS[n.layer].name)}</div>
+      <h2>${esc(actionNames[s.edge] || (n.k==="page" ? "Start on the screen" : "Start here"))}</h2>
+      <p>${esc(stepSummary(s,n,parent))}</p>
+      ${transferNotes(s,n,parent)}
+      ${n.doc ? `<p>${esc(n.doc.slice(0,220))}</p>` : ""}
+      ${source.file ? `<small>${esc(source.file)}${s.line || source.line ? ":"+(s.line || source.line) : ""}</small>` : ""}
+      ${issue ? `<p>${md(issue.title)}</p>` : ""}
+      <div class="reader-actions">
+        ${issue ? '<button class="warn" data-inspect="issues">Why is this flagged? →</button>' : ""}
+        ${n.tests !== undefined ? `<button data-inspect="tests">${n.tests ? plural(n.tests,"linked test") : "Review test gap"} →</button>` : ""}
+        ${n.code ? '<button data-inspect="code">View code ↗</button>' : ""}
+      </div>
+      <div class="next-up">${next ? `Next in this walkthrough &nbsp; <strong>${esc(byId.get(next.id).name)}</strong>` : "End of this path. Replay it or return to the map."}
+      <small>Inferred from source. Branches may run separately. Repeated units appear once.${t.steps.length>=80?" Showing the first 80 steps.":""}</small></div>`;
+    panel.querySelector(".read-pane").scrollTop=0;
+    panel.querySelector("[aria-current]")?.removeAttribute("aria-current");
+    const row=panel.querySelector(`[data-step="${t.i}"]`);
+    row.setAttribute("aria-current","true");
+    row.scrollIntoView({block:"nearest"});
+    panel.querySelector("progress").value=t.i+1;
+    panel.querySelector("[data-t=prev]").disabled=!t.i;
+    panel.querySelector("[data-t=next]").disabled=!next;
+    panel.querySelector("[data-t=play]").textContent=t.playing?"Pause":next?"Play":"Replay";
+    schedule();
   }
-  const tourMove = (d) => { const t = state.tour; t.i = Math.max(0, Math.min(t.steps.length - 1, t.i + d)); t.playing = false; showStep(); schedule(); };
-  $("#tour").onclick = (e) => {
-    const b = e.target.closest("[data-t]"); const t = state.tour; if (!b || !t) return;
-    if (b.dataset.t === "prev") return tourMove(-1);
-    if (b.dataset.t === "next") return tourMove(1);
-    if (b.dataset.t === "play") { t.playing = !t.playing; showStep(); schedule(); }
-    if (b.dataset.t === "stop") { stopTour(); renderDetail(); }
+  function tourMove(d) {
+    const t=state.tour;
+    t.i=Math.max(0,Math.min(t.steps.length-1,t.i+d));
+    t.playing=false; showStep();
+  }
+  $("#tour").onclick = e => {
+    const b=e.target.closest("button"), t=state.tour;
+    if (!b || !t) return;
+    if (b.dataset.pin) return tourMove(t.steps.findIndex(s=>s.id===b.dataset.pin)-t.i);
+    if (b.dataset.step !== undefined) return tourMove(Number(b.dataset.step)-t.i);
+    if (b.dataset.inspect) return select(t.cur.id,{fly:true,dtab:b.dataset.inspect});
+    if (b.dataset.t==="prev") return tourMove(-1);
+    if (b.dataset.t==="next") return tourMove(1);
+    if (b.dataset.t==="play") {
+      if (t.i===t.steps.length-1) t.i=0;
+      t.playing=!t.playing; showStep();
+    }
+    if (b.dataset.t==="stop") {stopTour(); renderDetail(); $("#right [data-act=tour]")?.focus();}
   };
 
   // ================================================================ bottom bar: a key for the current colours, and a few switches
@@ -1125,21 +1384,37 @@
   $("#spin").onchange = (e) => { controls.autoRotate = e.target.checked && state.view !== "2d"; };
 
   addEventListener("keydown", (e) => {
-    if (e.target.tagName === "INPUT" && e.key !== "Escape") return;
+    if (["INPUT","SELECT"].includes(e.target.tagName) && e.key !== "Escape") return;
+    if (state.tour && e.key === " " && e.target.tagName !== "BUTTON") { e.preventDefault(); $("#tour [data-t=play]").click(); return; }
+    if (state.tour && e.key === "/") return;
     if (e.key === "/") { e.preventDefault(); $("#q").focus(); }
     if (e.key === "Escape") { if (document.activeElement === $("#q")) $("#q").blur(); else if (state.tour) { stopTour(); renderDetail(); } else select(null); }
     if (state.tour && e.key === "ArrowRight") tourMove(1);
     if (state.tour && e.key === "ArrowLeft") tourMove(-1);
     if (!state.tour && ["1", "2", "3", "4"].includes(e.key) && !e.metaKey && !e.ctrlKey) applyView(["2d", "3d", "game", "system"][+e.key - 1]);
   });
-  addEventListener("resize", () => { graph.width(innerWidth).height(innerHeight); bloom.setSize(innerWidth, innerHeight); });
+  addEventListener("resize", () => { if(state.tour) return sizeTourMap(); graph.width(innerWidth).height(innerHeight); bloom.setSize(innerWidth, innerHeight); });
 
+  // Offer a shortcut for the example shop only.
+  if (G.meta.name === "shop" && byId.has("ep:POST /api/orders/checkout") && !$("#jump")) {
+    const jump = document.createElement("button");
+    jump.id = "jump";
+    jump.innerHTML = "Trace checkout <span>Start walkthrough →</span>";
+    jump.onclick = () => { select("ep:POST /api/orders/checkout"); startTour(); };
+    $("#tabs").after(jump);
+  }
+  if (location.search === "?tab=tests") goTab("tests");
   renderTabs(); renderList(); syncControls();
   window.keel = { graph, select, state, byId, startTour, goTab, applyView, costOf, PROFILES };
   applyView(state.view);
   requestAnimationFrame(placeFloorLabels);
   setTimeout(() => $("#boot").classList.add("gone"), 700);
   const fromHash = decodeURIComponent(location.hash.slice(1));
-  if (fromHash && byId.has(fromHash)) setTimeout(() => select(fromHash, { fly: true }), 2400);
+  if (fromHash && byId.has(fromHash)) {
+    if (location.search === "?walk") {
+      if (state.view === "system") applyView("3d");
+      select(fromHash); startTour();
+    } else state.deepLinkTimer = setTimeout(() => select(fromHash, { fly: true }), 2400);
+  }
   window.keel = { graph, select, state, byId, startTour, goTab, applyView, costOf, PROFILES };
 })();
