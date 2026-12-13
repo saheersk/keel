@@ -1,12 +1,12 @@
 import pytest
 
-from keel import cli
+from keel import __version__, cli
 
 
 def test_version(capsys):
     with pytest.raises(SystemExit):
         cli.main(["--version"])
-    assert capsys.readouterr().out.startswith("keel ")
+    assert capsys.readouterr().out.strip() == f"keel {__version__}"
 
 
 def test_status_last_commit(sample_repo, capsys):
