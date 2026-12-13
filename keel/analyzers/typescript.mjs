@@ -1,0 +1,263 @@
+// TypeScript/JavaScript analyzer: components, pages, hooks, functions, calls, JSX renders, and HTTP calls.
+// Uses the TypeScript compiler's parser only (no type-check): fast, and the target project needs no install.
+// usage: node typescript.mjs <repo>  -> JSON on stdout
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const ts = require("typescript");
+
+const SKIP = new Set(["node_modules", "dist", "build", ".next", ".expo", "android", "ios", "coverage", "legacy", ".git", "public", "__tests__", "vendor"]);
+const EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs"];
+const HTTP_VERBS = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", del: "DELETE", delete: "DELETE", upload: "POST" };
+const HTTP_CLIENTS = new Set(["api", "http", "client", "axios", "apiClient", "request"]);
+
+const MAX_FILE_BYTES = 300_000;
+
+const repo = path.resolve(process.argv[2]);
+const files = [];
+(function walk(d) {
+  for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+    if (e.name.startsWith(".") || SKIP.has(e.name)) continue;
+    const p = path.join(d, e.name);
+    if (e.isDirectory()) walk(p);
+    else if (EXT.includes(path.extname(e.name)) && !/\.(test|spec|d|min)\.[jt]sx?$/.test(e.name) && !/config\.[mc]?[jt]s$/.test(e.name)
+      && fs.statSync(p).size < MAX_FILE_BYTES) files.push(p);  // skip bundles and generated files
+  }
+})(repo);
+
+const rel = (p) => path.relative(repo, p).split(path.sep).join("/");
+// which app a file belongs to: the nearest folder with a package.json
+const appOf = (file) => {
+  let d = path.dirname(file);
+  while (d.startsWith(repo) && d !== repo) {
+    if (fs.existsSync(path.join(d, "package.json"))) return rel(d);
+    d = path.dirname(d);
+  }
+  return "";
+};
+
+function resolveImport(fromFile, spec) {
+  if (!spec.startsWith(".") && !spec.startsWith("@/") && !spec.startsWith("~/")) return null;
+  let base;
+  if (spec.startsWith(".")) base = path.resolve(path.dirname(fromFile), spec);
+  else {
+    const app = appOf(fromFile);
+    base = path.join(repo, app, "src", spec.slice(2));
+  }
+  for (const c of [base, ...EXT.map((e) => base + e), ...EXT.map((e) => path.join(base, "index" + e))]) {
+    if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
+  }
+  return null;
+}
+
+const MAX_CODE_LINES = 90;
+function codeOf(node, sf) {
+  const lines = node.getText(sf).split("\n");
+  return lines.length > MAX_CODE_LINES ? [...lines.slice(0, MAX_CODE_LINES), `  // … ${lines.length - MAX_CODE_LINES} more lines`].join("\n") : lines.join("\n");
+}
+function docOf(node, sf) {
+  const ranges = ts.getLeadingCommentRanges(sf.text, node.getFullStart()) ?? [];
+  const txt = ranges.map((r) => sf.text.slice(r.pos, r.end)
+    .replace(/^\/\*\*?|\*\/$/g, "").replace(/^\s*\*\s?/gm, "").replace(/^\/\/\s?/gm, "").trim()).filter(Boolean).join(" ");
+  return txt || null;
+}
+const hash = (s) => crypto.createHash("sha1").update(s.replace(/\s+/g, " ")).digest("hex").slice(0, 12);
+
+// a URL argument -> "/w/{}/projects": literals, templates, `a + b`, and local string constants (`const base = `/r/${t}``)
+function pathOfArg(arg, consts, depth = 0) {
+  if (!arg || depth > 4) return null;
+  if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) return arg.text;
+  if (ts.isIdentifier(arg)) return consts.has(arg.text) ? pathOfArg(consts.get(arg.text), consts, depth + 1) : null;
+  if (ts.isTemplateExpression(arg)) {
+    let s = arg.head.text;
+    for (const span of arg.templateSpans) {
+      const inner = ts.isIdentifier(span.expression) && consts.has(span.expression.text) && s === ""
+        ? pathOfArg(consts.get(span.expression.text), consts, depth + 1) : null;
+      s += (inner ?? "{}") + span.literal.text;
+    }
+    return s;
+  }
+  if (ts.isBinaryExpression(arg) && arg.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const l = pathOfArg(arg.left, consts, depth + 1);
+    const r = pathOfArg(arg.right, consts, depth + 1);
+    return (l ?? "{}") + (r ?? "{}");
+  }
+  return null;
+}
+
+// string-ish `const x = ...` declarations inside a node (and at file level)
+function stringConsts(root, into = new Map()) {
+  (function walk(n) {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer &&
+        (ts.isStringLiteral(n.initializer) || ts.isNoSubstitutionTemplateLiteral(n.initializer) || ts.isTemplateExpression(n.initializer)))
+      into.set(n.name.text, n.initializer);
+    ts.forEachChild(n, walk);
+  })(root);
+  return into;
+}
+
+const nodes = [];
+const edges = [];
+const fileDecls = new Map(); // file -> Map(name -> id)
+const parsed = [];
+
+// pass 1: declarations
+for (const file of files) {
+  const text = fs.readFileSync(file, "utf8");
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const r = rel(file);
+  const app = appOf(file);
+  const decls = new Map();
+  const tops = [];
+  const lineOf = (n) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+  const endOf = (n) => sf.getLineAndCharacterOfPosition(n.getEnd()).line + 1;
+  const isPageFile = /(^|\/)(pages|app|routes|screens|views)\//.test(r);
+  let defaultName = null;
+
+  const addDecl = (name, node, body, exported) => {
+    const id = `ts:${r}#${name}`;
+    const usesJsx = (function has(n) { return ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxFragment(n) || ts.forEachChild(n, has); })(body);
+    let kind = "function";
+    if (/^use[A-Z]/.test(name)) kind = "hook";
+    else if (/^[A-Z]/.test(name) && usesJsx) kind = isPageFile && exported ? "page" : "component";
+    decls.set(name, id);
+    tops.push({ id, name, node: body, kind });
+    nodes.push({ id, name, kind, lang: "ts", file: r, line: lineOf(node), endLine: endOf(node), group: app || r.split("/")[0], app, hash: hash(node.getText(sf)), exported, doc: docOf(node, sf), code: codeOf(node, sf) });
+  };
+
+  for (const st of sf.statements) {
+    const exported = !!st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+    const isDefault = !!st.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
+    if (ts.isFunctionDeclaration(st) && st.body) {
+      const name = st.name?.text ?? (isDefault ? path.basename(file).replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_]/g, "_") : null);
+      if (name) { addDecl(name, st, st, exported); if (isDefault) defaultName = name; }
+    } else if (ts.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations) {
+        if (!ts.isIdentifier(d.name) || !d.initializer) continue;
+        let init = d.initializer;
+        while (ts.isCallExpression(init) && init.arguments.length && (ts.isArrowFunction(init.arguments[0]) || ts.isFunctionExpression(init.arguments[0]))) init = init.arguments[0]; // memo(() => ..), forwardRef(..)
+        if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) addDecl(d.name.text, st, init, exported);
+        else if (ts.isObjectLiteralExpression(init) || ts.isCallExpression(init)) {
+          // `export const api = { get: ... }` or `const x = createSomething(...)`: keep as a module-level node so its calls count
+          addDecl(d.name.text, st, init, exported);
+        }
+      }
+    } else if (ts.isExportAssignment(st) && ts.isIdentifier(st.expression)) defaultName = st.expression.text;
+    else if (ts.isClassDeclaration(st) && st.name) addDecl(st.name.text, st, st, exported);
+  }
+  if (defaultName) decls.set("default", decls.get(defaultName));
+  // expo-router / file-based pages: the default export of a page file is the screen
+  if (defaultName && isPageFile) {
+    const n = nodes.find((x) => x.id === decls.get(defaultName));
+    if (n && (n.kind === "component" || n.kind === "function")) n.kind = "page";
+  }
+  fileDecls.set(file, decls);
+  parsed.push({ file, sf, r, tops, decls });
+}
+
+// what a file exports, following `export * from` and `export { a as b } from` (barrel index files)
+const exportCache = new Map();
+function exportsOf(file, seen = new Set()) {
+  if (exportCache.has(file)) return exportCache.get(file);
+  if (seen.has(file)) return new Map();
+  seen.add(file);
+  const out = new Map(fileDecls.get(file) ?? []);
+  const p = parsed.find((x) => x.file === file);
+  for (const st of p?.sf.statements ?? []) {
+    if (!ts.isExportDeclaration(st)) continue;
+    const from = st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? resolveImport(file, st.moduleSpecifier.text) : null;
+    const src = from ? exportsOf(from, seen) : fileDecls.get(file);
+    if (!src) continue;
+    if (!st.exportClause) for (const [k, v] of src) { if (k !== "default" && !out.has(k)) out.set(k, v); }
+    else if (ts.isNamedExports(st.exportClause))
+      for (const el of st.exportClause.elements) { const v = src.get((el.propertyName ?? el.name).text); if (v) out.set(el.name.text, v); }
+  }
+  exportCache.set(file, out);
+  return out;
+}
+
+// pass 2: imports, calls, renders, http
+const httpCalls = [];
+const referenced = new Set();
+for (const { file, sf, r, tops, decls } of parsed) {
+  const imports = new Map(); // local -> id | {file}
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier)) continue;
+    const target = resolveImport(file, st.moduleSpecifier.text);
+    if (!target) continue;
+    const tdecls = exportsOf(target);
+    const clause = st.importClause;
+    if (!clause || !tdecls) continue;
+    if (clause.name) imports.set(clause.name.text, tdecls.get("default"));
+    const nb = clause.namedBindings;
+    if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) imports.set(el.name.text, tdecls.get((el.propertyName ?? el.name).text));
+    if (nb && ts.isNamespaceImport(nb)) imports.set(nb.name.text, { ns: tdecls });
+  }
+  const resolve = (name) => decls.get(name) ?? (typeof imports.get(name) === "string" ? imports.get(name) : null);
+  const lineOf = (n) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+
+  const topNodes = new Set(tops.map((t) => t.node));
+  for (const st of sf.statements) {
+    if (ts.isImportDeclaration(st) || ts.isFunctionDeclaration(st) || topNodes.has(st)) continue;
+    (function refs(n) {
+      if (topNodes.has(n)) return;
+      if (ts.isIdentifier(n)) { const r = resolve(n.text); if (r) referenced.add(r); }
+      ts.forEachChild(n, refs);
+    })(st);
+  }
+  const fileConsts = new Map();
+  for (const st of sf.statements) if (ts.isVariableStatement(st)) stringConsts(st, fileConsts);
+  for (const t of tops) {
+    const consts = stringConsts(t.node, new Map(fileConsts));
+    const seen = new Set();
+    let at = null; // line of the node being visited
+    const link = (target, kind) => {
+      if (!target || target === t.id) return;
+      const k = target + kind;
+      if (seen.has(k)) return;
+      seen.add(k);
+      edges.push({ source: t.id, target, kind, line: at });
+    };
+    (function visit(n) {
+      if (ts.isCallExpression(n) || ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n) || ts.isIdentifier(n)) at = lineOf(n);
+      if (ts.isCallExpression(n)) {
+        const callee = n.expression;
+        if (ts.isIdentifier(callee)) {
+          link(resolve(callee.text), "calls");
+          if (callee.text === "fetch") {
+            const p = pathOfArg(n.arguments[0], consts);
+            if (p && p.startsWith("/")) httpCalls.push({ source: t.id, method: "GET", path: p, line: lineOf(n) });
+          }
+        } else if (ts.isPropertyAccessExpression(callee)) {
+          const obj = callee.expression;
+          const prop = callee.name.text;
+          if (ts.isIdentifier(obj)) {
+            const imp = imports.get(obj.text);
+            if (imp && typeof imp === "object" && imp.ns) link(imp.ns.get(prop), "calls");
+            if (HTTP_CLIENTS.has(obj.text) && HTTP_VERBS[prop]) {
+              link(resolve(obj.text), "calls");
+              const p = pathOfArg(n.arguments[0], consts);
+              if (p) httpCalls.push({ source: t.id, method: HTTP_VERBS[prop], path: p, line: lineOf(n) });
+            }
+          }
+        }
+      } else if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) {
+        const tag = n.tagName;
+        if (ts.isIdentifier(tag) && /^[A-Z]/.test(tag.text)) link(resolve(tag.text), "renders");
+      } else if (ts.isIdentifier(n) && resolve(n.text) && resolve(n.text) !== t.id) {
+        referenced.add(resolve(n.text));
+      }
+      if (ts.isIdentifier(n) && n.parent && (ts.isJsxExpression(n.parent) || ts.isPropertyAssignment(n.parent) || ts.isShorthandPropertyAssignment(n.parent) || ts.isArrayLiteralExpression(n.parent))) {
+        // functions passed as values: queryFn: fetchX, element={<X/>}, onClick={save}
+        const target = resolve(n.text);
+        if (target) link(target, "calls");
+      }
+      ts.forEachChild(n, visit);
+    })(t.node);
+  }
+}
+
+for (const n of nodes) n.referenced = referenced.has(n.id);
+process.stdout.write(JSON.stringify({ nodes, edges, httpCalls }));
