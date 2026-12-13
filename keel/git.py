@@ -60,3 +60,22 @@ def annotate_owners(nodes: dict, owners: dict) -> None:
             n["owners"] = [{"name": a, "commits": c, "last": o.get("authorLast", {}).get(a)} for a, c in top]
             n["churn"] = o["commits"]
             n["lastChange"] = o["last"]
+
+
+def blame_lines(repo: Path, file: str, lines: list[int]) -> dict:
+    """line -> author name of the commit that last changed it. One `git blame` per file; lines not yet committed are
+    left out, so the caller falls back to the file's history. Names only, never emails."""
+    if not lines:
+        return {}
+    ranges = [a for n in sorted(set(lines)) for a in ("-L", f"{n},{n}")]
+    out, cur, finals = {}, None, {}
+    for line in run(repo, "blame", "--line-porcelain", *ranges, "--", file).splitlines():
+        parts = line.split(" ")
+        if len(parts) >= 3 and len(parts[0]) == 40 and parts[1].isdigit() and parts[2].isdigit():
+            cur = (parts[0], int(parts[2]))
+        elif line.startswith("author ") and cur:
+            finals[cur[1]] = None if cur[0] == "0" * 40 else line[7:]
+    for n, author in finals.items():
+        if author and author != "Not Committed Yet":
+            out[n] = author
+    return out

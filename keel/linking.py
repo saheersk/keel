@@ -56,6 +56,12 @@ def find_endpoint(method: str, path: str, endpoints: list, ambiguous=None, runs=
     cands = [segs, ["api", *segs]] + ([segs[1:], ["api", *segs[1:]]] if len(segs) > 1 and segs[0] == "{}" else [])
     if segs[:1] == ["api"] and len(segs) > 1:
         cands.append(segs[1:])
+    # a client whose base URL ends in a version (baseURL: `${apiUrl}/v2`) calls "/bookings" for /v2/bookings:
+    # try each version prefix the server uses, after every exact form
+    if not re.fullmatch(r"v\d+", segs[0]):
+        bare = segs[1:] if segs[0] == "{}" and len(segs) > 1 else segs
+        for v in sorted({s[0] for _, s in routes if s and re.fullmatch(r"v\d+", s[0])}):
+            cands += [[v, *bare], ["api", v, *bare]]
     for cand in cands:
         hits = [(e, s) for e, s in routes if segments_match(cand, s)]
         if hits:  # prefer the endpoint whose fixed and variable parts line up with the call's
@@ -103,11 +109,13 @@ def served_by(nodes: dict, edges: list) -> dict:
     return runs
 
 
-def link_http(nodes: dict, edges: list, calls: list) -> None:
-    """Add an `http` edge per frontend call; a call with no matching endpoint gets a `missing_endpoint` node."""
+def link_http(nodes: dict, edges: list, calls: list) -> list:
+    """Add an `http` edge per frontend call; a call with no matching endpoint gets a `missing_endpoint` node.
+    Returns the calls whose URL could not be worked out."""
     endpoints = [n for n in nodes.values() if n["kind"] == "endpoint"]
     frontend = any(n["kind"] in ("page", "component") for n in nodes.values())
     runs = served_by(nodes, edges)
+    unresolved = []  # front-end calls whose URL keel could not work out (a generic wrapper building it at runtime)
     hosts = {"api.stripe.com": "Stripe", "api.openai.com": "OpenAI", "graph.facebook.com": "Facebook / Meta"}
     for c in calls:
         url = c["path"]
@@ -145,6 +153,7 @@ def link_http(nodes: dict, edges: list, calls: list) -> None:
             edges.append({"source": c["source"], "target": target, "kind": "external", "line": c["line"]})
             continue
         if not has_literal(c["path"]):
+            unresolved.append({"source": c["source"], "method": c["method"], "path": c["path"], "line": c["line"]})
             continue
         if hit:
             edges.append({"source": c["source"], "target": hit["id"], "kind": "http", "line": c["line"]})
@@ -157,6 +166,7 @@ def link_http(nodes: dict, edges: list, calls: list) -> None:
         if ambiguous:
             nodes[mid]["candidates"] = ambiguous
         edges.append({"source": c["source"], "target": mid, "kind": "http", "line": c["line"]})
+    return unresolved
 
 
 def link_tests(nodes: dict, edges: list, tests: list) -> None:

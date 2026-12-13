@@ -720,7 +720,10 @@
         const watch = (G.config?.watch || []).map((w) => ({ w, n: eps.find((e) => e.name === w.endpoint || e.path === w.endpoint || e.id === w.endpoint) })).filter((x) => x.n);
         const groups = {};
         for (const e of eps) (groups[e.k === "missing_endpoint" ? "⚠ missing on the server" : (e.group || "").split(".").pop()] ??= []).push(e);
+        const C = G.callers;
+        const reasons = C?.endpoints ? Object.values(C.reasons || {}).sort((a, b) => b.count - a.count) : [];
         html += `<div class="note">Click an endpoint to trace it from <b>screen → API → server → data</b>. <b>Walk through</b> then steps through every function in order.</div>`
+          + (reasons.length ? `<div class="note"><b>${C.linked} of ${C.endpoints} endpoints (${Math.round(100 * C.linked / C.endpoints)}%) have a front-end caller.</b> Why the others have none:<ul>${reasons.map((r) => `<li>${r.count}: ${esc(r.label)}</li>`).join("")}${C.unresolvedCalls ? `<li class="dim">${C.unresolvedCalls} front-end calls build their URL in a way keel could not follow</li>` : ""}</ul></div>` : "")
           + (watch.length ? group("★ watched flows", watch.map((x) => x.n), (n) => row(n, "", "", watch.find((x) => x.n === n).w.name)) : "")
           + Object.keys(groups).sort().map((g) => group(g, groups[g].sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method)))).join("");
       } else if (state.explore === "screens") {
@@ -1121,6 +1124,7 @@
         ${issues.length ? `<h3>Needs attention</h3>${issues.map((x) => `<div class="callout ${x.severity === "high" ? "red" : ""}" style="margin:6px 0;cursor:pointer" data-dtab-go="issues">${CAT[x.category].icon} ${md(x.title)}</div>`).join("")}` : ""}
         <h3>Flow through this, floor by floor · ${f.all.size} units</h3>
         ${lanes.map(([l, a]) => `<div class="lane"><span style="color:${floorColor(l)}">${l + 1} ${esc(LAYERS[l]?.name ?? "")}</span><div class="chips">${chips(a)}</div></div>`).join("") || `<div class="note" style="padding:0">Stands alone: nothing connects to it.</div>`}
+        ${n.noCaller && G.callers?.reasons?.[n.noCaller] ? `<h3>Front-end caller</h3><div class="note">None. ${esc(G.callers.reasons[n.noCaller].label)}.</div>` : ""}
         ${n.servedBy?.length ? `<h3>Served by</h3><div class="note">${n.servedBy.map(esc).join(" · ")}<br><span class="dim">The same handler is mounted by each of these server files.</span></div>` : ""}
         ${n.sameAs && byId.has(n.sameAs) ? `<h3>Served by</h3><div class="note">Also mounted as <button class="linkish" data-id="${esc(n.sameAs)}">${esc(byId.get(n.sameAs).name)}</button>: front-end calls link there.</div>` : ""}
         ${n.access ? `<h3>Access · inferred</h3><div class="note">${esc(n.access)}${n.guards?.length ? "<br>"+esc(n.guards.join(" · ")) : ""}</div>` : ""}
