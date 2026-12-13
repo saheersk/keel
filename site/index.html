@@ -314,7 +314,8 @@ npm install && pip install -e .
 keel analyze /path/to/your/repo --serve        <i># open the map in your browser</i>
 keel analyze /path/to/your/repo --base main    <i># what your branch changes</i>
 keel status                                    <i># terminal view, run inside your repo</i>
-keel install-skill /path/to/your/repo --hook   <i># Claude Code skill + view after each commit</i></pre>
+keel install-skill /path/to/your/repo --agent codex   <i># Codex skill</i>
+keel install-skill /path/to/your/repo --agent both --hook   <i># Codex + Claude Code and post-commit view</i></pre>
     <div class="agent hud"><b>Using an AI agent?</b> Tell it: “Clone github.com/saheersk/keel, read AGENTS.md, and set keel up for my project.” The guide lists every step and limits what it may touch.</div>
   </section>
 
