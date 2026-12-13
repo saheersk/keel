@@ -24,7 +24,8 @@ runs:
       run: |
         set -eu
         test -n "$HEAD_SHA" && test -n "$BASE_SHA" || exit 1
-        npm ci --ignore-scripts
+        npm ci
+        python -m pip install . --quiet
         base=$(git -C "$GITHUB_WORKSPACE" merge-base "$BASE_SHA" "$HEAD_SHA")
         python -m keel.pr "$GITHUB_WORKSPACE" "$base" "$HEAD_SHA" > "$RUNNER_TEMP/keel-comment.md"
         cat "$RUNNER_TEMP/keel-comment.md" >> "$GITHUB_STEP_SUMMARY"

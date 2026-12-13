@@ -22,3 +22,23 @@ jobs:
         with:
           name: viewer-screenshots
           path: maps/screens
+
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: python scripts/build_wheel.py
+      - run: |
+          python -m venv "$RUNNER_TEMP/keel-env"
+          source "$RUNNER_TEMP/keel-env/bin/activate"
+          python -m pip install dist/*.whl
+          cd "$RUNNER_TEMP"
+          keel analyze "$GITHUB_WORKSPACE/examples/shop" --no-cache --out shop --quiet
+          python -c 'import json; assert any(n["kind"] == "page" for n in json.load(open("shop/graph.json"))["nodes"])'

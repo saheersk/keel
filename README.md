@@ -18,6 +18,19 @@ Interactive `keel status` asks for a comparison branch. Use `keel status --base 
 
 ## Install
 
+Install the release wheel in an active virtual environment. The executable is `keel`.
+The unrelated PyPI package named `keel` is a different tool.
+
+```bash
+python -m pip install https://github.com/saheersk/keel/releases/download/v1.7.0/keel_code_map-1.7.0-py3-none-any.whl
+```
+
+The wheel includes the viewer and TypeScript library. Pip installs a third-party
+Node binary dependency on supported platforms. For source development use the steps below.
+Rebuild the wheel with `python scripts/build_wheel.py` after `npm ci`.
+
+### From source
+
 Needs Python 3.10+ and Node 18+ (Node parses TypeScript and builds the viewer bundle).
 
 ```bash
@@ -171,7 +184,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: saheersk/keel@v1.5.0
+      - uses: saheersk/keel@v1.7.0
 ```
 
 ## Activity, history and infrastructure costs
@@ -199,3 +212,17 @@ unit, link and issue counts and API additions/removals. For cost comparisons put
 own monthly per-unit amounts in `keel.json`, e.g.
 `{"capacity":{"monthlyUSD":{"scale":80,"replica":120,"cache":30,"queue":45}}}`.
 System shows the incremental monthly cost of selected upgrades and flags partial totals.
+
+## Mixed services and ownership
+
+Go and Java support covers named Go routes (including method-qualified
+`http.HandleFunc`), Spring controller mappings, unambiguous method calls and literal
+service URLs. Keep service folder names aligned with HTTP hostnames. Dynamic
+registration, reflection and ambiguous overloads may leave gaps. Go and Java test
+coverage is not inferred from native test suites.
+
+Each finding shows its leading Git contributor as a suggestion. Use **Copy assignment**
+to merge an override into the `owners` object of `keel.json`. Keys can be finding IDs
+or unit IDs. Unit IDs are preferable for long-lived assignments. Regenerate the map.
+**Share handoff** opens the system share dialog when available or copies a draft.
+Review the file location and suggestion before sharing. Keel does not send it automatically.
