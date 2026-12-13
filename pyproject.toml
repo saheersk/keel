@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "keel"
+version = "0.1.0"
+description = "A 3D hologram of how your codebase flows: screens → API → server → data, with change impact, test gaps and plain-English issues."
+requires-python = ">=3.10"
+license = { text = "MIT" }
+
+[project.scripts]
+keel = "keel.cli:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.setuptools]
+packages = ["keel", "keel.analyzers"]
+
+[tool.setuptools.package-data]
+"keel.analyzers" = ["*.mjs"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["fixtures"]
+
+[tool.ruff]
+line-length = 180
+target-version = "py310"
+extend-exclude = ["tests/fixtures", "node_modules"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
