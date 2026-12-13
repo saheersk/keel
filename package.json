@@ -1,0 +1,20 @@
+{
+  "name": "keel-viewer",
+  "private": true,
+  "description": "TypeScript parser and the bundled 3D viewer for keel.",
+  "license": "MIT",
+  "scripts": {
+    "build": "esbuild viewer/src/vendor-entry.js --bundle --minify --format=iife --outfile=viewer/vendor.js",
+    "postinstall": "npm run build",
+    "check": "node --check viewer/app.js && node --check viewer/system.js"
+  },
+  "dependencies": {
+    "3d-force-graph": "^1.80.3",
+    "three": "^0.187.0",
+    "three-spritetext": "^1.10.0",
+    "typescript": "^5.9.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
