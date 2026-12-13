@@ -200,10 +200,7 @@ def _analyze_tests(repo: Path, modules: dict, by_qual: dict) -> list:
     tmods: dict[str, Module] = {}
     for path in find_test_files(repo):
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", SyntaxWarning)
-                tree = ast.parse(text, filename=str(path))
+            text, tree = _parse(path)
         except SyntaxError:
             continue
         name = _module_name(path, repo)
@@ -301,6 +298,21 @@ def dependencies(*roots):
                 yield ast.unparse(arg.func if isinstance(arg, ast.Call) else arg)
 
 
+ROUTE_DECORATORS = {"route", "api_route", "get", "post", "put", "patch", "delete", "head", "options", "websocket"}
+
+
+def decorator_guards(fn):
+    """Other decorators on a route: Flask @login_required, @jwt_required(), @roles_required('admin'), @auth.login_required."""
+    out = []
+    for d in fn.decorator_list:
+        target = d.func if isinstance(d, ast.Call) else d
+        name = ast.unparse(target)
+        if name.split(".")[-1] in ROUTE_DECORATORS or name.split(".")[-1] in {"Depends", "Security"}:
+            continue
+        out.append(ast.unparse(d))
+    return out
+
+
 def mongo_queries(f):
     reads = {"find", "find_one", "count_documents", "aggregate", "distinct"}
     writes = {"insert_one", "insert_many", "delete_one", "delete_many", "update_one", "update_many", "bulk_write", "replace_one", "find_one_and_update"}
@@ -317,17 +329,32 @@ def mongo_queries(f):
         yield {"source": f.id, "target": "table:" + name, "line": n.lineno, "kind": "reads" if n.func.attr in reads else "writes", "connection": ast.unparse(ref.value)}
 
 
+_PARSED: dict = {}  # path -> (size and modified time, text, tree): a run after an edit parses only the changed files
+
+
+def _parse(path: Path):
+    """Read and parse one file, reusing the tree when the file has not changed (trees are only read, never changed)."""
+    st = path.stat()
+    key = (st.st_size, st.st_mtime_ns)
+    hit = _PARSED.get(path)
+    if hit and hit[0] == key:
+        return hit[1], hit[2]
+    text = path.read_text(encoding="utf-8", errors="replace")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        tree = ast.parse(text, filename=str(path))
+    _PARSED[path] = (key, text, tree)
+    return text, tree
+
+
 def analyze(repo: Path) -> dict:
     """Map the Python code under `repo`: {"nodes", "edges", "tests", "parseErrors"}."""
     repo = repo.resolve()
     modules: dict[str, Module] = {}
     parse_errors = []
     for path in find_python_files(repo):
-        text = path.read_text(encoding="utf-8", errors="replace")
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", SyntaxWarning)
-                tree = ast.parse(text, filename=str(path))
+            text, tree = _parse(path)
         except SyntaxError as e:
             parse_errors.append({"file": str(path.relative_to(repo)), "line": e.lineno, "message": e.msg})
             continue
@@ -424,7 +451,7 @@ def analyze(repo: Path) -> dict:
                         "line": f.line,
                         "group": m.name,
                         "hash": f.hash,
-                        "guards": router_guards.get((m.name, var), []) + mount_guards.get((m.name, var, p), []) + list(dependencies(f.node.args, *f.node.decorator_list)),
+                        "guards": router_guards.get((m.name, var), []) + mount_guards.get((m.name, var, p), []) + list(dependencies(f.node.args, *f.node.decorator_list)) + decorator_guards(f.node),
                     }
                 )
                 edges.append({"source": eid, "target": f.id, "kind": "handles"})

@@ -1,6 +1,6 @@
 # Setting up keel (for AI coding agents)
 
-You were asked to install keel and use it on a project. Follow these steps in order, run every check, and tell the person what you did. Do not change the target project's code: keel only reads it. The only files you may add to the target project are `keel.json`, `.claude/skills/keel/SKILL.md`, a `.keel/` line in its `.gitignore`, and (only if the person asks) a git post-commit hook.
+You were asked to install keel and use it on a project. Follow these steps in order, run every check, and tell the person what you did. Do not change the target project's code: keel only reads it. The only files you may add to the target project are `keel.json`, `.claude/skills/keel/SKILL.md`, `.agents/skills/keel/SKILL.md`, a `.keel/` line in its `.gitignore`, and (only if the person asks) a git post-commit hook.
 
 ## 1. Check the tools
 
@@ -37,11 +37,11 @@ keel status <project> --all
 
 Read `.keel/REPORT.md` and give the person a short summary: what the system is, test coverage, the most important issues. To open the viewer: `keel analyze <project> --serve` (http://localhost:7357).
 
-## 4. Give their Claude Code the skill (if they use Claude Code)
+## 4. Install the skill for the chosen agent
 
 ```bash
-keel install-skill <project>          # skill + starter keel.json + .gitignore entry
-keel install-skill <project> --hook   # also print the terminal view after every commit (ask first)
+keel install-skill <project> --agent codex  # choose codex, claude or both
+keel install-skill <project> --agent both --hook   # also print the terminal view after every commit (ask first)
 ```
 
 ## 5. Correct the map, never the code

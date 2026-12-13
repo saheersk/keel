@@ -33,13 +33,39 @@ def express_auth_guard(g: str) -> bool:
     return bool(EXPRESS_AUTH.match(name))
 
 
+CALL = re.compile(r"([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(")
+
+
+def auth_copy(unit, nodes, out, auth, depth=2):
+    """A sign-in middleware written in the project itself, under any name:
+    `const requireUser = (req, res, next) => Auth.verifyToken(req, res, next)`. Its own code (or a helper
+    it calls, two steps deep) calls a known sign-in check. Returns that check, or None."""
+    configured = auth.get("middleware")
+    code = strip_comments(unit.get("code") or "")
+    if re.search(r"['\"]anonymous['\"]|optional", code, re.I):
+        return None
+    for m in CALL.finditer(code):
+        callee = m.group(1)
+        if callee.startswith(("res.", "console.", "this.")) or guard_name(callee) == unit["name"].split(".")[-1]:
+            continue
+        if (guard_name(callee) in configured) if configured else express_auth_guard(callee):
+            return callee
+    if depth > 1:
+        for e in out.get(unit["id"], []):
+            if e["kind"] == "calls" and e["target"] in nodes:
+                hit = auth_copy(nodes[e["target"]], nodes, out, auth, depth - 1)
+                if hit:
+                    return hit
+    return None
+
+
 def access(n, auth, implicit):
     guards = n.get("guards", [])
-    names = auth.get("roleMiddleware", ["requireRole", "checkRole", "hasPermission", "require_admin"])
+    names = auth.get("roleMiddleware", ["requireRole", "checkRole", "hasPermission", "require_admin", "Roles", "HasRoles", "RequireRoles", "Permissions", "RequirePermissions"])
     roles = []
     for g in guards:
         if guard_name(g) in names:
-            roles.extend(re.findall(r"""['"]([\w:.-]+)['"]""", g) or [g])
+            roles.extend((re.findall(r"""['"]([\w:.-]+)['"]""", g) or re.findall(r"[\w.]+", g.split("(", 1)[1])) if "(" in g else [g])
     signed = implicit or any(guard_name(g) in auth.get("middleware", ["verifyToken"]) for g in guards)
     n["roles"] = roles
     n["access"] = ", ".join(roles) + " only" if roles else "Signed in" if signed else "No sign-in detected"

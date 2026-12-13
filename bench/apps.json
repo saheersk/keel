@@ -1,6 +1,16 @@
 {
   "about": "Real open-source apps at fixed commits, with an answer key. `must_find`: real problems keel has to report. `false_alarms`: things keel once reported wrongly and must not report again. `map`: parts the map has to show. Juice Shop marks its own vulnerable lines with `vuln-code-snippet vuln-line`; run.py also reports how many of those keel lands on. `reviewed`: other findings a person checked and agreed with.",
   "apps": {
+    "fastapi-template": {
+      "url": "https://github.com/fastapi/full-stack-fastapi-template.git",
+      "commit": "a79cf1cd4c4b3884b24a9361844726736ae423fb",
+      "map": {"endpoints": ["GET /users", "PATCH /users/me", "GET /users/me"]}
+    },
+    "nest-realworld": {
+      "url": "https://github.com/lujakob/nestjs-realworld-example-app.git",
+      "commit": "c1c2cc4e448b279ff083272df1ac50d20c3304fa",
+      "map": {"endpoints": ["GET /api/articles", "POST /api/articles", "GET /api/articles/:slug"]}
+    },
     "juice-shop": {
       "url": "https://github.com/juice-shop/juice-shop.git",
       "commit": "9fdb1f8f09d13bf12b18219ace3d8f7c3d77222f",

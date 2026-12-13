@@ -257,7 +257,7 @@ export function frameworks({
   for (const p of parsed) {
     const { sf } = p;
     walk(sf, (n) => {
-      if (ts.isObjectLiteralExpression(n)) {
+      if (ts.isObjectLiteralExpression(n) && n.properties.some((x) => x.name && (ts.isIdentifier(x.name) || ts.isStringLiteral(x.name)) && x.name.text === "path")) {
         const props = Object.fromEntries(n.properties.map((x) => [text(x.name), x.initializer]));
         if (props.path?.text == null) return;
         const guards = ["canActivate", "canMatch", "canActivateChild"].flatMap((k) => props[k]?.elements?.map(text) || []);
@@ -446,6 +446,8 @@ export function frameworks({
     link(id, p.decls.get(name + ".ngOnInit"), "calls", p.sf);
   }
   // Persist the connection alongside each query, including imported global models.
+  // (a per-run table, not a property on the parsed node: keel watch reuses parsed files between runs)
+  const inlineModel = new WeakMap();
   for (const p of parsed)
     walk(p.sf, (n) => {
       if (!ts.isCallExpression(n) || !text(n.expression).endsWith(".model") || !n.arguments[0]) return;
@@ -465,14 +467,14 @@ export function frameworks({
         name;
       const connection = text(n.expression.expression);
       const model = { collection, connection };
-      n.keelModel = model; // inline use: conn.model('x').findOne()
+      inlineModel.set(n, model); // inline use: conn.model('x').findOne()
       if (ts.isVariableDeclaration(n.parent)) p.models.set(text(n.parent.name), model);
       else if (ts.isBinaryExpression(n.parent) && /^module\.exports$/.test(text(n.parent.left))) p.models.set("default", model);
       add("table:" + collection, collection, "table", p, n, { connections: [] });
     });
   // raw MongoDB driver (db.collection('users')) and Redis / ioredis clients are data stores too
   const remember = (p, n, model) => {
-    n.keelModel = model;
+    inlineModel.set(n, model);
     const par = n.parent;
     if (ts.isVariableDeclaration(par)) p.models.set(text(par.name), model);
     else if (ts.isBinaryExpression(par) && par.operatorToken.kind === ts.SyntaxKind.EqualsToken && (ts.isIdentifier(par.left) || ts.isPropertyAccessExpression(par.left)))
@@ -541,7 +543,7 @@ export function frameworks({
         )
           (item.floating ||= []).push({ line: line(n), call: text(n).replace(/\s+/g, " ").slice(0, 80) });
         const [other, symbol] = binding(p, object);
-        const model = n.expression.expression?.keelModel || other.models.get(symbol) || p.models.get(object.replace(/^this\./, ""));
+        const model = inlineModel.get(n.expression.expression) || other.models.get(symbol) || p.models.get(object.replace(/^this\./, ""));
         if (model?.store === "redis" && (REDIS_READ.test(method) || REDIS_WRITE.test(method))) {
           const conns = byId.get("table:redis").connections;
           if (!conns.includes("redis")) conns.push("redis");
@@ -645,6 +647,66 @@ export function frameworks({
         httpCalls.push({ source: t.id, path: url, service, method: verb, line: line(n), server });
       });
     }
+  }
+  // NestJS: @Controller('users') classes whose methods carry @Get(':id'), @Post() ... Guards come from @UseGuards on the
+  // class or the method, and from a global guard (APP_GUARD, useGlobalGuards) unless a @Public()-style decorator opts out.
+  const NEST_VERBS = { Get: "GET", Post: "POST", Put: "PUT", Patch: "PATCH", Delete: "DELETE", All: "ALL", Head: "HEAD", Options: "OPTIONS" };
+  const NEST_PUBLIC = /^(Public|IsPublic|SkipAuth|AllowAnonymous|NoAuth|Unprotected|PublicRoute|AuthOptional|OptionalAuth)$/;
+  const decos = (n) => (ts.canHaveDecorators?.(n) ? ts.getDecorators(n) : n.decorators) || [];
+  const decoName = (d) => (ts.isCallExpression(d.expression) ? text(d.expression.expression) : text(d.expression));
+  const decoArgs = (d) => (ts.isCallExpression(d.expression) ? [...d.expression.arguments] : []);
+  const decoPath = (p, d) => {
+    const a = decoArgs(d)[0];
+    if (!a) return "";
+    if (ts.isObjectLiteralExpression(a)) {
+      const prop = a.properties.find((x) => x.name && text(x.name) === "path");
+      return (prop && constString(p, prop.initializer)) || "";
+    }
+    if (ts.isArrayLiteralExpression(a)) return constString(p, a.elements[0]) || "";
+    return constString(p, a) || "";
+  };
+  const isPublicDeco = (d) => NEST_PUBLIC.test(decoName(d)) || (decoName(d) === "SetMetadata" && /public|skip.?auth/i.test(text(decoArgs(d)[0])));
+  const guardsOf = (list) => list.filter((d) => decoName(d) === "UseGuards").flatMap((d) => decoArgs(d).map(text));
+  const rolesOf = (list) => list.filter((d) => /^(Roles|HasRoles|RequireRoles|Permissions|RequirePermissions)$/.test(decoName(d))).map((d) => text(d.expression));
+  const nestFiles = parsed.filter((p) => !isTestFile(p.r) && p.sf.text.includes("@nestjs/"));
+  if (nestFiles.length) {
+    const all = nestFiles.map((p) => p.sf.text).join("\n");
+    const globalPrefix = all.match(/setGlobalPrefix\(\s*['"`]([^'"`]+)/)?.[1] || "";
+    const globalGuards = [...all.matchAll(/APP_GUARD[\s\S]{0,160}?useClass\s*:\s*(\w+)|useGlobalGuards\(\s*(?:new\s+)?(\w+)/g)].map((m) => (m[1] || m[2]) + " (global)");
+    for (const p of nestFiles)
+      for (const st of p.sf.statements) {
+        if (!ts.isClassDeclaration(st) || !st.name) continue;
+        const cd = decos(st),
+          ctl = cd.find((d) => decoName(d) === "Controller");
+        if (!ctl) continue;
+        const base = decoPath(p, ctl),
+          classPublic = cd.some(isPublicDeco);
+        for (const m of st.members) {
+          if (!ts.isMethodDeclaration(m) || !m.name) continue;
+          const md = decos(m),
+            verb = md.find((d) => NEST_VERBS[decoName(d)]);
+          if (!verb) continue;
+          const method = NEST_VERBS[decoName(verb)],
+            url = join(globalPrefix, base, decoPath(p, verb)),
+            open = classPublic || md.some(isPublicDeco);
+          const guards = [...(open ? [] : globalGuards), ...guardsOf(cd), ...guardsOf(md), ...rolesOf(cd), ...rolesOf(md)];
+          const name = method + " " + url;
+          const id = add("ep:" + name + (byId.has("ep:" + name) ? "@" + p.r : ""), name, "endpoint", p, m, {
+            method,
+            path: url,
+            server: p.r,
+            framework: "nest",
+            guards,
+            ...(open ? { public: true } : {}),
+          });
+          const target = p.decls.get(st.name.text + "." + text(m.name));
+          if (target) {
+            byId.get(target).kind = "handler";
+            link(id, target, "handles", m);
+          }
+          for (const g of guards) if (!g.endsWith("(global)")) link(id, resolve(p, g.replace(/^new\s+/, "").split("(")[0] + ".canActivate"), "depends", m);
+        }
+      }
   }
   // request data -> dangerous use, per function and across resolved calls
   const fnUnits = [];

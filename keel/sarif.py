@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from . import __version__
+from . import __version__, identity
 
 LEVEL = {"high": "error", "medium": "warning", "low": "note"}
 RANK = {"high": 0, "medium": 1, "low": 2}
@@ -38,12 +38,12 @@ def render(g: dict) -> dict:
             },
         )
     results = []
-    for f in findings:
+    for f, fingerprint in zip(findings, identity.fingerprints(findings), strict=True):
         r = {
             "ruleId": f["rule"],
             "level": LEVEL[f["severity"]],
             "message": {"text": f"{f['title'].replace('`', '')}. {f.get('tech') or ''}".strip()},
-            "partialFingerprints": {"keelFinding/v1": f["id"]},
+            "partialFingerprints": {"keelFinding/v2": fingerprint},
             "properties": {"confidence": f.get("confidence", "likely"), "severity": f["severity"]},
         }
         if f.get("file"):

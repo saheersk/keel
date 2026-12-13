@@ -29,6 +29,7 @@ AUTH_HINT = re.compile(r"(auth|identity|current_user|ctx|require|session|token|l
 DB_CALLS = {"execute", "get", "scalar", "scalars", "scalar_one", "scalar_one_or_none", "query", "first", "all", "one"}
 NOISE_WRITES = {"audit_log", "activity", "sessions"}  # bookkeeping that reads also do
 # open on purpose in almost every web app: not flagged as "missing sign-in"
+NEST_AUTH = re.compile(r"auth|jwt|session|login|bearer|token|api.?key|passport|clerk|firebase|cognito|supabase|permission|roles?\b|Roles\(", re.I)
 DEFAULT_PUBLIC = re.compile(r"/(health|healthz|status|ping|ready|live|version|csrf|login|logout|signup|register|password|reset|forgot|verify|oauth|callback|webhooks?)(/|$)", re.I)
 DEV_PATH = re.compile(r"(^|/)(scripts?|seeds?|fixtures|tools|dev|examples?|benchmarks?|migrations)(/|$)|(^|/)(dev|seed)[-_][^/]*$", re.I)
 # the key word may end a longer name: accessToken, WHATSAPP_API_KEY, stripeSecret, "authToken":
@@ -168,6 +169,15 @@ def _endpoint_rules(n, nodes, out, public, cfg, custom):
         # only the route's own middleware counts (handlers often call helpers named like `getToken`);
         # with auth.middleware in keel.json, only those names count
         has_auth = not cfg.get("auth", {}).get("middleware") and any(review.express_auth_guard(g) for g in n.get("guards", []))
+        # a local copy of the sign-in middleware, under any name, counts too
+        copies = [nodes[e["target"]] for e in out[n["id"]] if e["kind"] == "depends" and e["target"] in nodes]
+        via = next((hit for u in copies if (hit := review.auth_copy(u, nodes, out, cfg.get("auth", {})))), None)
+        if via:
+            has_auth = True
+            n["authVia"] = via
+    elif n.get("framework") == "nest":
+        # NestJS: an auth guard by name (a ThrottlerGuard or a validation pipe is not one), or a guard whose code calls one
+        has_auth = any(NEST_AUTH.search(g) and not re.search(r"optional|maybe|anonymous", g, re.I) for g in n.get("guards", []))
     else:
         has_auth = has_auth or any(AUTH_HINT.search(g) for g in n.get("guards", []))
     has_auth = review.access(n, cfg.get("auth", {}), has_auth)
@@ -176,7 +186,7 @@ def _endpoint_rules(n, nodes, out, public, cfg, custom):
     res += review.flow_checks(n, nodes, out, flow, writes, cfg, custom, _f)
     res += review.webhook_check(n, nodes, flow | {handler["id"]} | {e["target"] for e in out[n["id"]] if e["kind"] == "depends"}, cfg, _f)
     name = n["name"]
-    if not has_auth and name not in public and n["path"] not in public and (n.get("framework") == "express" or not DEFAULT_PUBLIC.search(n["path"])):
+    if not has_auth and not n.get("public") and name not in public and n["path"] not in public and (n.get("framework") in ("express", "nest") or not DEFAULT_PUBLIC.search(n["path"])):
         sev = "high" if writes else "medium"
         res.append(
             _f(

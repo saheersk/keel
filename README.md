@@ -21,14 +21,24 @@ Interactive `keel status` asks for a comparison branch. Use `keel status --base 
 Needs Python 3.10+ and Node 18+ (Node parses TypeScript and builds the viewer bundle).
 
 ```bash
-git clone <this repo> && cd keel
+git clone https://github.com/saheersk/keel && cd keel
 npm install            # TypeScript parser + builds viewer/vendor.js
 pip install -e .       # puts `keel` on your PATH (or use `python3 -m keel`)
 ```
 
 ## Set it up with an AI agent
 
-Give your agent (Claude Code or another) this prompt:
+Install the repository skill for Codex, Claude Code (default), or both. Choose one command.
+
+```bash
+keel install-skill path/to/repo --agent codex
+keel install-skill path/to/repo --agent claude
+keel install-skill path/to/repo --agent both --hook
+```
+
+Codex reads `.agents/skills/keel/SKILL.md`. Keep `keel` on your PATH. From the project, try `$keel trace checkout and show which tests could reach it`. The optional hook prints a local report after each commit.
+
+Alternatively, give your agent this prompt:
 
 > Clone https://github.com/saheersk/keel, read its `AGENTS.md`, and set keel up for my project at `<path>`. Then summarise what it found.
 
@@ -97,7 +107,7 @@ keel analyze . --base origin/main --fail-on high --sarif keel.sarif --quiet
 
 ## Correcting the map: `keel.json`
 
-The map is computed from code, so it can be wrong about dynamic calls or framework tricks. Fix it in `keel.json` at the repo root, never by changing code. The keys are `publicEndpoints`, `ignore`, `entrypoints`, `edges.add/remove`, `exclude`, `rules`, `customRules`, `notes`, `watch`, `ui` and `capacity`; [keel/config.py](keel/config.py) documents each one. The Claude Code skill follows the same rule.
+The map is computed from code, so it can be wrong about dynamic calls or framework tricks. Fix it in `keel.json` at the repo root, never by changing code. The keys are `publicEndpoints`, `ignore`, `entrypoints`, `edges.add/remove`, `exclude`, `rules`, `customRules`, `notes`, `watch`, `ui` and `capacity`; [keel/config.py](keel/config.py) documents each one. Each installed skill follows the same rule.
 
 Folders that hold code the product never runs are skipped by default: `fixtures`, `__fixtures__`, `__mocks__`, `testdata`, `samples`, `snippets`, `codefixes`, plus build output and `node_modules`. Leave other folders out with `"exclude": ["path/"]`.
 
@@ -137,3 +147,29 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [ROADMAP.md](ROADMAP.md).
 ## License
 
 MIT
+
+## PR review and local edits
+
+Use `keel watch .` for repeated edits. The watcher reuses parsed files in memory.
+In People, choose a contributor and select Owns, Touched, Issues or Untested API.
+Narrow issues by severity, filter by filename, then select a result to inspect it.
+
+Save this workflow as `.github/workflows/keel.yml` to update one summary per PR.
+Fork and Dependabot PRs receive a job summary without a comment.
+
+```yaml
+name: Keel
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  impact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: saheersk/keel@v1.5.0
+```

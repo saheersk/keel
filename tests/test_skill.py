@@ -25,3 +25,21 @@ def test_hook_never_blocks_a_commit(sample_repo):
     git(sample_repo, "add", "-A")
     git(sample_repo, "commit", "-q", "-m", "third")  # would raise if the hook failed the commit
     assert os.path.exists(sample_repo / "README.md")
+
+
+def test_codex_install_and_shared_hook(sample_repo):
+    from keel import cli
+
+    cfg = sample_repo / "keel.json"
+    cfg.write_text('{"watch": []}')
+    cli.main(["install-skill", str(sample_repo), "--agent", "codex", "--hook"])
+    codex = sample_repo / ".agents/skills/keel/SKILL.md"
+    claude = sample_repo / ".claude/skills/keel/SKILL.md"
+    assert codex.exists() and not claude.exists()
+    assert str(skill.HOME) not in codex.read_text()
+    assert "{{KEEL}}" not in codex.read_text()
+    cli.main(["install-skill", str(sample_repo), "--agent", "both", "--hook"])
+    assert claude.exists() and codex.exists()
+    assert cfg.read_text() == '{"watch": []}'
+    assert (sample_repo / ".gitignore").read_text().splitlines().count(".keel/") == 1
+    assert (sample_repo / ".git/hooks/post-commit").read_text().count(skill.HOOK_MARK) == 1
