@@ -24,3 +24,7 @@ maps/
 
 # hosting tool state
 .vercel
+
+# landing page live maps, rebuilt by site/build.sh
+site/demo/
+site/keel-map/

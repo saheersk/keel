@@ -5,118 +5,325 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>keel: see how your codebase flows</title>
 <meta name="description" content="keel reads your repository and draws it floor by floor: screens, API, server code, data. See what a change breaks, what tests miss, and where your system gives out under load.">
+<meta property="og:title" content="keel: see how your codebase flows">
+<meta property="og:description" content="A holographic map of your code: request flows, change impact, test gaps, load and growth simulation. Open source, runs on your machine.">
+<meta property="og:image" content="media/3d.jpg">
 <style>
-  :root { --bg: #070a08; --panel: #0d130f; --line: #1d2a21; --text: #d8e6dc; --dim: #7f9486; --mint: #7dffa8; --warn: #ff6b5a; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  :root {
+    --bg: #070f0d; --glass: rgba(10, 20, 17, .84); --edge: rgba(125, 255, 168, .13); --edge-hi: rgba(125, 255, 168, .45);
+    --text: #d3e9de; --dim: #6f8d80; --faint: #2f4840; --mint: #7dffa8; --amber: #ff8a1f; --red: #ff4545; --lime: #c6ff8a;
+    --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  html { scroll-behavior: smooth; }
+  body { background: var(--bg); color: var(--text); font: 16px/1.6 var(--sans); overflow-x: hidden; }
+  body::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+    background: radial-gradient(1200px 600px at 70% -10%, rgba(125,255,168,.10), transparent 60%),
+                linear-gradient(rgba(125,255,168,.035) 1px, transparent 1px) 0 0 / 100% 46px,
+                linear-gradient(90deg, rgba(125,255,168,.035) 1px, transparent 1px) 0 0 / 46px 100%; }
   a { color: var(--mint); }
-  .wrap { max-width: 980px; margin: 0 auto; padding: 0 24px; }
-  header { display: flex; justify-content: space-between; align-items: center; padding: 22px 0; }
-  .logo { font: 700 18px var(--mono); letter-spacing: .08em; color: var(--mint); text-decoration: none; }
-  nav a { font: 13px var(--mono); color: var(--dim); text-decoration: none; margin-left: 20px; }
-  nav a:hover { color: var(--mint); }
-  .hero { padding: 80px 0 56px; }
-  .eyebrow { font: 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mint); }
-  h1 { font-size: clamp(34px, 6vw, 58px); line-height: 1.08; margin: 14px 0 18px; letter-spacing: -.02em; }
-  h1 em { font-style: normal; color: var(--mint); }
-  .lead { font-size: 19px; color: var(--dim); max-width: 640px; }
+  code { font: .9em var(--mono); color: var(--mint); }
+  .wrap { position: relative; z-index: 1; max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+
+  /* the viewer's glass panels with corner brackets */
+  .hud { position: relative; background: var(--glass); border: 1px solid var(--edge); backdrop-filter: blur(14px) saturate(140%); }
+  .hud::before, .hud::after { content: ""; position: absolute; width: 9px; height: 9px; border: 1px solid var(--mint); opacity: .6; pointer-events: none; }
+  .hud::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; }
+  .hud::after { bottom: -1px; right: -1px; border-left: 0; border-top: 0; }
+
+  /* top bar */
+  .bar { position: sticky; top: 14px; z-index: 10; margin-top: 14px; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; gap: 14px; }
+  .brand { display: flex; align-items: center; gap: 11px; text-decoration: none; }
+  .reactor { width: 24px; height: 24px; border-radius: 6px; background: var(--mint); box-shadow: 0 0 18px rgba(125,255,168,.45); position: relative; }
+  .reactor::after { content: ""; position: absolute; inset: 7px; border-radius: 2px; background: var(--bg); }
+  .brand b { font: 600 15px var(--sans); color: var(--mint); letter-spacing: .02em; }
+  .brand small { display: block; font: 10.5px var(--mono); color: var(--dim); }
+  .views { display: flex; border: 1px solid var(--edge); border-radius: 8px; overflow: hidden; }
+  .views a { padding: 7px 14px; color: var(--dim); font: 600 10.5px var(--mono); letter-spacing: .14em; text-transform: uppercase; text-decoration: none; }
+  .views a:hover { color: var(--mint); }
+  .views a.on { background: var(--mint); color: #04120a; }
+  .gh { font: 600 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mint); text-decoration: none; border: 1px solid var(--edge-hi); padding: 7px 12px; border-radius: 6px; }
+
+  /* hero */
+  .hero { display: grid; grid-template-columns: 1fr; gap: 34px; padding: 84px 0 30px; }
+  .eyebrow { font: 600 11px var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--mint); }
+  h1 { font: 700 clamp(38px, 6.2vw, 74px)/1.02 var(--sans); letter-spacing: -.035em; margin: 16px 0 20px; max-width: 900px; }
+  h1 em { font-style: normal; color: var(--mint); text-shadow: 0 0 34px rgba(125,255,168,.35); }
+  .lead { font-size: 19px; color: var(--dim); max-width: 680px; }
   .cta { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; }
-  .btn { font: 600 14px var(--mono); padding: 12px 18px; border: 1px solid var(--mint); text-decoration: none; }
-  .btn.solid { background: var(--mint); color: #04120a; }
-  .floors { margin: 56px 0 0; border: 1px solid var(--line); background: var(--panel); padding: 20px 22px; font: 13px/2 var(--mono); }
-  .floors div { display: flex; gap: 14px; }
-  .floors b { color: var(--mint); width: 26px; }
-  .floors span { color: var(--dim); }
-  section { padding: 64px 0; border-top: 1px solid var(--line); }
-  h2 { font-size: 28px; margin-bottom: 22px; letter-spacing: -.01em; }
-  h2 small { display: block; font: 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mint); margin-bottom: 8px; }
-  ul.pts { list-style: none; display: grid; gap: 12px; }
-  ul.pts li { padding-left: 22px; position: relative; }
+  .btn { font: 600 11.5px var(--mono); letter-spacing: .12em; text-transform: uppercase; padding: 13px 18px; border: 1px solid var(--edge-hi); color: var(--mint); text-decoration: none; border-radius: 6px; }
+  .btn.solid { background: var(--mint); color: #04120a; border-color: var(--mint); box-shadow: 0 0 26px rgba(125,255,168,.3); }
+
+  /* video in a frame, floors beside it */
+  .stage { display: grid; grid-template-columns: 190px 1fr; gap: 18px; align-items: center; margin-top: 10px; }
+  .floors { display: grid; gap: 12px; }
+  .fl { display: flex; align-items: center; gap: 9px; padding: 7px 10px; font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+  .fl i { font-style: normal; width: 20px; height: 20px; display: grid; place-items: center; background: var(--mint); color: #04120a; border-radius: 3px; font-size: 11px; }
+  .fl span { color: var(--dim); font-weight: 400; letter-spacing: 0; text-transform: none; margin-left: auto; }
+  .fl.f6 { opacity: .5; }
+  .frame { padding: 8px; }
+  .frame video, .frame img { display: block; width: 100%; height: auto; border: 1px solid var(--edge); }
+  .cap { display: flex; justify-content: space-between; font: 10.5px var(--mono); color: var(--dim); padding: 8px 4px 0; }
+
+  /* bento numbers */
+  .bento { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 60px 0 0; }
+  .card { padding: 16px 16px 14px; border: 1px solid var(--edge); background: rgba(13, 24, 20, .7); border-radius: 10px; min-height: 140px; display: flex; flex-direction: column; justify-content: space-between; }
+  .card.mint { background: var(--mint); color: #0b1a14; border-color: var(--mint); }
+  .card .cl { font-size: 13px; }
+  .card .cs { font: 10.5px var(--mono); opacity: .7; margin-top: 6px; }
+  .px { height: 38px; width: auto; display: block; margin-top: 14px; }
+
+  /* sections */
+  section { padding: 96px 0 0; }
+  .sh { display: flex; align-items: baseline; gap: 14px; margin-bottom: 26px; }
+  .sh i { font: 600 11px var(--mono); font-style: normal; color: #04120a; background: var(--mint); padding: 2px 7px; border-radius: 3px; }
+  h2 { font: 700 clamp(28px, 3.6vw, 40px)/1.1 var(--sans); letter-spacing: -.02em; }
+  .sub { color: var(--dim); max-width: 700px; margin: -12px 0 28px; }
+
+  /* feature rows: text + screenshot */
+  .feat { display: grid; grid-template-columns: 380px 1fr; gap: 30px; align-items: center; margin-bottom: 58px; }
+  .feat.flip { grid-template-columns: 1fr 380px; }
+  .feat.flip .txt { order: 2; }
+  .tag { display: inline-block; font: 600 10.5px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mint); border: 1px solid var(--edge-hi); padding: 3px 8px; border-radius: 4px; margin-bottom: 14px; }
+  .feat h3 { font: 700 24px/1.2 var(--sans); letter-spacing: -.01em; margin-bottom: 12px; }
+  .feat p { color: var(--dim); }
+  ul.pts { list-style: none; margin-top: 14px; display: grid; gap: 8px; }
+  ul.pts li { padding-left: 20px; position: relative; color: var(--dim); font-size: 15px; }
   ul.pts li::before { content: "▸"; position: absolute; left: 0; color: var(--mint); }
-  ul.pts b { color: var(--text); }
-  ul.pts li { color: var(--dim); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; }
-  .card { border: 1px solid var(--line); background: var(--panel); padding: 20px; }
-  .card h3 { font: 600 15px var(--mono); color: var(--mint); margin-bottom: 8px; }
-  .card p { color: var(--dim); font-size: 15px; }
-  pre { background: var(--panel); border: 1px solid var(--line); padding: 18px 20px; overflow-x: auto; font: 13.5px/1.8 var(--mono); color: var(--text); }
-  pre i { color: var(--dim); font-style: normal; }
-  .note { color: var(--dim); font-size: 14px; margin-top: 14px; }
-  footer { border-top: 1px solid var(--line); padding: 28px 0 40px; font: 13px var(--mono); color: var(--dim); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+  ul.pts b { color: var(--text); font-weight: 600; }
+
+  /* brief cards like the viewer */
+  .briefs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .brief { border: 1px solid var(--edge); border-left: 3px solid var(--mint); background: rgba(13, 24, 20, .7); padding: 18px 18px 16px; border-radius: 0 10px 10px 0; }
+  .brief.warn { border-left-color: var(--amber); }
+  .brief h4 { font: 600 16px var(--sans); margin-bottom: 6px; }
+  .brief p { color: var(--dim); font-size: 14.5px; }
+
+  /* live demos */
+  .demos { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .demo { display: block; text-decoration: none; color: inherit; padding: 10px; transition: border-color .2s; }
+  .demo:hover { border-color: var(--edge-hi); }
+  .demo img { width: 100%; display: block; border: 1px solid var(--edge); }
+  .demo .meta { display: flex; justify-content: space-between; align-items: center; padding: 14px 6px 6px; }
+  .demo b { font: 600 16px var(--sans); }
+  .demo small { display: block; color: var(--dim); font-size: 13.5px; }
+  .demo .go { font: 600 11px var(--mono); letter-spacing: .12em; color: var(--mint); text-transform: uppercase; white-space: nowrap; }
+
+  /* terminal */
+  .term { font: 13px/1.7 var(--mono); padding: 22px 24px; white-space: pre; overflow-x: auto; color: var(--text); }
+  .term .d { color: var(--dim); } .term .m { color: var(--mint); } .term .a { color: var(--amber); } .term .r { color: var(--red); }
+  pre.code { font: 13.5px/1.85 var(--mono); padding: 20px 22px; overflow-x: auto; }
+  pre.code i { color: var(--dim); font-style: normal; }
+  .agent { margin-top: 14px; padding: 16px 18px; font-size: 15px; color: var(--dim); }
+  .agent b { color: var(--text); }
+
+  footer { margin: 110px 0 0; padding: 26px 0 40px; border-top: 1px solid var(--edge); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; font: 12px var(--mono); color: var(--dim); }
+
+  @media (max-width: 900px) {
+    .stage, .feat, .feat.flip, .demos, .briefs { grid-template-columns: 1fr; }
+    .feat.flip .txt { order: 0; }
+    .floors { grid-template-columns: repeat(3, 1fr); }
+    .bento { grid-template-columns: 1fr 1fr; }
+    .views { display: none; }
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <header>
-    <a class="logo" href="#">◢◤ KEEL</a>
-    <nav><a href="#what">What</a><a href="#why">Why</a><a href="#who">Who</a><a href="#start">Start</a><a href="https://github.com/saheersk/keel">GitHub</a></nav>
+
+  <header class="bar hud">
+    <a class="brand" href="#"><span class="reactor"></span><span><b>KEEL</b><small>see how your code flows</small></span></a>
+    <nav class="views"><a class="on" href="#demo">Demo</a><a href="#what">What</a><a href="#live">Live map</a><a href="#why">Why</a><a href="#start">Start</a></nav>
+    <a class="gh" href="https://github.com/saheersk/keel">GitHub ↗</a>
   </header>
 
   <div class="hero">
-    <div class="eyebrow">Open source · runs on your machine</div>
-    <h1>See how your code <em>actually flows</em>.</h1>
-    <p class="lead">keel reads your repository and draws it floor by floor, from the screen a person taps down to the database table it changes. You see what a change breaks, what your tests miss, and where the system gives out under load.</p>
-    <div class="cta">
-      <a class="btn solid" href="#start">Get started</a>
-      <a class="btn" href="https://github.com/saheersk/keel">View on GitHub</a>
+    <div>
+      <div class="eyebrow">Open source · runs on your machine · nothing leaves it</div>
+      <h1>See how your code <em>actually flows</em>, floor by floor.</h1>
+      <p class="lead">keel reads your repository and draws it like a building: from the screen a person taps, down through the API and your server code, to the database table it changes. Then it shows what a change breaks, what your tests miss, and where the system gives out under load.</p>
+      <div class="cta">
+        <a class="btn solid" href="#live">Open the live map</a>
+        <a class="btn" href="#start">Get started</a>
+        <a class="btn" href="https://github.com/saheersk/keel">GitHub</a>
+      </div>
     </div>
-    <div class="floors">
-      <div><b>1</b>Screens<span>what people click</span></div>
-      <div><b>2</b>App logic<span>hooks, components, API clients</span></div>
-      <div><b>3</b>API<span>the front doors into your server</span></div>
-      <div><b>4</b>Server logic<span>handlers, services, permission checks</span></div>
-      <div><b>5</b>Data &amp; outside<span>tables, queues, outside services</span></div>
+
+    <div class="stage" id="demo">
+      <div class="floors">
+        <div class="fl hud"><i>1</i>Screens</div>
+        <div class="fl hud"><i>2</i>App logic</div>
+        <div class="fl hud"><i>3</i>API</div>
+        <div class="fl hud"><i>4</i>Server</div>
+        <div class="fl hud"><i>5</i>Data</div>
+        <div class="fl hud f6"><i>6</i>Tests</div>
+      </div>
+      <div class="frame hud">
+        <video src="media/demo.mp4" poster="media/poster.jpg" autoplay muted loop playsinline controls></video>
+        <div class="cap"><span>DEMO · example shop · 129 units</span><span>3D → walk-through → tests → system</span></div>
+      </div>
     </div>
   </div>
 
-  <section id="what">
-    <h2><small>What it does</small>One map of the whole system</h2>
-    <ul class="pts">
-      <li><b>Request flows.</b> Pick any API call and walk it step by step: screen → API → handler → services → database.</li>
-      <li><b>Change impact.</b> Compare your branch with main: what changed, every screen and endpoint it can affect, and the tests to re-run.</li>
-      <li><b>Test gaps.</b> Which endpoints no test reaches, riskiest first, with what a good test should check.</li>
-      <li><b>Plain-English issues.</b> Security, speed and readability problems, each with a fix and a ready prompt for your AI assistant.</li>
-      <li><b>Load and growth simulation.</b> Slide the traffic up, see where it breaks and why, and the next upgrade to make, with the traffic each one becomes needed at.</li>
-      <li><b>Terminal view.</b> <code>keel status</code> after every commit: what your work touches and any breaking points.</li>
-    </ul>
-  </section>
+  <div class="bento">
+    <div class="card mint"><div class="cl">Floors, from screen to database</div><div data-px="5" data-c="#0b1a14"></div><div class="cs">plus a floor for tests</div></div>
+    <div class="card"><div class="cl">Ways to look at it</div><div data-px="4"></div><div class="cs">2D · 3D · game · system</div></div>
+    <div class="card"><div class="cl">Commands to learn</div><div data-px="3"></div><div class="cs">analyze · status · install-skill</div></div>
+    <div class="card"><div class="cl">Bytes of your code that leave your machine</div><div data-px="0" data-c="#ff8a1f"></div><div class="cs">static analysis, no account</div></div>
+  </div>
 
-  <section id="why">
-    <h2><small>Why use it</small>Stop guessing what a change will touch</h2>
-    <div class="grid">
-      <div class="card"><h3>Onboard in an hour</h3><p>A new engineer reads the brief and walks three flows instead of a week of grepping.</p></div>
-      <div class="card"><h3>Review with context</h3><p>Every PR gets a short report: blast radius, risky changes, tests to run.</p></div>
-      <div class="card"><h3>Test what matters</h3><p>Write tests for the endpoints that change money and data first, not whatever is easiest.</p></div>
-      <div class="card"><h3>Plan before it breaks</h3><p>Know your first bottleneck before your users find it, and what it costs to fix.</p></div>
-      <div class="card"><h3>Private by design</h3><p>Static analysis on your machine. No code leaves it, nothing to sign up for.</p></div>
-      <div class="card"><h3>Corrects the map, never the code</h3><p>A small <code>keel.json</code> fixes anything the map gets wrong.</p></div>
+  <section id="what">
+    <div class="sh"><i>01</i><h2>What it does</h2></div>
+    <p class="sub">One map of the whole system, and the questions engineers ask every day answered on it.</p>
+
+    <div class="feat">
+      <div class="txt">
+        <div class="tag">Walk through</div>
+        <h3>Follow one request from tap to table</h3>
+        <p>Pick any API call and watch it travel the floors in the order the code runs.</p>
+        <ul class="pts">
+          <li><b>Screen → API → handler</b> → services → database, step by step</li>
+          <li><b>Permission checks</b> and outside calls shown on the way</li>
+          <li><b>Click any unit</b> to read its code and who wrote it</li>
+        </ul>
+      </div>
+      <div class="frame hud"><img src="media/walkthrough.jpg" alt="Walking through the checkout request in the 3D view" loading="lazy"></div>
+    </div>
+
+    <div class="feat flip">
+      <div class="txt">
+        <div class="tag">System &amp; growth</div>
+        <h3>Know where it breaks before your users do</h3>
+        <p>Your running parts as boxes with traffic flowing through them. Slide the traffic up.</p>
+        <ul class="pts">
+          <li><b>Where it breaks</b>, and which part gives out first</li>
+          <li><b>Next step:</b> the cheapest fix at that traffic: a cache, a replica, one query instead of many</li>
+          <li><b>Auto</b> adds each upgrade at the traffic it becomes needed</li>
+          <li><b>One feature at a time:</b> simulate checkout on its own</li>
+        </ul>
+      </div>
+      <div class="frame hud"><img src="media/system.jpg" alt="System view with traffic, bottleneck and next upgrade" loading="lazy"></div>
+    </div>
+
+    <div class="feat">
+      <div class="txt">
+        <div class="tag">Test gaps</div>
+        <h3>Test what can hurt you first</h3>
+        <p>Which endpoints no test reaches, riskiest first. Filter, and the map shows only those.</p>
+        <ul class="pts">
+          <li><b>Untested and changes data</b>, or calls an outside service</li>
+          <li><b>What a good test should check</b> for each one</li>
+          <li><b>A ready prompt</b> for your AI assistant to write it</li>
+        </ul>
+      </div>
+      <div class="frame hud"><img src="media/tests.jpg" alt="Untested endpoints that change data, filtered on the map" loading="lazy"></div>
+    </div>
+
+    <div class="feat flip">
+      <div class="txt">
+        <div class="tag">Issues in plain English</div>
+        <h3>Security, speed and readability, explained</h3>
+        <p>Each finding says what is wrong, why it matters, and how to fix it, for people who don't read code too.</p>
+        <ul class="pts">
+          <li><b>A delete with no sign-in check</b>, a list that asks the database once per row</li>
+          <li><b>Your own rules</b> in <code>keel.json</code></li>
+          <li><b>Not a real problem?</b> Hide it, never touching the code</li>
+        </ul>
+      </div>
+      <div class="frame hud"><img src="media/issues.jpg" alt="Issues tab with plain-English findings" loading="lazy"></div>
+    </div>
+
+    <div class="feat">
+      <div class="txt">
+        <div class="tag">Terminal</div>
+        <h3>After every commit, in your terminal</h3>
+        <p><code>keel status</code> shows what your uncommitted work touches, floor by floor, and anything that would break.</p>
+        <ul class="pts">
+          <li><b>Breaking points:</b> a call with no endpoint, a change no test covers</li>
+          <li><b>Tests to re-run</b> for this change only</li>
+          <li><b>Optional hook</b> prints it after each commit and never blocks it</li>
+        </ul>
+      </div>
+      <div class="term hud"><span class="m">◢◤ keel</span>  <span class="d">shop · feature/checkout · HEAD → working tree</span>
+
+<span class="d">┌</span> SCREENS ········· <span class="d">░░░░░░░░░░░░░░░░░░░░░░</span>  quiet
+<span class="d">├</span> APP LOGIC ······· <span class="d">░░░░░░░░░░</span><span class="m">■</span><span class="d">░░░░░░░░░░░</span>  1 impacted
+<span class="d">├</span> API ············· <span class="d">░░░░</span><span class="m">■</span><span class="d">░░░░</span><span class="m">■</span><span class="d">░░░░░░░░░░░░</span>  2 impacted
+<span class="d">├</span> SERVER LOGIC ···· <span class="d">░░░</span><span class="a">■</span><span class="d">░░░░░░░</span><span class="a">■</span><span class="d">░░░░░░░░░░</span>  <span class="a">checkout changed</span>
+<span class="d">└</span> DATA & OUTSIDE ·· <span class="d">░░░░░░</span><span class="m">■</span><span class="d">░░░░░░░░░░░░░░░</span>  orders, payments
+
+<span class="m">BREAKING POINTS</span>
+ <span class="r">■</span> checkout changed and no test reaches it
+ <span class="a">■</span> list_orders asks the database once per order
+
+<span class="m">TESTS TO RE-RUN</span>  test_checkout · test_list_orders</div>
     </div>
   </section>
 
-  <section id="who">
-    <h2><small>Who it is for</small>Teams shipping a real product</h2>
-    <ul class="pts">
-      <li><b>Founders and tech leads</b> who need the big picture of a codebase they no longer read every line of.</li>
-      <li><b>Engineers joining a team</b> who want to understand a system fast.</li>
-      <li><b>Reviewers</b> who want to know what a PR really affects before approving it.</li>
-      <li><b>Teams using AI coding agents</b> who want to check what the agent changed and what it touched.</li>
-      <li><b>Today it reads</b> Python (FastAPI, SQLAlchemy) back ends and TypeScript / React front ends. More languages are on the roadmap.</li>
-    </ul>
+  <section id="live">
+    <div class="sh"><i>02</i><h2>Open a live map</h2></div>
+    <p class="sub">The real viewer, running in your browser. Drag to turn it, click a unit to drill in, press 1–4 to switch views.</p>
+    <div class="demos">
+      <a class="demo hud" href="demo/"><img src="media/3d.jpg" alt="Example shop mapped by keel" loading="lazy">
+        <div class="meta"><div><b>Example shop</b><small>FastAPI + React · 31 endpoints · 16 tables · problems left in on purpose</small></div><span class="go">Open ↗</span></div></a>
+      <a class="demo hud" href="keel-map/"><img src="media/keel-map.jpg" alt="keel's own code mapped by keel" loading="lazy">
+        <div class="meta"><div><b>keel itself</b><small>The tool mapping its own code · 115 functions · 76% reached by tests</small></div><span class="go">Open ↗</span></div></a>
+    </div>
+  </section>
+
+  <section id="why">
+    <div class="sh"><i>03</i><h2>Why teams use it</h2></div>
+    <div class="briefs">
+      <div class="brief"><h4>Onboard in an hour</h4><p>A new engineer reads the brief and walks three flows, instead of a week of searching.</p></div>
+      <div class="brief"><h4>Review with context</h4><p>Every PR gets a short report: blast radius, risky changes, tests to run.</p></div>
+      <div class="brief warn"><h4>Test what matters</h4><p>Endpoints that change money and data first, not whatever is easiest to test.</p></div>
+      <div class="brief warn"><h4>Plan before it breaks</h4><p>Your first bottleneck, and the cheapest fix, before your users find it.</p></div>
+      <div class="brief"><h4>Check what your AI changed</h4><p>See exactly what an agent's edit touches, floor by floor.</p></div>
+      <div class="brief"><h4>Private by design</h4><p>Runs on your machine. A small <code>keel.json</code> corrects the map, never the code.</p></div>
+    </div>
+
+    <div class="feat" style="margin-top:56px">
+      <div class="txt">
+        <div class="tag">Who it is for</div>
+        <h3>Teams shipping a real product</h3>
+        <ul class="pts">
+          <li><b>Founders and tech leads</b> who no longer read every line</li>
+          <li><b>Engineers joining a team</b> who need the big picture fast</li>
+          <li><b>Reviewers</b> who want to know what a PR really affects</li>
+          <li><b>Teams using AI coding agents</b></li>
+        </ul>
+      </div>
+      <div class="brief"><h4>Reads today</h4><p>Python back ends (FastAPI, SQLAlchemy, raw SQL, background jobs) and TypeScript / React front ends, web and mobile. More languages are on the roadmap.</p></div>
+    </div>
   </section>
 
   <section id="start">
-    <h2><small>Get started</small>Two minutes, on your machine</h2>
-<pre><i># needs Python 3.10+, Node 18+ and git</i>
-git clone https://github.com/saheersk/keel && cd keel
+    <div class="sh"><i>04</i><h2>Get started</h2></div>
+    <p class="sub">Two minutes. Needs Python 3.10+, Node 18+ and git.</p>
+<pre class="code hud">git clone https://github.com/saheersk/keel && cd keel
 npm install && pip install -e .
 
-keel analyze /path/to/your/repo --serve        <i># opens the map</i>
+keel analyze /path/to/your/repo --serve        <i># open the map in your browser</i>
 keel analyze /path/to/your/repo --base main    <i># what your branch changes</i>
-keel status                                    <i># terminal view</i></pre>
-    <p class="note">Using an AI agent? Tell it: “Clone github.com/saheersk/keel, read AGENTS.md, and set it up for my project.”</p>
+keel status                                    <i># terminal view, run inside your repo</i>
+keel install-skill /path/to/your/repo --hook   <i># Claude Code skill + view after each commit</i></pre>
+    <div class="agent hud"><b>Using an AI agent?</b> Tell it: “Clone github.com/saheersk/keel, read AGENTS.md, and set keel up for my project.” The guide lists every step and limits what it may touch.</div>
   </section>
 
-  <footer><span>keel · MIT licence</span><a href="https://github.com/saheersk/keel">github.com/saheersk/keel</a></footer>
+  <footer><span>◢◤ keel · MIT licence · open source</span><a href="https://github.com/saheersk/keel">github.com/saheersk/keel</a></footer>
 </div>
+
+<script>
+  // the viewer's pixel numerals
+  const G = { 0: "111101101101111", 1: "010110010010111", 2: "111001111100111", 3: "111001111001111", 4: "101101111001001", 5: "111100111001111",
+    6: "111100111101111", 7: "111001001001001", 8: "111101111101111", 9: "111101111001111" };
+  for (const el of document.querySelectorAll("[data-px]")) {
+    const chars = el.dataset.px.split(""), cell = 8;
+    let r = "";
+    chars.forEach((c, i) => [...G[c]].forEach((b, j) => { if (b === "1") r += `<rect x="${i * 4 * cell + (j % 3) * cell}" y="${Math.floor(j / 3) * cell}" width="${cell - 1.5}" height="${cell - 1.5}" rx="1"/>`; }));
+    el.outerHTML = `<svg class="px" preserveAspectRatio="xMinYMid meet" viewBox="0 0 ${chars.length * 4 * cell - cell} ${5 * cell}" fill="${el.dataset.c || "#7dffa8"}">${r}</svg>`;
+  }
+</script>
 </body>
 </html>
