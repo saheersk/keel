@@ -818,12 +818,46 @@
           + pick.endpointsAdded.slice(0, 30).map((n) => `<div class="row k"><span class="dot" style="color:${STATE.ok}">+</span><span class="nm">${esc(n)}</span></div>`).join("")
           + pick.endpointsRemoved.slice(0, 30).map((n) => `<div class="row k"><span class="dot" style="color:${SEV.high}">−</span><span class="nm">${esc(n)}</span></div>`).join("") : "");
     } else if (state.tab === "people") {
+      // who knows which code: ownership, areas, what each person touched lately, and where the team depends on one person
+      const area = (n) => { const parts = (n.file || "").split("/"); return parts.length > 2 ? parts.slice(0, 2).join("/") : parts.length > 1 ? parts[0] : "(root)"; };
+      const owned = nodes.filter((n) => n.owners?.length && n.file);
+      const latest = owned.reduce((m, n) => (n.lastChange > m ? n.lastChange : m), "");
+      const daysAgo = (d) => d && latest ? Math.round((Date.parse(latest) - Date.parse(d)) / 864e5) : null;
       const stats = authors.map((a) => {
-        const own = nodes.filter((n) => n.owners?.[0]?.name === a);
-        return { a, own: own.length, solo: own.filter((n) => n.owners.length === 1).length };
-      }).sort((x, y) => y.own - x.own);
-      html = `<div class="note">Who knows which code (from git history). <b>Solo</b> = only one person has ever changed it. Click a person to light up their area.</div>`
-        + stats.map((s) => `<div class="row k ${state.author === s.a ? "sel" : ""}" data-author="${esc(s.a)}"><span class="dot" style="color:${authorColor(s.a)}"></span><span class="nm">${esc(s.a)}</span><span class="aside">${s.own} owned · ${s.solo} solo</span></div>`).join("")
+        const own = owned.filter((n) => n.owners[0].name === a);
+        const touched = owned.filter((n) => n.owners.some((o) => o.name === a));
+        const last = touched.reduce((m, n) => { const d = n.owners.find((o) => o.name === a)?.last; return d && d > m ? d : m; }, "");
+        const areas = {};
+        for (const n of own) areas[area(n)] = (areas[area(n)] || 0) + 1;
+        return { a, own, touched, last, solo: own.filter((n) => n.owners.length === 1), areas: Object.entries(areas).sort((x, y) => y[1] - x[1]) };
+      }).sort((x, y) => y.own.length - x.own.length);
+      // team view: areas that only one person knows
+      const byArea = {};
+      for (const n of owned) { const a = (byArea[area(n)] ||= { units: 0, people: new Map() }); a.units++; for (const o of n.owners) a.people.set(o.name, (a.people.get(o.name) || 0) + o.commits); }
+      const risky = Object.entries(byArea).filter(([, v]) => v.units >= 3 && v.people.size === 1).sort((x, y) => y[1].units - x[1].units);
+      const me = state.author && stats.find((x) => x.a === state.author);
+      const sevCount = (ns) => { const ids = new Set(ns.map((n) => n.id)); const c = { high: 0, medium: 0, low: 0 }; for (const f of liveFindings) if (ids.has(f.cause || f.node) && f.confidence !== "name-only") c[f.severity]++; return c; };
+      const card2 = (label, v, sub, color) => `<div class="card"><div class="cl">${label}</div><div>${pixels(v, color || "#7dffa8")}<div class="cs">${sub}</div></div></div>`;
+      const detail = (x) => {
+        const eps = x.own.filter((n) => n.k === "endpoint" || n.k === "handler");
+        const untested = x.own.filter((n) => n.k === "endpoint" && !n.tests);
+        const c = sevCount(x.own);
+        const recent = [...x.touched].map((n) => ({ n, d: n.owners.find((o) => o.name === x.a)?.last })).filter((r) => r.d).sort((p, q) => (q.d > p.d ? 1 : -1)).slice(0, 12);
+        return `<div class="person">
+          <div class="bento">${card2("Owns", x.own.length, `${x.solo.length} only they have changed`)}${card2("Touched", x.touched.length, x.last ? `last change ${x.last}` : "")}
+            ${card2("Issues in their code", c.high + c.medium, `${c.high} high · ${c.medium} medium`, c.high ? SEV.high : c.medium ? SEV.medium : STATE.ok)}${card2("Untested API", untested.length, `of ${x.own.filter((n) => n.k === "endpoint").length} endpoints they own`, untested.length ? STATE.medium : STATE.ok)}</div>
+          <div class="grp">Areas they own most</div>
+          ${x.areas.slice(0, 8).map(([ar, k]) => { const tot = byArea[ar]?.units || k; return `<div class="row k" data-area="${esc(ar)}"><span class="nm">${esc(ar)}</span><span class="aside"><span class="bar"><i style="width:${Math.round(100 * k / tot)}%;background:${authorColor(x.a)}"></i></span>${k}/${tot}</span></div>`; }).join("")}
+          <div class="grp">Recently touched</div>
+          ${recent.map((r) => `<div class="row k" data-id="${esc(r.n.id)}"><span class="nm">${esc(r.n.name)}</span><span class="aside">${r.d}${daysAgo(r.d) !== null ? ` · ${daysAgo(r.d)}d` : ""}</span></div>`).join("") || `<div class="note">No dated changes.</div>`}
+          ${eps.length ? `<div class="grp">API they own · ${eps.length}</div>` + eps.slice(0, 15).map((n) => row(n, n.tests ? "" : `<span style="color:${STATE.medium}">untested</span>`)).join("") : ""}
+          ${x.solo.length ? `<div class="grp">Only ${esc(x.a)} has changed these · ${x.solo.length}</div><div class="note">If ${esc(x.a)} is away, nobody else has worked on this code. Pair on it or review it together.</div>` + x.solo.slice(0, 10).map((n) => row(n)).join("") : ""}
+        </div>`;
+      };
+      html = `<div class="note">Who knows which code, from git history (names only). Click a person for their areas, recent work, API and issues; the map lights up their code.</div>`
+        + stats.map((x) => `<div class="row k ${state.author === x.a ? "sel" : ""}" data-author="${esc(x.a)}"><span class="dot" style="color:${authorColor(x.a)}"></span><span class="nm">${esc(x.a)}<small style="display:block;color:var(--dim)">${x.areas.slice(0, 2).map(([ar]) => esc(ar)).join(" · ")}${x.last ? ` · active ${x.last}` : ""}</small></span><span class="aside">${x.own.length} owned · ${x.solo.length} solo</span></div>${me === x ? detail(x) : ""}`).join("")
+        + (risky.length ? `<div class="grp">Areas only one person knows · ${risky.length}</div><div class="note">Everything in these folders was changed by one person. A good place to pair or spread reviews.</div>`
+          + risky.slice(0, 12).map(([ar, v]) => { const who = [...v.people.keys()][0]; return `<div class="row k" data-author="${esc(who)}"><span class="dot" style="color:${authorColor(who)}"></span><span class="nm">${esc(ar)}</span><span class="aside">${v.units} units · ${esc(who)}</span></div>`; }).join("") : "")
         + (authors.length <= 1 ? `<div class="callout">Only one author in the history, so every part has a single owner. This view comes alive with a team.</div>` : "");
     } else if (state.tab === "impact") {
       const d = G.diff;
@@ -859,6 +893,8 @@
     if (flt) { state.catFilter = flt.dataset.filter || null; renderList(); return; }
     const go = e.target.closest("[data-goto]");
     if (go) return goTab(go.dataset.goto, go.dataset.cat || null);
+    const ar = e.target.closest("[data-area]");
+    if (ar) { const pre = ar.dataset.area; setListFocus(nodes.filter((n) => (n.file || "").startsWith(pre))); refresh(); return; }
     const a = e.target.closest("[data-author]");
     if (a) { state.author = state.author === a.dataset.author ? null : a.dataset.author; state.colorMode = state.author ? "owner" : "floor"; syncControls(); refresh(); renderList(); return; }
     const fi = e.target.closest("[data-fid]");
@@ -1483,7 +1519,7 @@
         <option value="issues">issues</option>${cov ? `<option value="coverage">test coverage</option>` : ""}<option value="owner">owner</option><option value="churn">hot spots</option></select></label>
       <label>Show <select id="detail"><option value="key">key units</option><option value="all">everything</option></select></label>
       <label>Labels <select id="labels"><option value="key">key</option><option value="all">all</option><option value="none">none</option></select></label>
-      <label><input type="checkbox" id="spin"> spin</label>
+      <label><input type="checkbox" id="spin" ${localStorage.getItem("keel.spin") === "0" ? "" : "checked"}> spin</label>
       <label><input type="checkbox" id="glow" ${localStorage.getItem("keel.glow") === "1" ? "checked" : ""}> glow</label>
     </div>`;
   function renderKey() {
@@ -1503,7 +1539,7 @@
   $("#colorMode").onchange = (e) => { state.colorMode = e.target.value; state.author = null; if (state.colorMode === "coverage") state.hiddenFloors.delete(5); refresh(); renderList(); };
   $("#labels").onchange = (e) => { state.labels = e.target.value; refresh(); };
   $("#glow").onchange = (e) => { localStorage.setItem("keel.glow", e.target.checked ? "1" : "0"); bloom.enabled = e.target.checked && theme().bloom > 0; };
-  $("#spin").onchange = (e) => { controls.autoRotate = e.target.checked && state.view !== "2d"; };
+  $("#spin").onchange = (e) => { localStorage.setItem("keel.spin", e.target.checked ? "1" : "0"); controls.autoRotate = e.target.checked && state.view !== "2d"; };
 
   addEventListener("keydown", (e) => {
     if (["INPUT","SELECT"].includes(e.target.tagName) && e.key !== "Escape") return;

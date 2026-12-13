@@ -12,6 +12,8 @@
 - `export { User as UserModel }` is followed, so imports of the alias reach the model.
 
 ### Viewer
+- People tab: each person shows the areas they own (with their share), what they touched most recently and when, the API they own and how much of it is untested, issues in their code, and the code only they have changed. A team list shows folders that only one person knows.
+- Spin is on by default in 3D; turning it off is remembered.
 - Issues tab: filter by severity (High, Medium, Low) with counts; issues are sorted by severity, then confidence. Name-only guesses are hidden behind a **Show guesses** button.
 
 - The 3D glow is off by default; the **glow** checkbox turns it on and the choice is remembered.
