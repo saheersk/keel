@@ -7,7 +7,7 @@
 <meta name="description" content="keel reads your repository and draws it floor by floor: screens, API, server code, data. See what a change breaks, what tests miss, and where your system gives out under load.">
 <meta property="og:title" content="keel: see how your codebase flows">
 <meta property="og:description" content="A holographic map of your code: request flows, change impact, test gaps, load and growth simulation. Open source, runs on your machine.">
-<meta property="og:image" content="media/3d.jpg">
+<meta property="og:image" content="media/3d.jpg?v=map3">
 <style>
   :root {
     --bg: #070f0d; --glass: rgba(10, 20, 17, .84); --edge: rgba(125, 255, 168, .13); --edge-hi: rgba(125, 255, 168, .45);
@@ -156,8 +156,8 @@
         <div class="fl hud f6"><i>6</i>Tests</div>
       </div>
       <div class="frame hud">
-        <video src="media/demo.mp4" poster="media/poster.jpg" preload="metadata" width="1280" height="800" muted loop playsinline controls></video>
-        <div class="cap"><span>● &nbsp; EXAMPLE SHOP</span><span>32s &nbsp; / &nbsp; Flow · Tests · Simulated load</span></div>
+        <video src="media/demo.mp4?v=map3" poster="media/poster.jpg?v=map3" preload="metadata" width="1152" height="720" muted loop playsinline controls></video>
+        <div class="cap"><span>● &nbsp; EXAMPLE SHOP</span><span>30s &nbsp; / &nbsp; Checkout · Test gaps · Failure and repair</span></div>
       </div>
     </div>
   </div>
@@ -178,7 +178,7 @@
           <li><b>Click any unit</b> to read its code and who wrote it</li>
         </ul>
       </div>
-      <div class="frame hud"><img src="media/walkthrough.jpg" alt="Walking through the checkout request in the 3D view" loading="lazy"></div>
+      <div class="frame hud"><img src="media/walkthrough.jpg?v=map3" alt="Checkout walkthrough on the map" loading="lazy"></div>
     </div>
 
     <div class="feat flip">
@@ -194,7 +194,7 @@
         </ul>
         <a class="btn" href="demo/?simulate=table:table:inventory&amp;feature=area:orders">Simulate an inventory outage ↗</a>
       </div>
-      <div class="frame hud"><img src="media/system.jpg" alt="System view with traffic, bottleneck and next upgrade" loading="lazy"></div>
+      <div class="frame hud"><img src="media/system.jpg?v=map3" alt="System view with traffic, bottleneck and next upgrade" loading="lazy"></div>
     </div>
 
     <div class="feat">
@@ -208,7 +208,7 @@
           <li><b>A ready prompt</b> for your AI assistant to write it</li>
         </ul>
       </div>
-      <div class="frame hud"><img src="media/tests.jpg" alt="Untested endpoints that change data, filtered on the map" loading="lazy"></div>
+      <div class="frame hud"><img src="media/tests.jpg?v=map3" alt="Untested endpoints that change data, filtered on the map" loading="lazy"></div>
     </div>
 
     <div class="feat flip">
@@ -223,7 +223,7 @@
           <li><b>Your own rules</b> in <code>keel.json</code>. Not a real problem? Hide it without touching the code</li>
         </ul>
       </div>
-      <div class="frame hud"><img src="media/issues.jpg" alt="Issues tab with plain-English findings" loading="lazy"></div>
+      <div class="frame hud"><img src="media/issues.jpg?v=map3" alt="Issues tab with plain-English findings" loading="lazy"></div>
     </div>
 
     <div class="feat">
@@ -270,11 +270,11 @@
 
   <section id="live">
     <div class="sh"><i>02</i><h2>Open a live map</h2></div>
-    <p class="sub">The real viewer, running in your browser. Drag to turn it, click a unit to drill in, press 1–3 to switch views.</p>
+    <p class="sub">The real viewer, running in your browser. Drag to turn it, click a unit to drill in, press 1 for Map, 2 for 3D or 3 for System.</p>
     <div class="demos">
-      <a class="demo hud" href="demo/"><img src="media/3d.jpg" alt="Example shop mapped by keel" loading="lazy">
+      <a class="demo hud" href="demo/"><img src="media/3d.jpg?v=map3" alt="Example shop mapped by keel" loading="lazy">
         <div class="meta"><div><b>Example shop</b><small>FastAPI + React · 31 endpoints · 16 tables · problems left in on purpose</small></div><span class="go">Open ↗</span></div></a>
-      <a class="demo hud" href="keel-map/"><img src="media/keel-map.jpg" alt="keel's own code mapped by keel" loading="lazy">
+      <a class="demo hud" href="keel-map/"><img src="media/keel-map.jpg?v=map3" alt="keel's own code mapped by keel" loading="lazy">
         <div class="meta"><div><b>keel itself</b><small>The tool mapping its own code · Explore functions, links and test reach</small></div><span class="go">Open ↗</span></div></a>
     </div>
   </section>
