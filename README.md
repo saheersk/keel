@@ -20,11 +20,23 @@ Interactive `keel status` asks for a comparison branch. Use `keel status --base 
 
 ## Install
 
-Install the release wheel in an active virtual environment. The executable is `keel`.
-The unrelated PyPI package named `keel` is a different tool.
+Install the release wheel with [pipx](https://pipx.pypa.io), which gives keel its own environment and puts the
+`keel` command on your PATH. The unrelated PyPI package named `keel` is a different tool.
 
 ```bash
-python -m pip install https://github.com/saheersk/keel/releases/download/v2.2.0/keel_code_map-2.2.0-py3-none-any.whl
+pipx install https://github.com/saheersk/keel/releases/download/v2.2.0/keel_code_map-2.2.0-py3-none-any.whl
+keel --version
+```
+
+No pipx yet? `brew install pipx` on macOS, or `python3 -m pip install --user pipx` elsewhere, then `pipx ensurepath`
+and open a new terminal. To move to a later release, run the same command with the new link and `--force`
+(`pipx upgrade` reinstalls from the link you first used).
+
+Or inside a virtual environment of your own (plain `pip install` outside one is refused by Homebrew and many Linux Pythons):
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.2.0/keel_code_map-2.2.0-py3-none-any.whl
 ```
 
 The wheel includes the viewer and TypeScript library. Pip installs a third-party
