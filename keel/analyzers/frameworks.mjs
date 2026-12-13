@@ -703,7 +703,12 @@ export function frameworks({
         // `${ApiUrls.X}/${id}` or ApiUrls.X + '/a': put the registry value in front
         let head = null;
         if (ts.isTemplateExpression(arg) && arg.head.text === "") head = arg.templateSpans[0].expression;
-        else if (ts.isBinaryExpression(arg) && arg.operatorToken.kind === ts.SyntaxKind.PlusToken && !ts.isStringLiteral(arg.left)) head = arg.left;
+        else if (ts.isBinaryExpression(arg) && arg.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+          // ApiUrls.X + '/' + id parses as (ApiUrls.X + '/') + id: the registry value is the leftmost operand (I29)
+          let left = arg.left;
+          while (ts.isBinaryExpression(left) && left.operatorToken.kind === ts.SyntaxKind.PlusToken) left = left.left;
+          if (!ts.isStringLiteral(left)) head = left;
+        }
         const headValue = head && (ts.isPropertyAccessExpression(head) || ts.isIdentifier(head)) ? constValue(p, head) : null;
         // this.host = this.hostServer + '/api/Products': the class's own fields resolve `${this.host}/${id}`
         const own = new Map();
