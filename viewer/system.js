@@ -413,6 +413,10 @@
     const ladder = (S.ladders ??= {})[`${S.profile}|${S.feature || "all"}`] ??= ladderFor(sys, ups, p);
     if (S.auto) { const c = configAt(ladder, S.rps); S.added = new Set(c.added); S.servers = c.servers; S.replicas = c.replicas; }
     const mods = modsFor(ups, S.added, S.servers, S.replicas);
+    const prices = window.KEEL.config?.capacity?.monthlyUSD || {};
+    const price = u => Number.isFinite(prices[u.id]) && prices[u.id] >= 0 ? prices[u.id] : null;
+    const extras = ups.map(u => [u, u.count ? S[u.count] - (u.count === "servers" ? 1 : 0) : Number(S.added.has(u.id))]).filter(([,n]) => n > 0);
+    const monthly = extras.reduce((v,[u,n]) => v + (price(u) || 0) * n, 0);
     const base = simulate(sys, p, S.rps, BASE());
     const r = simulate(sys, p, S.rps, mods);
     const { boxes, links } = (S.layout = layout(sys));
@@ -497,12 +501,13 @@
       </div>
       <div class="sys-side">${aboutHtml(S.pick, sys, boxes)}${scenario.html}
         <label class="auto"><input type="checkbox" id="sysauto" ${S.auto ? "checked" : ""}> <b>Auto</b> add each upgrade when traffic needs it</label>
+        ${extras.length && Object.keys(prices).length ? `<p>Added cost · $${monthly.toFixed(2)}/month ${extras.some(([u]) => price(u) === null) ? "(partial, missing prices)" : ""}</p>` : ""}
         ${nextHtml}${pathHtml}
         <div class="sys-t" style="font-size:13px">Upgrades</div>
         <div class="sys-s" style="margin-bottom:10px">Suggested from what the map found, cheapest first. Add one to see the effect. <b>code</b> is engineering time only; $ to $$$ is rough running cost.</div>
         ${ups.map((u) => { const alone = simulate(sys, p, S.rps, u.count === "servers" ? modsFor(ups, new Set(), 2, 0) : u.count === "replicas" ? modsFor(ups, new Set(), 1, 1) : u.apply(BASE()));
           const on = u.count ? S[u.count] > (u.count === "servers" ? 1 : 0) : S.added.has(u.id);
-          return `<div class="up ${on ? "on" : ""}" data-up="${u.id}"><div class="up-h"><span class="up-i">${u.icon}</span><b>${esc(u.title)}</b><span class="up-c">${u.cost}</span></div>
+          return `<div class="up ${on ? "on" : ""}" data-up="${u.id}"><div class="up-h"><span class="up-i">${u.icon}</span><b>${esc(u.title)}</b><span class="up-c">${price(u) === null ? u.cost : "$"+price(u)+"/mo"}</span></div>
             <div class="up-w">${esc(u.why)}${S.firstAt?.[u.id] ? `<span class="when">needed from about ${fmt(S.firstAt[u.id])} req/s</span>` : `<span class="when">not on the growth path for this server</span>`}</div><div class="up-f"><span>alone: ${fmt(base.cap)} → <b style="color:${alone.cap > base.cap * 1.2 ? C.ok : C.dim}">${fmt(alone.cap)}</b> req/s</span><button class="btn ${on ? "on" : ""}">${on ? (u.count ? `✓ ${S[u.count]}` : "✓ added") : "+ add"}</button></div></div>`; }).join("")}
         <div class="sys-s" style="margin-top:10px">Estimates from the code's shape and the server sizes in <code>keel.json → capacity</code>, not measurements. Confirm with a load test before you spend money.</div>
       </div>`;

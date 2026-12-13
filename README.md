@@ -173,3 +173,29 @@ jobs:
           persist-credentials: false
       - uses: saheersk/keel@v1.5.0
 ```
+
+## Activity, history and infrastructure costs
+
+```bash
+keel analyze . --telemetry traces.json --window-seconds 60 --history v1.0.0 v1.1.0 --serve
+keel watch . --telemetry requests.jsonl
+```
+
+Activity accepts an OpenTelemetry OTLP JSON trace export (server spans with
+`http.route`, method, status and timestamps), or one HTTP record per JSONL line.
+Use route templates, e.g. `{"method":"GET","route":"/users/:id","duration_ms":12,"status":503}`.
+Supply `server` for ambiguous log routes. The map retains aggregates only.
+Watch a rotated, bounded file. It is re-read on each update. No collector or production
+credentials are needed. Use a complete unsampled window for rate comparisons.
+Select a route to compare p95 and error counts with simulated overload at that rate.
+Client errors and background failures are different from capacity failures.
+
+Run `python bench/load.py sample.jsonl` for a local HTTP smoke test with a fixed delay.
+Use the printed flags with `keel analyze examples/shop`. This checks ingestion and
+model comparison, not the performance of the real shop.
+
+History accepts ordered git refs, followed by the current map. The Activity tab lists
+unit, link and issue counts and API additions/removals. For cost comparisons put your
+own monthly per-unit amounts in `keel.json`, e.g.
+`{"capacity":{"monthlyUSD":{"scale":80,"replica":120,"cache":30,"queue":45}}}`.
+System shows the incremental monthly cost of selected upgrades and flags partial totals.
