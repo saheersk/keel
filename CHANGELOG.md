@@ -1,5 +1,16 @@
 # Keel releases
 
+## v2.1.0
+
+- Link a front-end call when the same route is mounted by several server files and every match runs the same handler (I28). Endpoints show which server files serve them. Matches that run different code stay ambiguous.
+- Map Prisma: models in `.prisma` schemas become tables (named by `@@map`), and `prisma.x`, `this.prisma.x` and `tx.x` calls become reads and writes.
+- Count a sign-in check written inside a Next.js, NestJS or Python handler (a session or user lookup that returns 401 or 403). Express verdicts are unchanged.
+- New loading screen with the project name, commit and real progress steps.
+
+```bash
+python -m pip install https://github.com/saheersk/keel/releases/download/v2.1.0/keel_code_map-2.1.0-py3-none-any.whl
+```
+
 ## v2.0.0
 
 - Add local OTLP monitoring, failed request timelines, clearer mapping uncertainty and expanded pull request summaries.

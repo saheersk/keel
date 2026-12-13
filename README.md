@@ -24,7 +24,7 @@ Install the release wheel in an active virtual environment. The executable is `k
 The unrelated PyPI package named `keel` is a different tool.
 
 ```bash
-python -m pip install https://github.com/saheersk/keel/releases/download/v2.0.0/keel_code_map-2.0.0-py3-none-any.whl
+python -m pip install https://github.com/saheersk/keel/releases/download/v2.1.0/keel_code_map-2.1.0-py3-none-any.whl
 ```
 
 The wheel includes the viewer and TypeScript library. Pip installs a third-party
@@ -186,7 +186,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: saheersk/keel@v2.0.0
+      - uses: saheersk/keel@v2.1.0
 ```
 
 ## Activity, history and infrastructure costs
