@@ -11,7 +11,7 @@ import webbrowser
 from pathlib import Path
 
 VIEWER = Path(__file__).resolve().parent.parent / "viewer"
-VIEWER_FILES = ("index.html", "app.js", "system.js", "failures.js", "vendor.js")
+VIEWER_FILES = ("index.html", "app.js", "system.js", "failures.js", "atlas.js", "vendor.js")
 
 
 def write(g: dict, out: Path) -> None:
@@ -21,8 +21,73 @@ def write(g: dict, out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     for f in VIEWER_FILES:
         shutil.copy(VIEWER / f, out / f)
-    (out / "graph.js").write_text("window.KEEL = " + json.dumps(g, separators=(",", ":")) + ";\n")
-    (out / "graph.json").write_text(json.dumps(g, indent=1))
+    big = len(g.get("nodes", [])) > BIG
+    (out / "graph.js").write_text(_graph_js(g, out) if big else "window.KEEL = " + json.dumps(g, separators=(",", ":")) + ";\n")
+    # graph.json keeps the full, plain shape for tools; indented only while it is small enough to read
+    (out / "graph.json").write_text(json.dumps(g, separators=(",", ":")) if big else json.dumps(g, indent=1))
+
+
+BIG = 3000        # units; above this the page loads a lighter graph.js
+CHUNK = 400       # units of source code per file in code/
+
+
+def _graph_js(g: dict, out: Path) -> str:
+    """A lighter graph.js for big maps.
+
+    Source code goes to code/c<N>.js, loaded only when someone opens a unit's code.
+    Edges are written as [source index, target index, kind index, line] and turned back
+    into {source, target, kind, line} in the browser before the viewer runs.
+    """
+    code_dir = out / "code"
+    if code_dir.exists():
+        shutil.rmtree(code_dir)
+    code_dir.mkdir()
+    nodes, chunk, n_chunk = [], {}, 0
+
+    def flush() -> None:
+        nonlocal chunk, n_chunk
+        if chunk:
+            (code_dir / f"c{n_chunk}.js").write_text("keelCode(" + json.dumps(chunk, separators=(",", ":")) + ");\n")
+            n_chunk += 1
+            chunk = {}
+
+    for n in sorted(g["nodes"], key=lambda n: (n.get("file") or "", n.get("line") or 0)):
+        n = dict(n)
+        if n.get("code"):
+            chunk[n["id"]] = n.pop("code")
+            n["cc"] = n_chunk
+            if len(chunk) >= CHUNK:
+                flush()
+        nodes.append(n)
+    flush()
+    index = {n["id"]: i for i, n in enumerate(nodes)}
+    extra: list = []  # edge ends that are not units
+    def ix(i: str) -> int:
+        if i not in index:
+            index[i] = len(nodes) + len(extra)
+            extra.append(i)
+        return index[i]
+    kinds: list = []
+    packed = []
+    for e in g.get("edges", []):
+        if e["kind"] not in kinds:
+            kinds.append(e["kind"])
+        row = [ix(e["source"]), ix(e["target"]), kinds.index(e["kind"])]
+        if e.get("line"):
+            row.append(e["line"])
+        packed.append(row)
+    rest = {k: v for k, v in g.items() if k not in ("nodes", "edges")}
+
+    def dump(v: object) -> str:
+        return json.dumps(v, separators=(",", ":"))
+
+    return (
+        "window.KEEL = " + dump({**rest, "nodes": nodes, "edges": []}) + ";\n"
+        "(function (K, P) {\n"
+        "  var ids = K.nodes.map(function (n) { return n.id; }).concat(P.x);\n"
+        "  K.edges = P.e.map(function (r) { var e = { source: ids[r[0]], target: ids[r[1]], kind: P.k[r[2]] }; if (r[3]) e.line = r[3]; return e; });\n"
+        "})(window.KEEL, " + dump({"k": kinds, "x": extra, "e": packed}) + ");\n"
+    )
 
 
 def serve(out: Path, port: int, open_browser: bool = True) -> None:

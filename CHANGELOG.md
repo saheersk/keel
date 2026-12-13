@@ -1,5 +1,11 @@
 # Keel releases
 
+## Unreleased
+
+- New **Map** view (key `1`, the default): a zoomable canvas you click into, from the whole system to folders, files and one function's flow. It draws one level at a time, so a 60,000-unit codebase opens in under a second and stays at 60 fps. Switch between **Folders** and **API** (features → sub-features → endpoints). Boxes on the right show what this level talks to outside itself. **3D of this** shows only the part you are inside. It replaces the 2D view.
+- System view: double-click a box to open that part in the Map. Big systems show the busiest outside services and group the rest. Endpoint counts per server are fixed, and maps that list servers as objects no longer break the view.
+- Big maps (over 3,000 units) load a lighter `graph.js`: source code moves to `code/` files fetched when you open a unit's code, and links are stored compactly. On a 63,000-unit map this cuts the first load from 55 MB to 25 MB (2 MB gzipped). `graph.json` keeps the full format for tools.
+
 ## v1.1.0
 
 - [Simulate an inventory outage](https://keel-landing-sage.vercel.app/demo/?simulate=table:table:inventory&feature=area:orders) in the example shop. Choose a feature, endpoint, or the whole system.

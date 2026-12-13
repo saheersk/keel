@@ -29,7 +29,8 @@
   };
   const GREENS = ["#a9ead0", "#7fc8ae", "#c6f59a", "#5fc795", "#e1e8a8", "#c6ff8a"];
   const VIEWS = {
-    "2d": { label: "2D", bg: "#070f0d", floor: GREENS, dim: "#1b2b26", bloom: 0 },
+    map: { label: "Map", bg: "#070f0d", floor: GREENS, dim: "#1b2b26", bloom: 0 },
+    "2d": { label: "2D", hidden: true, bg: "#070f0d", floor: GREENS, dim: "#1b2b26", bloom: 0 },
     "3d": { label: "3D", bg: "#070f0d", floor: GREENS, dim: "#16241f", bloom: 0.16 },
     game: { label: "Game", bg: "#141c3b", floor: ["#6ee7ff", "#b69cff", "#ff7ac8", "#5dffb0", "#ffc65c", "#d4ff6e"], dim: "#26305a", bloom: 0 },
     system: { label: "System", bg: "#070f0d", floor: GREENS, dim: "#16241f", bloom: 0 },
@@ -109,7 +110,7 @@
   // ================================================================ state
   const savedView = localStorage.getItem("keel.view");
   const state = {
-    view: VIEWS[savedView] ? savedView : VIEWS[UI.defaultView] ? UI.defaultView : "3d",
+    view: savedView === "2d" ? "map" : VIEWS[savedView] ? savedView : VIEWS[UI.defaultView] ? UI.defaultView : "map",
     sel: null, flow: null, trail: [], colorMode: G.diff ? "change" : "floor", hiddenFloors: new Set([5]), focusFloor: null,
     labels: "key", detail: nodes.length > 3000 || links.length > 15000 ? "key" : localStorage.getItem("keel.detail") || (LIBRARY ? "all" : "key"), isolate: false, tab: G.diff ? "impact" : UI.defaultTab || "brief", explore: "api", dtab: "overview",
     q: "", author: null, catFilter: null, tour: null, focus: null, fitPending: false,
@@ -345,6 +346,12 @@
   const large = nodes.length > 3000 || links.length > 15000;
   const ranked = large ? [...nodes].sort((a,b) => (b.degree || 0) - (a.degree || 0)) : [];
   function sceneData() {
+    if (state.scope) {  // set by the Map view: 3D and Game show only the level you were inside
+      const inScope = ranked.length ? ranked : [...nodes].sort((a, b) => (b.degree || 0) - (a.degree || 0));
+      const shown = inScope.filter((n) => state.scope.has(n.id) && !state.hiddenFloors.has(n.layer)).slice(0, 900);
+      const keep = new Set(shown.map((n) => n.id));
+      return { nodes: shown, links: links.filter((l) => keep.has(idOf(l.source)) && keep.has(idOf(l.target))).slice(0, 5000) };
+    }
     if (!large || state.detail === "all") return {nodes,links};
     const priority = n => n.id === state.sel || n.id === state.focus || state.flow?.all.has(n.id) || state.listFocus?.has(n.id);
     const shown = ranked.filter(n => visible(n) && priority(n)).slice(0,700);
@@ -492,6 +499,9 @@
     if (view === "system") {  // the system-design board lives in system.js; the 3D scene pauses behind it
       state.view = view; graph.pauseAnimation(); renderViews(); window.keelSystem?.mount(); return;
     }
+    if (view === "map") {  // the zoomable canvas map lives in atlas.js; the 3D scene pauses behind it
+      state.view = view; graph.pauseAnimation(); renderViews(); window.keelAtlas?.mount(); return;
+    }
     graph.resumeAnimation();
     state.view = view;
     matCache.forEach((m) => m.dispose()); matCache.clear();
@@ -523,10 +533,11 @@
     graph.zoomToFit(700, state.view === "2d" ? 60 + side / 2 : 60 + side / 3, (n) => visible(n));
   }
   function refresh() {
-    if (large) {
+    if (large || state.scope || state.scoped) {
       const data = sceneData();
-      graph.graphData(data);
-      $("#meta").textContent = G.meta.name + " · " + data.nodes.length + " of " + nodes.length + " units · search all";
+      if (state.view !== "map" && state.view !== "system") graph.graphData(data);
+      state.scoped = !!state.scope;
+      $("#meta").textContent = G.meta.name + " · " + data.nodes.length + " of " + nodes.length + " units" + (state.scope ? " · inside one part (go up in Map to see all)" : " · search all");
     }
     graph.nodeThreeObject(nodeObject).linkColor(linkColor).linkWidth(graph.linkWidth()).linkDirectionalParticles(graph.linkDirectionalParticles())
       .linkDirectionalArrowLength(graph.linkDirectionalArrowLength()).nodeVisibility(visible).linkVisibility(graph.linkVisibility());
@@ -593,15 +604,16 @@
     state.dtab = dtab || "overview";
     refresh(); renderDetail(); renderList();
     history.replaceState(null, "", id ? "#" + encodeURIComponent(id) : location.pathname);
-    if (id && fly) flyTo(byId.get(id));
-    if (!id) fit();
+    if (id && state.view === "map") window.keelAtlas?.reveal(id);
+    else if (id && fly) flyTo(byId.get(id));
+    if (!id && state.view !== "map") fit();
   }
 
   // ================================================================ top bar
   const fmtPct = (a) => (a && a.total ? Math.round((100 * a.covered) / a.total) : 0);
   $("#meta").textContent = `${G.meta.name} · ${G.meta.branch || "-"}@${G.meta.head || "-"}${G.meta.dirty ? "*" : ""} · ${nodes.length} units · ${new Date(G.meta.generated).toLocaleString()}`;
   function renderViews() {
-    $("#views").innerHTML = Object.entries(VIEWS).map(([k, v], i) => `<button data-view="${k}" class="${state.view === k ? "on" : ""}" title="${v.label} view (key ${i + 1})">${v.label}</button>`).join("");
+    $("#views").innerHTML = Object.entries(VIEWS).filter(([, v]) => !v.hidden).map(([k, v], i) => `<button data-view="${k}" class="${state.view === k ? "on" : ""}" title="${v.label} view (key ${i + 1})">${v.label}</button>`).join("");
   }
   $("#views").onclick = (e) => { const b = e.target.closest("[data-view]"); if (b && b.dataset.view !== state.view) applyView(b.dataset.view); };
   const liveFindings = findings.filter((f) => f.scope !== "dev");
@@ -861,6 +873,17 @@
   }
   const ideasPrompt = (n, ideas) => `Strengthen the tests for \`${n.name}\`${n.file ? ` (${n.file})` : ""}. ${n.tests ? `It has ${plural(n.tests, "test")} today.` : "Nothing tests it today."} Add tests for:\n`
     + ideas.filter((i) => !i.ok).map((i) => "- " + i.text.replace(/`/g, "")).join("\n") + "\nFollow the patterns in the existing test suite. Fake outside services.";
+  // big maps: source code lives in code/c<N>.js files; a script tag works when the page is opened from disk too
+  const codeLoads = new Map();
+  window.keelCode = (chunk) => { for (const [id, code] of Object.entries(chunk)) { const x = byId.get(id); if (x) x.code = code; } };
+  function loadCode(c) {
+    if (!codeLoads.has(c)) codeLoads.set(c, new Promise((res) => {
+      const s = document.createElement("script");
+      s.src = `code/c${c}.js`; s.onload = res; s.onerror = () => { codeLoads.delete(c); res(); };
+      document.head.appendChild(s);
+    }));
+    return codeLoads.get(c);
+  }
   function renderDetail() {
     const n = state.sel && byId.get(state.sel);
     const box = $("#right");
@@ -935,9 +958,14 @@
         }).join("");
     }
     if (state.dtab === "code") {
+      if (!n.code && n.cc !== undefined) {  // big maps keep source in code/cN.js, fetched on first look
+        loadCode(n.cc).then(renderDetail);
+        return `<div class="note" style="padding:0">Loading the code…</div>`;
+      }
       if (!n.code) {
         const h = n.k === "endpoint" ? outOf(n.id, "handles")[0] : null;
-        return h ? `<div class="note" style="padding:0 0 8px">An endpoint's code is its handler, <code>${esc(h.name)}</code>:</div>` + codeBlock(h) : `<div class="note" style="padding:0">No source for this unit (${esc(KINDS[n.k].label)}).</div>`;
+        if (h && !h.code && h.cc !== undefined) { loadCode(h.cc).then(renderDetail); return `<div class="note" style="padding:0">Loading the code…</div>`; }
+        return h && h.code ? `<div class="note" style="padding:0 0 8px">An endpoint's code is its handler, <code>${esc(h.name)}</code>:</div>` + codeBlock(h) : `<div class="note" style="padding:0">No source for this unit (${esc(KINDS[n.k].label)}).</div>`;
       }
       return `<div class="note" style="padding:0 0 8px">Highlighted lines call another unit: click to jump there.${n.lineCoverage !== undefined ? ` Measured coverage <b>${Math.round(n.lineCoverage * 100)}%</b>; red lines never ran in tests.` : ""}</div>` + codeBlock(n);
     }
@@ -1319,7 +1347,7 @@
       <div class="reader-actions">
         ${issue ? '<button class="warn" data-inspect="issues">Why is this flagged? →</button>' : ""}
         ${n.tests !== undefined ? `<button data-inspect="tests">${n.tests ? plural(n.tests,"linked test") : "Review test gap"} →</button>` : ""}
-        ${n.code ? '<button data-inspect="code">View code ↗</button>' : ""}
+        ${n.code || n.cc !== undefined ? '<button data-inspect="code">View code ↗</button>' : ""}
       </div>
       <div class="next-up">${next ? `Next in this walkthrough &nbsp; <strong>${esc(byId.get(next.id).name)}</strong>` : "End of this path. Replay it or return to the map."}
       <small>Inferred from source. Branches may run separately. Repeated units appear once.${t.steps.length>=80?" Showing the first 80 steps.":""}</small></div>`;
@@ -1391,7 +1419,7 @@
     if (e.key === "Escape") { if (document.activeElement === $("#q")) $("#q").blur(); else if (state.tour) { stopTour(); renderDetail(); } else select(null); }
     if (state.tour && e.key === "ArrowRight") tourMove(1);
     if (state.tour && e.key === "ArrowLeft") tourMove(-1);
-    if (!state.tour && ["1", "2", "3", "4"].includes(e.key) && !e.metaKey && !e.ctrlKey) applyView(["2d", "3d", "game", "system"][+e.key - 1]);
+    if (!state.tour && ["1", "2", "3", "4"].includes(e.key) && !e.metaKey && !e.ctrlKey) applyView(["map", "3d", "game", "system"][+e.key - 1]);
   });
   addEventListener("resize", () => { if(state.tour) return sizeTourMap(); graph.width(innerWidth).height(innerHeight); bloom.setSize(innerWidth, innerHeight); });
 
