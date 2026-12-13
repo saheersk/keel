@@ -202,6 +202,18 @@ export function frameworks({
   };
   // the function a middleware stands for: `(req, res, next) => Auth.verifyToken(req, res, next)` -> Auth.verifyToken,
   // `(req, res, next) => requireRole(['ADMIN'])(req, res, next)` -> requireRole
+  function expandMiddleware(p, x, depth = 0) {
+    if (depth > 6) return [];
+    if (ts.isSpreadElement(x)) return expandMiddleware(p,x.expression,depth+1);
+    if (ts.isArrayLiteralExpression(x)) return x.elements.flatMap(el=>expandMiddleware(p,el,depth+1));
+    if (ts.isIdentifier(x)) {
+      const [module, member] = p.refs.get(x.text) || [p,x.text];
+      const local = module.consts.get(module.alias.get(member) || member);
+      if (local && local !== x && (ts.isIdentifier(local) || ts.isArrayLiteralExpression(local))) return expandMiddleware(module,local,depth+1);
+    }
+    const name = guardCallee(x);
+    return [{name:text(x), id:resolve(p,name)}];
+  }
   function guardCallee(x) {
     let body = x;
     if (ts.isArrowFunction(x) || ts.isFunctionExpression(x)) {
@@ -356,7 +368,7 @@ export function frameworks({
       .filter((g) => g.router === router && g.n.pos < n.pos && url.startsWith(g.prefix))
       .flatMap((g) => g.mw);
     const chain = [...guards, ...current.mw]
-      .map((x) => ({ name: text(x), id: resolve(p, guardCallee(x)) }))
+      .flatMap(x => expandMiddleware(p, x))
       .concat(mw);
     const parents = mounts.filter((m) => m.child === router);
     if (parents.length) {
