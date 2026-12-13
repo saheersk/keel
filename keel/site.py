@@ -11,7 +11,7 @@ import webbrowser
 from pathlib import Path
 
 VIEWER = Path(__file__).resolve().parent.parent / "viewer"
-VIEWER_FILES = ("index.html", "app.js", "system.js", "vendor.js")
+VIEWER_FILES = ("index.html", "app.js", "system.js", "failures.js", "vendor.js")
 
 
 def write(g: dict, out: Path) -> None:
