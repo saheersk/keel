@@ -8,7 +8,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import brief, cache, config, coverage, diff, findings, git, graph, identity
+from . import brief, cache, config, coverage, diff, findings, git, graph, identity, team
 from .analyzers import analyze_tree, combine
 
 # keel watch keeps parsed files in memory and re-analyzes on every save: writing each working-tree
@@ -58,7 +58,16 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
                 raise RuntimeError("Use a shared ref or name=ref,name=ref.") from exc
             if set(refs) != {x.name for x in roots} or not all(refs.values()):
                 raise RuntimeError("Specify exactly one git ref per repo directory.")
-        return combine({x.name: analyze_ref(x, refs.get(x.name, ref), True) for x in roots}, {k: v.name for k, v in services.items()})
+        parts = {x.name: analyze_ref(x, refs.get(x.name, ref), True) for x in roots}
+        hosts = {k: v.name for k, v in services.items()}
+        keys = [(name, part.get("_cacheKey")) for name, part in parts.items()]
+        cache_id = hashlib.sha256(repr((keys, hosts)).encode()).hexdigest() if all(key for _, key in keys) else None
+        combined = cache.get(cache_id)
+        if combined is None:
+            combined = combine(parts, hosts)
+            cache.put(cache_id, combined)
+        combined["_cacheKey"] = cache_id
+        return combined
 
     cur = snapshot(head)
     change = None
@@ -116,6 +125,16 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
             "capacity": cfg.get("capacity", {}),
         },
     }
+    called = {e["target"] for e in edges if e["kind"] == "http" and e.get("change") != "removed" and not nodes.get(e["source"], {}).get("servers")}
+    endpoints = [n for n in nodes.values() if n["kind"] == "endpoint" and n.get("change") != "removed"]
+    g["mapping"] = dict(
+        total=len(endpoints),
+        linked=sum(n["id"] in called for n in endpoints),
+        ambiguous=[n["id"] for n in nodes.values() if n.get("candidates")],
+        missing=[n["id"] for n in nodes.values() if n["kind"] == "missing_endpoint" and not n.get("candidates")],
+        inferred=[n["id"] for n in endpoints if n["method"] == "ANY" and n["id"] in called],
+    )
+    team.reconcile(g, repo)
     g["brief"] = brief.build(g)
     return g
 
