@@ -14,6 +14,25 @@ def guard_name(g: str) -> str:
     return g.split("(")[0].split(".")[-1].strip()
 
 
+# Express middleware that only counts as sign-in when nothing in keel.json says otherwise. The whole name must
+# look like an auth check: app-wide logging, body parsing, CORS, cookies and passport setup never do.
+EXPRESS_AUTH = re.compile(
+    r"^(?:\w*auth\w*|verify\w*(?:token|jwt|user|session|login)\w*|\w*jwt\w*|\w*bearer\w*|ensure\w*(?:auth|login|logged|user|session)\w*|"
+    r"require\w*(?:auth|login|user|session|sign)\w*|is_?(?:logged_?in|authenticated|auth\w*)|protect\w*|check_?(?:token|auth|jwt|user)\w*|validate_?(?:token|jwt|session))$",
+    re.I,
+)
+NOT_AUTH = re.compile(r"^(?:require|session|initialize|cookie\w*|cors|helmet|morgan|json|urlencoded|text|raw|static|compression|logger|bodyParser|rateLimit\w*|limiter|csrf\w*|multer|upload\w*)$", re.I)
+
+
+def express_auth_guard(g: str) -> bool:
+    name = guard_name(g)
+    if not name or NOT_AUTH.match(name) or re.search(r"optional|maybe|public|passport\.(?:initialize|session)", g, re.I):
+        return False
+    if name == "authenticate" and "passport." in g and re.search(r"['\"]anonymous['\"]", g):
+        return False
+    return bool(EXPRESS_AUTH.match(name))
+
+
 def access(n, auth, implicit):
     guards = n.get("guards", [])
     names = auth.get("roleMiddleware", ["requireRole", "checkRole", "hasPermission", "require_admin"])
@@ -30,9 +49,14 @@ def access(n, auth, implicit):
 def flow_checks(n, nodes, out, flow, writes, cfg, custom, make):
     result = []
 
-    def note(rule, level, title, detail, fix):
-        if not any(f["rule"] == rule for f in result):
-            result.append(make(rule, rule.split(".")[0], level, n, title, title + ". Review this request path.", detail, fix))
+    def note(rule, level, title, detail, fix, cause=None):
+        """cause: the unit where the problem lives. Endpoints that share it are grouped into one finding later."""
+        # one finding per cause: a harmless helper must not hide a dangerous one on the same endpoint
+        if not any(f["rule"] == rule and f.get("cause") == cause for f in result):
+            f = make(rule, rule.split(".")[0], level, n, title, title + ". Review this request path.", detail, fix)
+            if cause:
+                f["cause"] = cause
+            result.append(f)
 
     if n["access"] == "Signed in" and (writes or n["method"] == "DELETE"):
         note("security.write-without-role", "medium", "A signed-in user may be able to change data", "No role middleware detected.", "Check permissions before making this change.")
@@ -52,6 +76,7 @@ def flow_checks(n, nodes, out, flow, writes, cfg, custom, make):
                     "This query may use the wrong customer's database",
                     f"{unit['name']} uses {src} at line {e['line']}.",
                     "Pass the request-scoped connection through the call chain.",
+                    cause=x,
                 )
                 break
         if tenancy.get("checkOwner") and re.search(r":\w+|\{\w+\}", n["path"]) and _unscoped_lookup(strip_comments(code, unit.get("lang")), tenancy):
@@ -61,9 +86,10 @@ def flow_checks(n, nodes, out, flow, writes, cfg, custom, make):
                 "Check that the caller owns this record",
                 f"ID lookup in {unit['name']} without an obvious ownership filter.",
                 "Verify ownership or scope the lookup to the caller.",
+                cause=x,
             )
-        if any(e.get("connection") for e in out[x]) and re.search(r"\.(find|aggregate)\(", code) and not re.search(r"\.limit\(|\$limit|limit\s*=", code):
-            note("performance.unbounded-list", "medium", "A request could read the entire collection", unit["name"], "Set a page size and return a cursor.")
+        if any(e.get("connection") for e in out[x]) and _unbounded(strip_comments(code, unit.get("lang")), tenancy):
+            note("performance.unbounded-list", "medium", "A request could read the entire collection", unit["name"], "Set a page size and return a cursor.", cause=x)
     for rule in custom:
         missing = set(rule.get("mustAlsoWrite", [])) - set(writes)
         if missing and rule.get("id") and set(rule.get("whenWrites", [])).intersection(writes):
@@ -83,6 +109,25 @@ def flow_checks(n, nodes, out, flow, writes, cfg, custom, make):
 
 
 OWNER_FIELDS = r"owner\w*|user_?id|account_?id|tenant_?id|org\w*_?id|company_?id|created_?by|customer_?id|member_?id"
+
+
+KEYED = r"_id|id|user_?id|owner\w*|account_?id|email|phone|slug|code|token"
+
+
+def _unbounded(code: str, tenancy: dict) -> bool:
+    """A list read whose result goes back to the caller, with no page size and no filter on a narrow key.
+    `.find(x => ...)` on arrays, single-user lookups and helpers that only use the result inside are not flagged."""
+    if re.search(r"\.limit\(|\$limit|limit\s*[:=]|\.paginate\(|\.cursor\(|\.stream\(", code):
+        return False
+    keyed = "|".join(map(re.escape, tenancy["narrowKeys"])) if tenancy.get("narrowKeys") else KEYED
+    for m in re.finditer(r"(?:return\s+(?:await\s+)?|res\.(?:json|send)\(\s*(?:await\s+)?|=\s*(?:await\s+)?)[\w.]+\.(find|aggregate)\(\s*(\{[^)]*?\}|\[[\s\S]*?\]|\))", code):
+        filt = m.group(2)
+        if re.search(rf"[{{,]\s*['\"]?(?:{keyed})['\"]?\s*[:,}}]", filt, re.I):
+            continue
+        if m.group(0).lstrip().startswith("=") and not re.search(r"return\s+\w+\s*;?\s*$|res\.(?:json|send)\(", code, re.M):
+            continue  # read into a variable that never goes back to the caller
+        return True
+    return False
 
 
 def strip_comments(code: str, lang: str | None = None) -> str:
@@ -128,9 +173,9 @@ def python_checks(n, fn, offset, make):
             continue
         name = ast.unparse(c.func)
 
-        def note(rule, level, title, fix, c=c, name=name):
+        def note(rule, level, title, fix, c=c, name=name, confidence=None):
             line = c.lineno + offset
-            f = make(rule, rule.split(".")[0], level, n, title, title + ".", f"{name} at line {line}.", fix, line=line)
+            f = make(rule, rule.split(".")[0], level, n, title, title + ".", f"{name} at line {line}.", fix, line=line, extra={"confidence": confidence} if confidence else None)
             f["id"] += ":" + str(line) + ":" + str(c.col_offset)
             res.append(f)
 
@@ -148,7 +193,7 @@ def python_checks(n, fn, offset, make):
                 note("reliability.no-timeout", "medium", "An outside service could keep the request waiting", "Set a deadline on the request or client.")
             url = next((k.value for k in c.keywords if k.arg == "url"), next(iter(c.args[1:] if name.endswith(".request") else c.args), None))
             if n["kind"] == "handler" and from_args(fn, url) and not name.endswith(".create"):
-                note("security.ssrf", "high", "A caller may control the destination of a server request", "Restrict destinations to approved services and validate redirects.")
+                note("security.ssrf", "high", "A caller may control the destination of a server request", "Restrict destinations to approved services and validate redirects.", confidence="exact")
     return res
 
 
@@ -203,6 +248,8 @@ def _nosql(code: str):
     for m in re.finditer(r"\.(?:find\w*|updateOne|updateMany|deleteOne|deleteMany|countDocuments)\(\s*(?:\{\s*\w+\s*:\s*)?([\w.]+)", code):
         arg = m.group(1)
         safe = re.search(SAFE_INPUT, code)
+        if re.match(r"req(?:uest)?\.params", arg):
+            continue  # route parameters are always strings: no $ operators
         if re.match(REQ, arg):
             return ("low" if safe else "high", m.group(0), m.start())
         name = arg.split(".")[0]
@@ -217,48 +264,103 @@ def _nosql(code: str):
     return None
 
 
+TAINT_RULES = {
+    "nosql": ("security.nosql-operator-injection", "high", "Request data can change this database query",
+              "A value sent by the caller goes straight into a database filter. Someone can send an operator such as {\"$ne\": null} instead of a plain value and read or change records that are not theirs.",
+              "Cast each field (String(x), ObjectId(x)) or validate the input with a schema before building the filter."),
+    "sql": ("security.sql-injection", "high", "Request data is pasted into a SQL query",
+            "Text from the caller is placed straight into a database command. Someone can end the text early and add their own SQL, for example to log in as anyone or read every table.",
+            "Use bound parameters (replacements or bind with ? or :name), never string building."),
+    "regex": ("security.regex-injection", "medium", "Search text from the caller runs as a pattern",
+              "Text sent by the caller is used as a search pattern. A crafted pattern can match things it should not, or make the server spin for seconds on one request.",
+              "Escape the text (escapeRegExp) and cap its length."),
+    "ssrf": ("security.ssrf", "high", "A caller may control where the server sends a request",
+             "The server fetches an address that comes from the caller. Someone can point it at internal systems (cloud metadata, admin panels) and read the answers.",
+             "Allow only approved hosts, and do not follow redirects to other hosts."),
+    "eval": ("security.eval", "high", "Text from the caller runs as code",
+             "The server runs text it received as a program. A caller can make the server do anything at all.",
+             "Replace with JSON.parse or an explicit lookup table."),
+    "shell": ("security.shell", "high", "Text from the caller reaches a shell command",
+              "Part of a command-line instruction comes from the caller, so they could run their own commands on the server.",
+              "Pass an argument list to execFile/spawn without a shell, and validate the input."),
+    "path": ("security.path-traversal", "high", "A caller may choose which file the server reads or writes",
+             "A file path comes from the caller. With ../ in it, they can reach files outside the folder you meant, such as configuration with passwords.",
+             "Take only a file name (path.basename), join it to a fixed folder, and check the result stays inside it."),
+    "mass": ("security.mass-assignment", "medium", "The whole request body is saved as a record",
+             "Every field the caller sends is written to the database, including fields they should not set, such as role, balance or ownerId.",
+             "Pick the allowed fields explicitly (or validate with a schema) before saving."),
+}
+
+
+def _taint_findings(n, make):
+    """Findings from the request-data tracer (taint.mjs): the value is traced from the request (exact)
+    or from a parameter whose name says it carries a payload (likely)."""
+    res, seen = [], set()
+    for t in n.get("taint") or []:
+        if t["kind"] not in TAINT_RULES or (t["kind"], t["line"]) in seen:
+            continue
+        seen.add((t["kind"], t["line"]))
+        rule, level, title, plain, fix = TAINT_RULES[t["kind"]]
+        exact = t.get("exact")
+        steps = [t["src"] + (("." + t["field"]) if t.get("field") and not t["path"] else ""), *t["path"]]
+        detail = f"`{t['expr']}` at line {t['line']}. Value path: " + " → ".join(dict.fromkeys(steps)) + "."
+        if not exact:
+            level = "medium" if level == "high" else "low"
+            detail += " The value comes from a parameter named like request data; no caller was traced."
+        f = make(rule, rule.split(".")[0], level, n, title, plain, detail, fix, line=t["line"], extra={"confidence": "exact" if exact else "likely", "path": steps})
+        f["id"] += ":" + str(t["line"])
+        res.append(f)
+    return res
+
+
 def js_checks(n, code, make, in_flow=False, ctx=None):
     """Rules over one JS/TS unit. in_flow: the unit runs while serving a request (reached from an endpoint)."""
     ctx = ctx or {}
-    res = []
     base = n.get("codeStart") or n["line"]
     clean = strip_comments(code)
     at = lambda i: base + clean.count("\n", 0, i)  # noqa: E731
+    res = _taint_findings(n, make)
+    traced = {f["rule"] for f in res}
     for rule, level, pattern, title, fix in JS_CHECKS:
         m = re.search(pattern, clean)
-        if m:
-            expr = " ".join(m.group(0).split())[:80]
-            res.append(make(rule, rule.split(".")[0], level, n, title, title + ".", f"`{expr}` at line {at(m.start())}.", fix, line=at(m.start())))
-    hit = _nosql(clean)
-    if hit:
-        level, expr, i = hit
-        detail = f"`{' '.join(expr.split())}` at line {at(i)}" + (". Request data reaches this filter." if level == "high" else ". Check where this filter comes from; a request value here can carry $ operators.")
-        res.append(make("security.nosql-operator-injection", "security", level, n, "Unvalidated input may change the query", "Unvalidated input may change the query.", detail, "Validate each field and build a typed filter.", line=at(i)))
-    for m in re.finditer(r"\beval\s*\(|\bnew\s+Function\s*\(|\bset(?:Timeout|Interval)\s*\(\s*['\"`]", clean):
-        arg = _args(clean, clean.index("(", m.start()))
-        risky = re.search(REQ + r"|\b(?:body|payload|message|data|input|params)\b", arg)
+        if not m or rule in traced:
+            continue
+        extra = None
+        if rule == "security.regex-injection":  # a pattern built from some variable: where it comes from is unknown
+            level, extra = "low", {"confidence": "name-only"}
+        expr = " ".join(m.group(0).split())[:80]
+        res.append(make(rule, rule.split(".")[0], level, n, title, title + ".", f"`{expr}` at line {at(m.start())}.", fix, line=at(m.start()), extra=extra))
+    hit = None if "security.nosql-operator-injection" in traced else _nosql(clean)
+    if hit:  # matched by the variable's name only: the tracer did not see request data reach it
+        _, expr, i = hit
         res.append(
             make(
-                "security.eval", "security", "high" if risky or in_flow else "medium", n,
-                f"`{n['name']}` runs text as code",
-                "This code takes a piece of text and runs it as a program. If that text can ever come from a user, they can make the server do anything at all.",
-                f"`{' '.join(m.group(0).split())}{arg[:50]})` at line {at(m.start())}.",
-                "Replace with JSON.parse or an explicit lookup table.", line=at(m.start()),
+                "security.nosql-operator-injection", "security", "low", n, "Check where this query filter comes from",
+                "A database filter is built from a variable named like request data. keel could not trace it to the request, so it may be safe.",
+                f"`{' '.join(expr.split())}` at line {at(i)}. Matched by name only.",
+                "If any part comes from the request, cast or validate it first.", line=at(i), extra={"confidence": "name-only"},
             )
         )
-        break
+    if "security.eval" not in traced:
+        m = re.search(r"\beval\s*\(|\bnew\s+Function\s*\(|\bset(?:Timeout|Interval)\s*\(\s*['\"`]", clean)
+        if m:
+            arg = _args(clean, clean.index("(", m.start()))
+            res.append(
+                make(
+                    "security.eval", "security", "medium", n, f"`{n['name']}` runs text as code",
+                    "This code takes a piece of text and runs it as a program. If that text can ever come from a user, they can make the server do anything at all.",
+                    f"`{' '.join(m.group(0).split())}{arg[:50]})` at line {at(m.start())}. No request data was traced to it.",
+                    "Replace with JSON.parse or an explicit lookup table.", line=at(m.start()), extra={"confidence": "likely"},
+                )
+            )
     if in_flow:
         for m in HTTP_CALL.finditer(clean):
             if re.search(r"[\w$]\.$", clean[max(0, m.start() - 1) : m.start()]) and not m.group(1).startswith(("axios", "http")):
                 continue  # this.fetch(...), store.fetch(...): not the network call
             arg = _args(clean, m.end() - 1)
-            first = re.split(r",(?![^({\[]*[)}\]])", arg, maxsplit=1)[0]
-            if re.search(REQ, first) or re.search(r"\b(?:body|payload|data|params|query)\.\w*(?:url|uri|link|callback|webhook|endpoint|host)\w*", first, re.I):
-                res.append(make("security.ssrf", "security", "high", n, "A caller may control the destination of a server request", "A caller may control the destination of a server request.", f"`{m.group(1)}({first.strip()[:60]})` at line {at(m.start())}.", "Restrict destinations to approved services and validate redirects.", line=at(m.start())))
             if not re.search(r"\btimeout\b|\bsignal\s*:", arg) and not ctx.get("defaultTimeout"):
-                f = make("reliability.no-timeout", "reliability", "medium", n, "An outside service could keep the request waiting", "An outside service could keep the request waiting.", f"`{m.group(1)}(...)` with no timeout at line {at(m.start())}.", "Set a timeout on the call, or a default on the client (axios.create({ timeout })).", line=at(m.start()))
-                if not any(x["rule"] == "reliability.no-timeout" for x in res):
-                    res.append(f)
+                res.append(make("reliability.no-timeout", "reliability", "medium", n, "An outside service could keep the request waiting", "An outside service could keep the request waiting.", f"`{m.group(1)}(...)` with no timeout at line {at(m.start())}.", "Set a timeout on the call, or a default on the client (axios.create({ timeout })).", line=at(m.start())))
+                break
     for fl in n.get("floating") or []:
         if not isinstance(fl, dict):
             fl = {"line": n["line"], "call": "an async method"}

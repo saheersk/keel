@@ -1,6 +1,7 @@
 // Resolve framework conventions on the existing TS syntax trees. Never import target modules.
 import path from "node:path";
 import fs from "node:fs";
+import { taint } from "./taint.mjs";
 
 export function frameworks({
   ts,
@@ -344,6 +345,7 @@ export function frameworks({
         routes.push({ p, n, router, path: first.text, method: HTTP_VERBS[verb], target: handler(p, args.pop(), HTTP_VERBS[verb] + " " + first.text), mw: args });
     });
   }
+  const epByHandler = new Map();
   function emit(r, current, url, mw, seen = new Set()) {
     if (seen.has(current.router)) return;
     const { p, n, router } = current;
@@ -359,6 +361,14 @@ export function frameworks({
       return;
     }
     const name = r.method + " " + url;
+    // the same handler with the same middleware mounted under another prefix (/api/meta and /meta):
+    // one endpoint with an "also mounted at" list, so its findings and counts are not repeated per path
+    const guardKey = chain.map((x) => x.name).join("|");
+    const twin = r.target && epByHandler.get(r.method + " " + r.target + " " + guardKey);
+    if (twin && twin.path !== url) {
+      if (!(twin.alsoAt ||= []).includes(url)) twin.alsoAt.push(url);
+      return;
+    }
     if (!r.target) {
       const last = r.n.arguments.at(-1);
       r.target = add("ts:" + key(r.p, text(last)), text(last), "handler", r.p, last, { unresolved: true });
@@ -370,7 +380,10 @@ export function frameworks({
       framework: "express",
       guards: chain.map((x) => x.name),
     });
-    if (r.target) byId.get(r.target).kind = "handler";
+    if (r.target) {
+      byId.get(r.target).kind = "handler";
+      if (!epByHandler.has(r.method + " " + r.target + " " + guardKey)) epByHandler.set(r.method + " " + r.target + " " + guardKey, byId.get(id));
+    }
     link(id, r.target, "handles", r.n);
     for (const g of chain) link(id, g.id, "depends", r.n);
   }
@@ -532,7 +545,19 @@ export function frameworks({
           const cv = constValue(p, arg);
           if (cv && !ts.isObjectLiteralExpression(cv[1])) [argFile, arg] = cv;
         }
+        // `${ApiUrls.X}/${id}` or ApiUrls.X + '/a': put the registry value in front
+        let head = null;
+        if (ts.isTemplateExpression(arg) && arg.head.text === "") head = arg.templateSpans[0].expression;
+        else if (ts.isBinaryExpression(arg) && arg.operatorToken.kind === ts.SyntaxKind.PlusToken && !ts.isStringLiteral(arg.left)) head = arg.left;
+        const headValue = head && (ts.isPropertyAccessExpression(head) || ts.isIdentifier(head)) ? constValue(p, head) : null;
         let url = pathOfArg(arg, new Map());
+        if (headValue && !ts.isObjectLiteralExpression(headValue[1])) {
+          const inner = pathOfArg(headValue[1], new Map());
+          if (inner !== null && url) {
+            url = inner + url.replace(/^\{\}/, "");
+            [argFile, arg] = headValue;
+          }
+        }
         if (!url) return;
         let base = text(arg).match(/^\x60\$\{([^}]+)\}/)?.[1];
         // `const domain = environment.apiDomain` in the registry file: follow the alias
@@ -557,6 +582,26 @@ export function frameworks({
         httpCalls.push({ source: t.id, path: url, service, method: verb, line: line(n), server });
       });
     }
+  }
+  // request data -> dangerous use, per function and across resolved calls
+  const fnUnits = [];
+  for (const p of parsed)
+    for (const t of p.tops) {
+      const node = t.node?.parameters ? t.node : t.node?.initializer?.parameters ? t.node.initializer : null;
+      if (node) fnUnits.push({ id: t.id, node, p, owner: t.name.split(".")[0], handler: byId.get(t.id)?.kind === "handler" });
+    }
+  const flows = taint({
+    ts,
+    units: fnUnits,
+    line,
+    resolveCall: (u, n) => {
+      const id = resolve(u.p, text(n.expression), u.owner);
+      return id && id !== u.id ? id : null;
+    },
+  });
+  for (const [id, hits] of flows) {
+    const item = byId.get(id);
+    if (item && hits.length) item.taint = hits.slice(0, 20);
   }
   const servers = parsed
     .filter(

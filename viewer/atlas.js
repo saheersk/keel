@@ -25,6 +25,7 @@
     if ((SEVR[f.severity] || 0) > (worstOf.get(f.node) || 0)) worstOf.set(f.node, SEVR[f.severity] || 0);
   }
   const changed = new Set(G.diff?.changed || []);
+  const impacted = new Set(G.diff?.impacted || []);  // not changed, but runs changed code (callers, screens, tests)
   const out = new Map(), inc = new Map();
   for (const e of G.edges) {
     if (!units.has(e.source) || !units.has(e.target) || e.source === e.target) continue;
@@ -76,18 +77,18 @@
   }
   const short = (s) => (s.length > 18 ? s.slice(0, 17) + "…" : s);
   function total(g, home) {
-    g.count = 0; g.floors = [0, 0, 0, 0, 0, 0]; g.issues = 0; g.worst = 0; g.changed = 0; g.eps = 0; g.untested = 0;
+    g.count = 0; g.floors = [0, 0, 0, 0, 0, 0]; g.issues = 0; g.worst = 0; g.changed = 0; g.impacted = 0; g.eps = 0; g.untested = 0;
     for (const k of g.kids) {
       k.depth = (g.depth || 0) + 1;
       total(k, home);
-      g.count += k.count; g.issues += k.issues; g.changed += k.changed; g.eps += k.eps; g.untested += k.untested; g.worst = Math.max(g.worst, k.worst);
+      g.count += k.count; g.issues += k.issues; g.changed += k.changed; g.impacted += k.impacted; g.eps += k.eps; g.untested += k.untested; g.worst = Math.max(g.worst, k.worst);
       k.floors.forEach((c, i) => (g.floors[i] += c));
     }
     for (const u of g.units) {
       home.set(u.id, g);
       g.count++; g.floors[floorOf(u)]++;
       g.issues += issuesOf.get(u.id) || 0; g.worst = Math.max(g.worst, worstOf.get(u.id) || 0);
-      if (changed.has(u.id)) g.changed++;
+      if (changed.has(u.id)) g.changed++; else if (impacted.has(u.id)) g.impacted++;
       if (u.kind === "endpoint") { g.eps++; if (!u.tests) g.untested++; }
     }
     g.floor = g.kind === "tests" ? 5 : g.floors.slice(0, 5).indexOf(Math.max(...g.floors.slice(0, 5)));
@@ -264,7 +265,7 @@
   // ------------------------------------------------------------ state, camera, drawing
   const S = {
     lens: localStorage.getItem("keel.mapLens") || "folders", tests: false, stack: [], view: null, L: null,
-    cam: { x: 0, y: 0, k: 1 }, anim: null, alpha: 1, hover: null, pulse: null, dirty: true, mounted: false,
+    cam: { x: 0, y: 0, k: 1 }, anim: null, alpha: 1, hover: null, pulse: null, dirty: true, mounted: false, pr: !!G.diff,
   };
   let cv, ctx, wrap, dpr = 1;
   const vw = () => cv.clientWidth, vh = () => cv.clientHeight;
@@ -275,6 +276,7 @@
 
   function open(view, { from } = {}) {
     S.view = view; S.L = level(view);
+    syncHistory();
     const fit = fitCam(S.L.box);
     if (from) { S.cam = { ...from }; animate(fit, 320); } else S.cam = fit;
     S.alpha = 0; S.fade = performance.now();
@@ -289,7 +291,8 @@
     animate(target, 300, () => { S.stack.push(S.view); open(next); });
   }
   function up(to) {
-    if (!S.stack.length || S.anim) return;
+    if (!S.stack.length) return;
+    S.anim = null;  // going back always wins over a zoom still in progress
     const from = S.view;
     const prev = to === undefined ? S.stack.pop() : S.stack.splice(to)[0];
     S.view = prev; S.L = level(prev);
@@ -304,6 +307,10 @@
       S.cam = { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e, k: from.k * (to.k / from.k) ** e };
       if (p >= 1) { S.anim = null; done?.(); }
     } };
+    // when the page gets no animation frames (a background tab), still land on the target, so later
+    // clicks are not ignored behind an animation that never ends
+    const mine = S.anim;
+    setTimeout(() => { if (S.anim === mine) { S.anim = null; S.cam = { ...to }; done?.(); draw(); } }, ms + 120);
     draw();
   }
 
@@ -388,12 +395,17 @@
       const isHi = hi === it, focus = S.view.flow && it.u?.id === S.view.flow;
       const pulse = S.pulse && it.u?.id === S.pulse.id ? Math.max(0, 1 - (performance.now() - S.pulse.t) / 1600) : 0;
       const sev = it.g ? it.g.worst : worstOf.get(it.u.id) || 0;
+      // PR view: changed parts in amber, parts that run changed code outlined, the rest faded
+      const ch = it.g ? it.g.changed : changed.has(it.u.id) ? 1 : 0, im = it.g ? it.g.impacted : impacted.has(it.u.id) ? 1 : 0;
+      const prFade = S.pr && !ch && !im;
+      ctx.globalAlpha = S.alpha * (prFade ? .25 : 1);
       rr(x, y, bw, bh, 7 * k);
       ctx.fillStyle = focus ? "rgba(125,255,168,.16)" : isHi ? "rgba(125,255,168,.10)" : "rgba(10,20,17,.92)";
       ctx.fill();
       ctx.lineWidth = focus || isHi ? 2 : 1;
       ctx.strokeStyle = pulse ? `rgba(125,255,168,${.4 + pulse * .6})` : focus ? "#7dffa8" : (FC[it.floor] + (isHi ? "ff" : "66"));
       ctx.stroke();
+      if (S.pr && (ch || im)) { rr(x, y, bw, bh, 7 * k); ctx.lineWidth = ch ? 2.5 : 1.5; ctx.strokeStyle = ch ? "#ffc23d" : "rgba(255,194,61,.5)"; ctx.setLineDash(ch ? [] : [5, 4]); ctx.stroke(); ctx.setLineDash([]); }
       if (pulse) { rr(x - 6 * pulse * k, y - 6 * pulse * k, bw + 12 * pulse * k, bh + 12 * pulse * k, 9 * k); ctx.strokeStyle = `rgba(125,255,168,${pulse * .5})`; ctx.stroke(); }
       if (sev >= 2) { ctx.fillStyle = SEV[sev]; ctx.fillRect(x, y + 6 * k, 3 * k, bh - 12 * k); }
       if (bw < 26) continue;
@@ -401,7 +413,7 @@
         const g = it.g;
         const icon = g.kind === "file" ? "▤ " : g.kind === "range" ? "⋯ " : g.kind === "data" ? "⛁ " : g.kind === "outside" ? "↗ " : "▸ ";
         text(icon + g.name, x + 12 * k, y + 25 * k, 15 * k, "#e4f3ea", 600, bw - 24 * k);
-        const parts = [`${fmt(g.count)} units`, g.eps ? `${fmt(g.eps)} API` : "", g.issues ? `${fmt(g.issues)} issues` : "", g.changed ? `Δ ${g.changed}` : ""].filter(Boolean);
+        const parts = [`${fmt(g.count)} units`, g.eps ? `${fmt(g.eps)} API` : "", g.issues ? `${fmt(g.issues)} issues` : "", g.changed ? `Δ ${g.changed} changed` : "", S.pr && g.impacted ? `${g.impacted} affected` : ""].filter(Boolean);
         text(parts.join(" · "), x + 12 * k, y + 46 * k, 12.5 * k, "#8aa89a", 400, bw - 24 * k);
         // floor mix: what this part of the code is made of
         let fx = x + 12 * k; const fw = bw - 24 * k, fy = y + bh - 14 * k;
@@ -417,7 +429,8 @@
         text(u.kind === "endpoint" ? u.path || u.name : u.name, x + 12 * k, y + 40 * k, 13.5 * k, "#e4f3ea", 500, bw - 24 * k);
         const n = issuesOf.get(u.id);
         if (n) text(`⚠ ${n}`, x + bw - 42 * k, y + bh - 8 * k, 11 * k, SEV[sev] || "#9fb8ad", 600);
-        if (changed.has(u.id)) text("Δ", x + bw - 56 * k, y + 20 * k, 11 * k, "#ffc23d", 700);
+        if (changed.has(u.id)) text(`Δ ${u.change || "changed"}`, x + bw - 92 * k, y + 20 * k, 10.5 * k, "#ffc23d", 700);
+        else if (S.pr && impacted.has(u.id)) text("affected", x + bw - 78 * k, y + 20 * k, 10.5 * k, "rgba(255,194,61,.8)", 600);
         if (S.view.flow && it.step && bw > 60) text(it.step > 0 ? `step ${it.step}` : "calls this", x + bw - (it.step > 0 ? 62 : 78) * k, y + 20 * k, 10.5 * k, it.step > 0 ? "#7dffa8" : "#6f8d80", 600);
       }
     }
@@ -460,17 +473,50 @@
       return i === views.length - 1 ? `<b>${esc(label)}</b>` : `<a data-crumb="${i}">${esc(label)}</a>`;
     }).join(" <span>›</span> ");
   }
+  // one + or − press: zoom about the middle; past the edge of this level it goes in or out a level
+  function step(dir) {
+    if (S.anim) return;
+    const fit = fitCam(S.L.box);
+    if (dir < 0 && S.cam.k <= fit.k * 1.02) { if (S.stack.length) up(); return; }
+    let to = null;
+    if (dir > 0) {
+      // aim at the box under the middle of the view, or the nearest one, so repeated + keeps going deeper
+      const [cx, cy] = toWorld(vw() / 2, vh() / 2);
+      const it = hit(vw() / 2, vh() / 2) || S.L.items.filter((i) => !i.out).sort((a, b) => Math.hypot(a.x + a.w / 2 - cx, a.y + a.h / 2 - cy) - Math.hypot(b.x + b.w / 2 - cx, b.y + b.h / 2 - cy))[0];
+      if (it && !it.out && it.w * S.cam.k * 1.4 > vw() * .6) { if (it.g || (it.u && !S.view.flow)) { enter(it); return; } }
+      if (it) { const k = Math.min(12, S.cam.k * 1.4); to = { k, x: cx + (it.x + it.w / 2 - cx) * .5, y: cy + (it.y + it.h / 2 - cy) * .5 }; }
+    }
+    const k = dir > 0 ? Math.min(12, S.cam.k * 1.4) : Math.max(fit.k, S.cam.k / 1.4);
+    animate(to || { ...S.cam, k, x: dir < 0 && k === fit.k ? fit.x : S.cam.x, y: dir < 0 && k === fit.k ? fit.y : S.cam.y }, 200);
+  }
+  // one browser-history entry per level, so Back (button, Alt+←, trackpad swipe) goes up instead of leaving
+  function syncHistory() {
+    const depth = S.stack.length, cur = history.state?.keelMap;
+    if (cur === depth) return;
+    if (typeof cur === "number" && cur > depth) {  // went up with Esc or ← Back: rewind the history to match
+      if (!S.popping) { S.rewinding = true; history.go(depth - cur); }
+      return;
+    }
+    history.pushState({ ...(history.state || {}), keelMap: depth }, "", location.href);
+  }
+  addEventListener("popstate", (e) => {
+    if (S.rewinding) { S.rewinding = false; return; }
+    if (document.body.dataset.view !== "map" || !S.mounted) return;
+    const want = e.state?.keelMap ?? 0;
+    if (want < S.stack.length) { S.popping = true; up(want); S.popping = false; }
+  });
   function renderBar() {
     const n = S.L.items.length;
     $("#atlas-bar").innerHTML = `
-      <div class="crumbs">${crumbs()}</div>
+      <div class="crumbs">${S.stack.length ? `<button class="back" data-up title="go back up one level (Esc, Backspace or the browser Back)">← Back</button>` : ""}${crumbs()}</div>
       <div class="ctl">
         <span class="seg"><button data-lens="folders" class="${S.lens === "folders" ? "on" : ""}">Folders</button><button data-lens="api" class="${S.lens === "api" ? "on" : ""}">API</button></span>
         <label><input type="checkbox" id="atlas-tests" ${S.tests ? "checked" : ""}> tests</label>
+        ${G.diff ? `<button data-pr class="${S.pr ? "on" : ""}" title="highlight what this branch changes (${esc(G.diff.base)} → ${esc(G.diff.head)}) and what runs that code">Δ This PR · ${changed.size} changed · ${impacted.size} affected</button>` : ""}
         <button data-fit>Fit</button>
         <button data-3d title="show what is inside this level in 3D">3D of this ↗</button>
       </div>`;
-    $("#atlas-hint").textContent = `${n} boxes here · scroll to zoom · drag to move · click a box to go inside · Esc or ⌫ to go back`;
+    $("#atlas-hint").textContent = `${n} boxes here · scroll to zoom · drag to move · click a box to go inside · + and − to go in and out · Esc to go back`;
   }
 
   // the 3D and Game views show only what is inside the level you are on
@@ -524,21 +570,31 @@
       draw();
     }, { passive: false });
     $("#atlas-bar").addEventListener("click", (e) => {
+      if (e.target.closest("[data-up]")) { up(); return; }
       const c = e.target.closest("[data-crumb]");
       if (c) { up(+c.dataset.crumb); return; }
       const l = e.target.closest("[data-lens]");
       if (l && l.dataset.lens !== S.lens) { S.lens = l.dataset.lens; localStorage.setItem("keel.mapLens", S.lens); S.stack = []; open({ lens: S.lens, g: lens(S.lens).root }); return; }
+      if (e.target.closest("[data-pr]")) { S.pr = !S.pr; renderBar(); draw(); return; }
       if (e.target.closest("[data-fit]")) { animate(fitCam(S.L.box), 260); return; }
       if (e.target.closest("[data-3d]")) { syncScope(); window.keel?.applyView("3d"); }
     });
     $("#atlas-bar").addEventListener("change", (e) => {
       if (e.target.id === "atlas-tests") { S.tests = e.target.checked; cache.clear(); open(S.view); }
     });
+    $("#atlas-zoom").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-step]");
+      if (!b) return;
+      const d = b.dataset.step;
+      if (d === "fit") animate(fitCam(S.L.box), 260);
+      else if (d === "up") up();
+      else step(d === "in" ? 1 : -1);
+    });
     addEventListener("keydown", (e) => {
-      if (document.body.dataset.view !== "map" || e.target.matches("input, textarea, select")) return;
+      if (document.body.dataset.view !== "map" || e.target?.matches?.("input, textarea, select")) return;
       if (e.key === "Escape" || e.key === "Backspace") { e.preventDefault(); up(); }
-      else if (e.key === "+" || e.key === "=") { S.cam.k *= 1.25; draw(); }
-      else if (e.key === "-") { S.cam.k /= 1.25; draw(); }
+      else if (e.key === "+" || e.key === "=") step(1);
+      else if (e.key === "-") step(-1);
       else if (e.key === "0") animate(fitCam(S.L.box), 260);
     });
     addEventListener("resize", draw);
@@ -566,7 +622,8 @@
     if (!S.mounted) {
       S.mounted = true;
       wrap = $("#atlas");
-      wrap.innerHTML = `<div id="atlas-bar"></div><canvas id="atlas-cv"></canvas><div id="atlas-tip" hidden></div><div id="atlas-hint"></div>`;
+      wrap.innerHTML = `<div id="atlas-bar"></div><canvas id="atlas-cv"></canvas><div id="atlas-tip" hidden></div><div id="atlas-hint"></div>
+        <div id="atlas-zoom"><button data-step="in" title="zoom in · goes inside the box in the middle when it fills the view (+)">+</button><button data-step="out" title="zoom out · goes back up a level when the whole level is in view (−)">−</button><button data-step="fit" title="fit this level (0)">Fit</button><button data-step="up" title="go back up one level (Esc)">↑</button></div>`;
       cv = $("#atlas-cv"); ctx = cv.getContext("2d"); dpr = Math.min(2, devicePixelRatio || 1);
       bind();
       new ResizeObserver(draw).observe(cv);  // the details drawer opening or the window resizing
@@ -597,6 +654,14 @@
   }
   // open the i-th box of this level (keyboard and tests)
   const enterItem = (i) => { const it = S.L.items[i]; if (it) enter(it); };
-  window.keelAtlas = { mount, reveal, openPart, scopeIds, enterItem, up: () => up(), state: S };
+  // open one unit's own flow (what calls it, what it runs): used when an issue is clicked
+  function showFlow(id) {
+    if (!units.has(id)) return;
+    if (!S.mounted) mount();
+    if (S.view?.flow === id) { S.pulse = { id, t: performance.now() }; draw(); return; }
+    S.stack.push(S.view);
+    open({ lens: S.lens, flow: id });
+  }
+  window.keelAtlas = { mount, reveal, openPart, scopeIds, enterItem, showFlow, up: () => up(), state: S };
   if (document.body.dataset.view === "map") mount();
 })();
