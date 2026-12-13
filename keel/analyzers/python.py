@@ -373,7 +373,7 @@ def analyze(repo: Path) -> dict:
         (m.name, t.id): list(dependencies(*a.value.keywords))
         for m in modules.values()
         for a in m.tree.body
-        if isinstance(a, ast.Assign) and isinstance(a.value, ast.Call) and ast.unparse(a.value.func).split(".")[-1] in ("APIRouter", "FastAPI")
+        if isinstance(a, ast.Assign) and isinstance(a.value, ast.Call) and ast.unparse(a.value.func).split(".")[-1] in ("APIRouter", "FastAPI", "Flask", "Blueprint")
         for t in a.targets
         if isinstance(t, ast.Name)
     }
@@ -554,12 +554,13 @@ def _collect_defs(m: Module, models: dict[str, str]) -> None:
                     add(b, n.name)
         elif isinstance(n, ast.Assign) and isinstance(n.value, ast.Call):
             fn = n.value.func
-            if (isinstance(fn, ast.Name) and fn.id == "APIRouter") or (isinstance(fn, ast.Attribute) and fn.attr == "APIRouter"):
-                prefix = next((_str_const(k.value) for k in n.value.keywords if k.arg == "prefix"), "") or ""
+            fname = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
+            if fname in ("APIRouter", "Blueprint"):
+                prefix = next((_str_const(k.value) for k in n.value.keywords if k.arg in ("prefix", "url_prefix")), "") or ""
                 for t in n.targets:
                     if isinstance(t, ast.Name):
                         m.routers[t.id] = prefix
-            if (isinstance(fn, ast.Name) and fn.id == "FastAPI") or (isinstance(fn, ast.Attribute) and fn.attr == "FastAPI"):
+            if fname in ("FastAPI", "Flask"):
                 for t in n.targets:
                     if isinstance(t, ast.Name):
                         m.routers[t.id] = ""
@@ -631,13 +632,13 @@ def _analyze_body(f: Func, m: Module, modules, by_qual, models, unique_methods=N
         ):
             path = _str_const(d.args[0]) if d.args else ""
             f.routes.append((d.func.attr, path or "", d.func.value.id))
-        if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "api_route":
+        # FastAPI api_route, and Flask @app.route / @blueprint.route (GET unless methods= says otherwise)
+        if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr in ("api_route", "route") and isinstance(d.func.value, ast.Name):
             path = _str_const(d.args[0]) if d.args else ""
-            for k in d.keywords:
-                if k.arg == "methods" and isinstance(k.value, (ast.List, ast.Tuple)):
-                    for e in k.value.elts:
-                        if s := _str_const(e):
-                            f.routes.append((s.lower(), path or "", d.func.value.id if isinstance(d.func.value, ast.Name) else "app"))
+            path = re.sub(r"<(?:\w+:)?(\w+)>", r"{\1}", path or "")  # Flask <int:id> -> {id}
+            methods = [_str_const(e) for k in d.keywords if k.arg == "methods" and isinstance(k.value, (ast.List, ast.Tuple)) for e in k.value.elts]
+            for s in [x for x in methods if x] or (["GET"] if d.func.attr == "route" else []):
+                f.routes.append((s.lower(), path, d.func.value.id))
     # Depends(x) in parameters
     for default in [*fn.args.defaults, *fn.args.kw_defaults, *fn.decorator_list]:
         for n in ast.walk(default) if default else []:

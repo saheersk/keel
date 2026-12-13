@@ -20,6 +20,7 @@ const allowed = tracked && new Set(tracked), visited = new Set(), skippedFiles =
 // big files that look generated or minified (very long lines) are still skipped.
 const MAX_FILE_BYTES = config.limits?.maxFileBytes ?? 1_500_000;
 const LOOK_AT = 300_000;
+const ALWAYS_READ = new Set(config.limits?.alwaysRead || []);
 function looksMinified(p) {
   const text = fs.readFileSync(p, "utf8");
   const lines = text.split("\n");
@@ -43,6 +44,7 @@ const files = [];
     }
     else if (e.isFile() && EXT.includes(path.extname(p))) {
       const file = path.relative(repo,p);
+      if (ALWAYS_READ.has(file.split(path.sep).join("/")) && (!allowed || allowed.has(file))) { files.push(p); continue; }
       if (allowed && !path.relative(repo,real).startsWith("..") && !allowed.has(file)) continue;
       const reason = /\.(d|min)\.[jt]sx?$/.test(e.name) ? "generated" :
         /^(eslint|tailwind|vite|jest|webpack|vitest|postcss)\.config\.[mc]?[jt]s$/.test(e.name) ? "tool config" :
@@ -69,31 +71,73 @@ const appOf = (file) => {
 const skippedAbs = new Map(skippedFiles.map((x) => [path.join(repo, x.file), x.reason]));
 const skippedNodes = new Map();
 function skippedImport(fromFile, spec) {
-  if (!spec || !spec.startsWith(".")) return null;
-  const base = path.resolve(path.dirname(fromFile), spec);
-  const hit = [base, ...EXT.map((e) => base + e), ...EXT.map((e) => path.join(base, "index" + e))].find((c) => skippedAbs.has(c));
+  if (!spec) return null;
+  const hit = importBases(fromFile, spec).flatMap((base) => [base, ...EXT.map((e) => base + e), ...EXT.map((e) => path.join(base, "index" + e))]).find((c) => skippedAbs.has(c));
   if (!hit) return null;
   const file = rel(hit), id = "skipped:" + file;
   if (!skippedNodes.has(id)) {
     const reason = skippedAbs.get(hit);
     const node = { id, name: `${path.basename(file)} (not read: ${reason})`, kind: "function", lang: "ts", file, line: 1, group: file.split("/")[0], skipped: reason,
-      doc: `keel did not read this file (${reason}), so the flow stops here. Raise limits.maxFileBytes in keel.json to follow it.` };
+      doc: reason === "size limit"
+        ? `keel did not read this file (over the size limit), so the flow stops here. Raise limits.maxFileBytes in keel.json to follow it.`
+        : `keel did not read this file (it looks ${reason === "generated" ? "generated or minified" : reason}), so the flow stops here. Add it to limits.alwaysRead in keel.json to read it anyway.` };
     skippedNodes.set(id, node);
     nodes.push(node);
   }
   return id;
 }
+// tsconfig.json compilerOptions.baseUrl and paths (following "extends"), for imports like 'src/app/x' or '@core/x'
+const tsconfigs = new Map();
+function readJsonc(file) {
+  try {
+    const raw = fs.readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\/|(^|[^:"'])\/\/.*$/gm, "$1").replace(/,(\s*[}\]])/g, "$1");
+    return JSON.parse(raw);
+  } catch { return null; }
+}
+function compilerOptions(file, depth = 0) {
+  const json = depth < 5 && readJsonc(file);
+  if (!json) return {};
+  let parent = {};
+  if (typeof json.extends === "string" && json.extends.startsWith(".")) {
+    const ext = path.resolve(path.dirname(file), json.extends);
+    parent = compilerOptions(ext.endsWith(".json") ? ext : ext + ".json", depth + 1);
+  }
+  const own = json.compilerOptions || {};
+  const dir = path.dirname(file);
+  return {
+    baseUrl: own.baseUrl !== undefined ? path.resolve(dir, own.baseUrl) : parent.baseUrl,
+    paths: own.paths ? { base: own.baseUrl !== undefined ? path.resolve(dir, own.baseUrl) : dir, map: own.paths } : parent.paths,
+  };
+}
+function tsconfigFor(fromFile) {
+  let d = path.dirname(fromFile);
+  while (d.startsWith(repo)) {
+    if (tsconfigs.has(d)) return tsconfigs.get(d);
+    const f = path.join(d, "tsconfig.json");
+    if (fs.existsSync(f)) { const o = compilerOptions(f); tsconfigs.set(d, o); return o; }
+    if (d === repo) break;
+    d = path.dirname(d);
+  }
+  return {};
+}
+function importBases(fromFile, spec) {
+  if (spec.startsWith(".")) return [path.resolve(path.dirname(fromFile), spec)];
+  const out = [];
+  const o = tsconfigFor(fromFile);
+  for (const [pattern, targets] of Object.entries(o.paths?.map || {})) {
+    const star = pattern.indexOf("*");
+    const hit = star < 0 ? (spec === pattern ? "" : null) : spec.startsWith(pattern.slice(0, star)) && spec.endsWith(pattern.slice(star + 1)) ? spec.slice(star, spec.length - (pattern.length - star - 1)) : null;
+    if (hit !== null) for (const t of targets) out.push(path.resolve(o.paths.base, t.replace("*", hit)));
+  }
+  if (o.baseUrl) out.push(path.resolve(o.baseUrl, spec));
+  if (spec.startsWith("@/") || spec.startsWith("~/")) out.push(path.join(repo, appOf(fromFile), "src", spec.slice(2)));
+  return out;
+}
 function resolveImport(fromFile, spec) {
-  if (!spec.startsWith(".") && !spec.startsWith("@/") && !spec.startsWith("~/")) return null;
-  let base;
-  if (spec.startsWith(".")) base = path.resolve(path.dirname(fromFile), spec);
-  else {
-    const app = appOf(fromFile);
-    base = path.join(repo, app, "src", spec.slice(2));
-  }
-  for (const c of [base, ...EXT.map((e) => base + e), ...EXT.map((e) => path.join(base, "index" + e))]) {
-    if (fileDecls.has(c)) return c;
-  }
+  for (const base of importBases(fromFile, spec))
+    for (const c of [base, ...EXT.map((e) => base + e), ...EXT.map((e) => path.join(base, "index" + e))]) {
+      if (fileDecls.has(c)) return c;
+    }
   return null;
 }
 

@@ -307,6 +307,81 @@
       <p>What-if estimate only. Mapped calls are assumed required. Traffic uses relative caller counts. Recovery is your assumption about restored requests, not a measured fix. No live traffic or code changes.</p></section>`};
   }
 
+  // ---------------------------------------------------------------- what one part of the system does
+  function graphIndex() {
+    if (S.gi) return S.gi;
+    const G = window.KEEL, by = new Map(G.nodes.map((n) => [n.id, n])), into = new Map(), from = new Map();
+    for (const e of G.edges) {
+      (into.get(e.target) || into.set(e.target, []).get(e.target)).push(e);
+      (from.get(e.source) || from.set(e.source, []).get(e.source)).push(e);
+    }
+    const issues = new Map();
+    for (const f of G.findings || []) if (f.confidence !== "name-only") issues.set(f.node, (issues.get(f.node) || 0) + 1);
+    return (S.gi = { by, into, from, issues });
+  }
+  const item = (n, extra = "") => `<li><button data-unit="${esc(n.id)}">${esc(n.name)}</button>${extra ? `<span>${extra}</span>` : ""}</li>`;
+  const list = (title, rows, total) => rows.length ? `<div class="ab-l">${title}${total > rows.length ? ` · top ${rows.length} of ${total}` : ""}</div><ul class="ab-list">${rows.join("")}</ul>` : "";
+  function aboutHtml(id, sys, boxes) {
+    const b = boxes.find((x) => x.id === id);
+    if (!b) return `<div class="about empty"><div class="sys-t" style="font-size:12px">What each part does</div><div class="sys-s">Click a box on the board to see what it does, what it talks to and its weak spots.</div></div>`;
+    const { by, into, from, issues } = graphIndex();
+    const G = window.KEEL;
+    let what = "", body = "";
+    if (b.kind === "api") {
+      const eps = b.id === "svc" ? sys.eps.filter((e) => sys.groups[0].ids.includes(e.id)) : sys.eps.filter((e) => srvOf(e) === b.process);
+      const share = new Map(sys.costs.map((x) => [x.e.id, x.w]));
+      const top = [...eps].sort((a, c) => (share.get(c.id) || 0) - (share.get(a.id) || 0)).slice(0, 10);
+      const untested = eps.filter((e) => !e.tests).length, open = eps.filter((e) => /No sign-in/.test(e.access || "")).length;
+      what = `The server process that answers the API. ${eps.length} endpoints run here.`;
+      body = `<div class="ab-k"><span><b>${eps.length}</b> endpoints</span><span><b>${untested}</b> with no test</span><span><b>${open}</b> with no sign-in seen</span></div>`
+        + list("Busiest endpoints", top.map((e) => item(e, `${Math.round((share.get(e.id) || 0) * 100)}% of traffic${issues.get(e.id) ? " · ⚠ " + issues.get(e.id) : ""}`)), eps.length);
+    } else if (b.kind === "db" && b.id !== "cache") {
+      const rows = sys.tables.map((t) => { const es = into.get(t.id) || []; return { t, r: es.filter((e) => e.kind === "reads").length, w: es.filter((e) => e.kind === "writes").length }; })
+        .sort((a, c) => c.r + c.w - a.r - a.w);
+      what = b.id === "replica" ? "Copies of the database that take the reads, so the main one keeps up with writes." : `Where the data is kept: ${sys.tables.length} tables or collections.`;
+      body = list("Most used tables", rows.slice(0, 10).map((x) => item(x.t, `${x.r} reads · ${x.w} writes`)), rows.length);
+    } else if (b.kind === "cache") {
+      what = "Keeps hot reads in memory so they skip the database.";
+      body = list("Reads it would take", sys.hotReads.slice(0, 8).map((name) => { const t = sys.tables.find((x) => x.name === name); return t ? item(t) : `<li>${esc(name)}</li>`; }), sys.hotReads.length);
+    } else if (b.kind === "workers") {
+      what = "Background jobs that run outside the request, from a queue or a schedule.";
+      body = list("Jobs", sys.jobs.slice(0, 10).map((j) => item(j, `${(into.get(j.id) || []).length} places start it`)), sys.jobs.length);
+    } else if (b.kind === "ext") {
+      const exts = b.id === "ext:more" ? sys.externals.slice(6) : sys.externals.filter((x) => x.name === b.title);
+      if (b.id === "ext:more") { what = "The other outside services this system calls."; body = list("Services", exts.map((x) => item(x, `${(into.get(x.id) || []).length} callers`)), exts.length); }
+      else {
+        const callers = exts.flatMap((x) => (into.get(x.id) || []).map((e) => by.get(e.source))).filter(Boolean);
+        what = `An outside company or service. ${callers.length} places in the code call it; if it is slow or down, those requests wait or fail.`;
+        body = list("Code that calls it", callers.slice(0, 10).map((n) => item(n, n.file ? esc(n.file.split("/").pop()) : "")), callers.length);
+      }
+    } else if (b.kind === "client") {
+      const app = b.id.slice(4);
+      const pages = G.nodes.filter((n) => n.kind === "page" && (app === "clients" || app === "more" || (n.app || "app") === app || app === "app"));
+      const calls = new Set();
+      for (const pg of pages) for (const e of from.get(pg.id) || []) if (e.kind === "http") calls.add(e.target);
+      what = b.id === "app:clients" ? "Whatever calls the API: scripts, other services, or apps keel did not read." : `The screens people use. ${pages.length} screens.`;
+      body = list("Screens", pages.slice(0, 10).map((n) => item(n, n.path ? esc(n.path) : "")), pages.length);
+    } else if (b.kind === "lb") {
+      what = "Spreads requests over the API servers, so one busy or broken server does not take the site down.";
+    }
+    return `<div class="about"><div class="ab-h"><div><div class="sys-t" style="font-size:12px">${esc(b.title)}</div><div class="sys-s">${esc(what)}</div></div><button class="ab-x" data-pick="" title="close">×</button></div>
+      ${body}<div class="actions"><button class="btn" data-fault-go="${esc(b.id)}">Simulate an outage here</button><button class="btn" data-open-map="${esc(b.id)}">Open in Map ↗</button></div></div>`;
+  }
+
+  // zoom and pan on the board: the viewBox is kept in S.vb so redraws keep your view
+  function zoomBy(svg, f, cx, cy) {
+    const [x, y, w, h] = (svg.getAttribute("viewBox") || svg.dataset.full).split(" ").map(Number);
+    const full = svg.dataset.full.split(" ").map(Number);
+    const nw = Math.min(full[2] * 2, Math.max(full[2] / 12, w * f)), k = nw / w, nh = h * k;
+    cx ??= x + w / 2; cy ??= y + h / 2;
+    S.vb = [cx - (cx - x) * k, cy - (cy - y) * k, nw, nh].map((v) => Math.round(v * 10) / 10);
+    svg.setAttribute("viewBox", S.vb.join(" "));
+  }
+  function svgPoint(svg, ev) {
+    const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
+    return pt.matrixTransform(svg.getScreenCTM().inverse());
+  }
+
   function render() {
     const h = window.keel;
     if (!h?.costOf) return;
@@ -348,6 +423,8 @@
     S.packets = [];
     S.boxes = boxes; S.links = links; S.result = scenario.current || r;
     const W = Math.max(...boxes.map((b) => b.x + b.w)) + 40, H = Math.max(...boxes.map((b) => b.y + b.h)) + 40;
+    if (S.vbFor !== W + "x" + H) S.vb = null;  // the layout changed: start from the whole board
+    S.vbFor = W + "x" + H;
     const at = Object.fromEntries(boxes.map((b) => [b.id, b]));
     const path = ([a, b]) => { const s = at[a], t = at[b]; const x1 = s.x + s.w, y1 = s.y + s.h / 2, x2 = t.x, y2 = t.y + t.h / 2, mx = (x1 + x2) / 2;
       return x2 > x1 ? `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` : `M${s.x + s.w / 2},${s.y + s.h} C${s.x + s.w / 2},${y2} ${t.x + t.w / 2},${y2} ${t.x + t.w / 2},${t.y}`; };
@@ -367,17 +444,21 @@
             <label>Traffic <input type="range" id="sysrps" min="0" max="5" step="0.01" value="${Math.log10(S.rps)}"><b>${fmt(S.rps)} req/s</b></label>
           </div>
         </div>
-        <svg class="sys-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+        <div class="sys-board">
+        <div class="sys-zoom"><button data-zoom="in" title="zoom in">+</button><button data-zoom="out" title="zoom out">−</button><button data-zoom="fit" title="fit the whole system">Fit</button></div>
+        <div class="sys-hint">scroll to zoom · drag to move · click a part to see what it does · double-click to open it in the Map</div>
+        <svg class="sys-svg" viewBox="${S.vb && S.vbFor === W + "x" + H ? S.vb.join(" ") : `0 0 ${W} ${H}`}" data-full="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
           <defs><pattern id="sysgrid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="rgba(125,255,168,.05)"/></pattern></defs>
           <rect width="${W}" height="${H}" fill="url(#sysgrid)"/>
           ${links.map((l, i) => `<path id="sl${i}" d="${path(l)}" fill="none" stroke="${C.edge}" stroke-width="1.4" ${l[2] === "ext" || l[2] === "job" ? 'stroke-dasharray="4 4"' : ""}/>`).join("")}
           <g id="syspk"></g>
           ${boxes.map((b) => { const u = boxLoad(b, r); const col = b.kind === "client" ? C.ok : tone(u);
-            return `<g class="sbox" role="button" tabindex="0" aria-label="Simulate outage of ${esc(b.title)}" data-fault="${esc(b.id)}" transform="translate(${b.x},${b.y})"><rect width="${b.w}" height="${b.h}" rx="6" fill="rgba(10,20,17,.92)" stroke="${active === b.id ? color : col}" stroke-width="${active === b.id ? 3 : 1}"/>
+            return `<g class="sbox ${S.pick === b.id ? "picked" : ""}" role="button" tabindex="0" aria-label="${esc(b.title)}: show what it does" data-box="${esc(b.id)}" transform="translate(${b.x},${b.y})"><rect width="${b.w}" height="${b.h}" rx="6" fill="rgba(10,20,17,.92)" stroke="${active === b.id ? color : col}" stroke-width="${active === b.id ? 3 : 1}"/>
               <text x="12" y="22" class="sb-t">${esc(b.title)}</text><text x="12" y="39" class="sb-s">${active === b.id ? (S.repaired ? "Fix simulated" : "Simulated outage") : esc(b.sub)}</text>
               ${b.kind === "client" ? "" : `<rect x="12" y="52" width="${b.w - 64}" height="7" rx="2" fill="rgba(125,255,168,.08)"/><rect x="12" y="52" width="${Math.min(1, u) * (b.w - 64)}" height="7" rx="2" fill="${col}"/>
               <text x="${b.w - 12}" y="59" text-anchor="end" class="sb-v" fill="${col}">${b.kind === "ext" ? fmt(r.load.ext) + "/s" : u >= 2 ? fmt(u) + "× over" : Math.round(u * 100) + "%"}</text>`}</g>`; }).join("")}
         </svg>
+        </div>
         <div class="sys-foot">
           <div><span>Load limit</span><b>${fmt(r.cap)} req/s</b>${S.added.size ? `<i style="color:${r.cap > base.cap ? C.ok : C.dim}">was ${fmt(base.cap)}</i>` : ""}</div>
           <div><span>Capacity limit</span><b style="color:${tone(r.worst)}">${r.bottleneck}</b></div>
@@ -385,7 +466,7 @@
           <div><span>Base latency</span><b>${r.lat >= 1000 ? (r.lat / 1000).toFixed(1) + " s" : Math.round(r.lat) + " ms"}</b></div>
         </div>
       </div>
-      <div class="sys-side">${scenario.html}
+      <div class="sys-side">${aboutHtml(S.pick, sys, boxes)}${scenario.html}
         <label class="auto"><input type="checkbox" id="sysauto" ${S.auto ? "checked" : ""}> <b>Auto</b> add each upgrade when traffic needs it</label>
         ${nextHtml}${pathHtml}
         <div class="sys-t" style="font-size:13px">Upgrades</div>
@@ -428,22 +509,61 @@
       S.mounted = true;
       const box = $("#system");
       box.addEventListener("keydown", e => {
-        if (e.target.matches("[data-fault]") && ["Enter", " "].includes(e.key)) {
+        if (e.target.matches("[data-box]") && ["Enter", " "].includes(e.key)) {
           e.preventDefault();
           e.target.dispatchEvent(new MouseEvent("click", {bubbles:true}));
         }
       });
+      box.addEventListener("wheel", (e) => {
+        const svg = e.target.closest(".sys-svg");
+        if (!svg) return;
+        e.preventDefault();
+        const pt = svgPoint(svg, e);
+        zoomBy(svg, Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), pt.x, pt.y);
+      }, { passive: false });
+      box.addEventListener("pointerdown", (e) => {
+        const svg = e.target.closest(".sys-svg");
+        if (!svg || e.button !== 0) return;
+        const start = svgPoint(svg, e), vb0 = (svg.getAttribute("viewBox") || svg.dataset.full).split(" ").map(Number);
+        let moved = false;
+        const move = (ev) => {
+          const r = svg.getBoundingClientRect(), k = Math.max(vb0[2] / r.width, vb0[3] / r.height);
+          const dx = (ev.clientX - e.clientX) * k, dy = (ev.clientY - e.clientY) * k;
+          if (!moved && Math.abs(ev.clientX - e.clientX) + Math.abs(ev.clientY - e.clientY) < 4) return;
+          moved = true; svg.classList.add("panning");
+          S.vb = [vb0[0] - dx, vb0[1] - dy, vb0[2], vb0[3]];
+          svg.setAttribute("viewBox", S.vb.join(" "));
+        };
+        const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); svg.classList.remove("panning"); if (moved) S.dragged = true; setTimeout(() => (S.dragged = false), 0); };
+        addEventListener("pointermove", move); addEventListener("pointerup", up);
+        void start;
+      });
       box.addEventListener("dblclick", (e) => {
-        const b = e.target.closest("[data-fault]");
+        const b = e.target.closest("[data-box]");
         if (!b || !window.keelAtlas) return;
-        const id = b.dataset.fault, proc = S.layout?.boxes?.find((x) => x.id === id)?.process;
+        const id = b.dataset.box, proc = S.layout?.boxes?.find((x) => x.id === id)?.process;
         window.keel.applyView("map");
         window.keelAtlas.openPart(id, proc);
       });
       box.addEventListener("click", (e) => {
-        const component = e.target.closest("[data-fault]");
+        const zoom = e.target.closest("[data-zoom]");
+        if (zoom) {
+          const svg = $("#system .sys-svg");
+          if (zoom.dataset.zoom === "fit") { S.vb = null; svg.setAttribute("viewBox", svg.dataset.full); } else zoomBy(svg, zoom.dataset.zoom === "in" ? 0.75 : 1.33);
+          return;
+        }
+        if (S.dragged) { S.dragged = false; return; }
+        const box = e.target.closest("[data-box]");
+        if (box) { S.pick = S.pick === box.dataset.box ? "" : box.dataset.box; render(); return; }
+        const pick = e.target.closest("[data-pick]");
+        if (pick) { S.pick = pick.dataset.pick; render(); return; }
+        const u = e.target.closest("[data-unit]");
+        if (u) { window.keel.applyView("map"); window.keelAtlas?.reveal(u.dataset.unit); window.keel.select(u.dataset.unit, { fly: false }); return; }
+        const om = e.target.closest("[data-open-map]");
+        if (om) { const proc = S.layout?.boxes?.find((x) => x.id === om.dataset.openMap)?.process; window.keel.applyView("map"); window.keelAtlas?.openPart(om.dataset.openMap, proc); return; }
+        const component = e.target.closest("[data-fault-go]");
         if (component || e.target.closest("[data-reset]")) {
-          S.fault = component?.dataset.fault || "";
+          S.fault = component?.dataset.faultGo || "";
           S.repaired = false;
           render(); return;
         }

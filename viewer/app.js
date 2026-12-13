@@ -599,6 +599,7 @@
     if (!id) { state.trail = []; state.isolate = false; stopTour(); }
     if (id !== state.sel) { clearInterval(sim.run?.timer); sim.run = null; state.simChip = null; }
     state.sel = id;
+    state.fid = null;
     state.flow = id ? flowOf(id) : null;
     if (id) state.focusFloor = null;
     state.dtab = dtab || "overview";
@@ -785,7 +786,7 @@
           const fs = shown.filter((f) => f.category === c);
           if (!fs.length) return `<div class="grp">${CAT[c].icon} ${CAT[c].label}</div><div class="note" style="color:${STATE.ok}">✓ nothing found</div>`;
           return `<div class="grp">${CAT[c].icon} ${CAT[c].label} · ${fs.length}</div>` + fs.map((f) =>
-            `<div class="row k ${state.sel === f.node ? "sel" : ""}" data-id="${esc(f.node)}" data-dtab="issues" title="${esc(f.title.replace(/`/g, ""))}"><span class="dot" style="color:${SEV[f.severity]}"></span><span class="nm">${esc(f.title.replace(/`/g, ""))}</span>
+            `<div class="row k ${state.fid === f.id ? "sel" : ""}" data-id="${esc(f.cause || f.node)}" data-fid="${esc(f.id)}" data-dtab="issues" title="${esc(f.title.replace(/`/g, ""))}"><span class="dot" style="color:${SEV[f.severity]}"></span><span class="nm">${esc(f.title.replace(/`/g, ""))}</span>
               <span class="aside">${f.scope === "dev" ? '<span class="tag">dev</span>' : ""}<span class="chipx" style="background:${SEV[f.severity]}">${f.severity}</span></span></div>`).join("");
         }).join("");
     } else if (state.tab === "people") {
@@ -819,9 +820,61 @@
     if (go) return goTab(go.dataset.goto, go.dataset.cat || null);
     const a = e.target.closest("[data-author]");
     if (a) { state.author = state.author === a.dataset.author ? null : a.dataset.author; state.colorMode = state.author ? "owner" : "floor"; syncControls(); refresh(); renderList(); return; }
+    const fi = e.target.closest("[data-fid]");
+    if (fi) { const f = findings.find((x) => x.id === fi.dataset.fid); if (f) { showIssue(f); return; } }
     const it = e.target.closest("[data-id]");
     if (it) select(it.dataset.id, { fly: true, dtab: it.dataset.dtab || "overview" });
   };
+
+  // one issue's own path: the endpoints (and screens) that reach the problem, the calls in between,
+  // and what the problem unit touches. Everything else is hidden and the camera frames just this.
+  function issuePath(f) {
+    const target = f.cause || f.node;
+    const ends = new Set((f.endpoints || [f.node]).filter((x) => byId.get(x)?.k === "endpoint"));
+    const keep = new Set([target]), parent = new Map([[target, null]]), q = [target];
+    let found = 0;
+    while (q.length && found < 6) {  // walk up the callers to the endpoints, shortest paths first
+      const x = q.shift();
+      if (byId.get(x)?.k === "endpoint" && x !== target && (!ends.size || ends.has(x))) {
+        found++;
+        for (let y = x; y; y = parent.get(y)) keep.add(y);
+        for (const l of inc.get(x)) if (l.kind === "http") { const c = idOf(l.source); keep.add(c); for (const l2 of inc.get(c)) if (byId.get(idOf(l2.source))?.k === "page") keep.add(idOf(l2.source)); }
+        continue;
+      }
+      for (const l of inc.get(x) || []) {
+        if (l.kind === "tests") continue;
+        const y = idOf(l.source);
+        if (!parent.has(y)) { parent.set(y, x); q.push(y); }
+      }
+    }
+    for (const e of ends) {
+      keep.add(e);
+      for (const l of inc.get(e) || []) if (l.kind === "http") { const c = idOf(l.source); keep.add(c); for (const l2 of inc.get(c)) if (byId.get(idOf(l2.source))?.k === "page") keep.add(idOf(l2.source)); }
+    }
+    for (const l of out.get(target) || []) { const t = byId.get(idOf(l.target)); if (t && ["table", "external", "job"].includes(t.k)) keep.add(t.id); }
+    if (byId.get(target)?.k === "endpoint") for (const l of out.get(target)) if (l.kind === "handles") keep.add(idOf(l.target));
+    const fl = new Set(links.filter((l) => keep.has(idOf(l.source)) && keep.has(idOf(l.target)) && l.kind !== "tests"));
+    return { all: keep, up: keep, down: keep, links: fl, issue: f.id };
+  }
+  function showIssue(f) {
+    const id = f.cause || f.node;
+    state.fid = f.id;
+    if (state.view === "map") {  // the Map shows the problem unit's own flow
+      select(id, { dtab: "issues" });
+      window.keelAtlas?.showFlow(id);
+      state.fid = f.id; renderList();
+      return;
+    }
+    if (state.view === "system") applyView("3d");
+    select(id, { dtab: "issues" });
+    state.fid = f.id;
+    state.flow = issuePath(f);
+    state.isolate = true;
+    state.scope = null;  // the issue path may lie outside the part the Map was inside
+    refresh(); renderDetail(); renderList();
+    const side = $("#left").getBoundingClientRect().right;
+    setTimeout(() => graph.zoomToFit(800, 80 + side / 3, (n) => state.flow?.all.has(n.id)), 60);
+  }
   $("#q").oninput = (e) => { state.q = e.target.value.trim().toLowerCase(); renderList(); };
 
   // ================================================================ right drawer: drill into one unit
