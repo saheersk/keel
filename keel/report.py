@@ -17,9 +17,13 @@ def _pct(a: dict) -> str:
 
 def header(g: dict, by_id: dict) -> list:
     k = collections.Counter(n["kind"] for n in g["nodes"])
-    return [f"## keel · {g['meta']['name']}", "",
-            f"{k['page']} screens · {k['component']} components · {k['endpoint']} endpoints · "
-            f"{k['handler'] + k['function'] + k['service']} backend functions · {k['table']} tables · {len(g['edges'])} links", ""]
+    return [
+        f"## keel · {g['meta']['name']}",
+        "",
+        f"{k['page']} screens · {k['component']} components · {k['endpoint']} endpoints · "
+        f"{k['handler'] + k['function'] + k['service']} backend functions · {k['table']} tables · {len(g['edges'])} links",
+        "",
+    ]
 
 
 def change_impact(g: dict, by_id: dict) -> list:
@@ -31,9 +35,16 @@ def change_impact(g: dict, by_id: dict) -> list:
     eps = sorted({n["name"] for n in near if n["kind"] == "endpoint"})
     pages = sorted({f"{n['name']} ({n.get('app')})" for n in near if n["kind"] == "page"})
     tables = sorted({e["target"].removeprefix("table:") for e in g["edges"] if e["source"] in d["changed"] and e["target"].startswith("table:")})
-    out = [f"### Change impact: `{d['base']}` → `{d['head']}`", "",
-           f"**{len(ch)}** units changed → **{len(eps)}** endpoints and **{len(pages)}** screens in the blast radius.", "",
-           "**Where the blast radius comes from**", "", "| change | unit | file | endpoints upstream | screens upstream |", "|---|---|---|---:|---:|"]
+    out = [
+        f"### Change impact: `{d['base']}` → `{d['head']}`",
+        "",
+        f"**{len(ch)}** units changed → **{len(eps)}** endpoints and **{len(pages)}** screens in the blast radius.",
+        "",
+        "**Where the blast radius comes from**",
+        "",
+        "| change | unit | file | endpoints upstream | screens upstream |",
+        "|---|---|---|---:|---:|",
+    ]
     for c in sorted((c for c in ch if c["kind"] != "endpoint"), key=lambda c: -d["radius"].get(c["id"], {}).get("endpoints", 0))[:15]:
         r = d["radius"].get(c["id"], {})
         out.append(f"| {c.get('change')} | `{c['name']}` | {c.get('file')}:{c.get('line')} | {r.get('endpoints', 0)} | {r.get('screens', 0)} |")
@@ -76,10 +87,16 @@ def test_coverage(g: dict, by_id: dict) -> list:
     c = g.get("coverage")
     if not c:
         return []
-    out = ["### Test coverage" + (" (measured + static reach)" if c["measured"] else " (static reach: which units a test runs through)"), "",
-           f"- **{c['tests']}** tests", f"- API endpoints reached by a test: **{_pct(c['endpoints'])}**",
-           f"- Backend units reached: **{_pct(c['backend'])}**", f"- Tables touched by tests: **{_pct(c['tables'])}**",
-           f"- Frontend units reached: **{_pct(c['frontend'])}**" + ("" if c["frontendTests"] else " (no web/mobile tests found)"), ""]
+    out = [
+        "### Test coverage" + (" (measured + static reach)" if c["measured"] else " (static reach: which units a test runs through)"),
+        "",
+        f"- **{c['tests']}** tests",
+        f"- API endpoints reached by a test: **{_pct(c['endpoints'])}**",
+        f"- Backend units reached: **{_pct(c['backend'])}**",
+        f"- Tables touched by tests: **{_pct(c['tables'])}**",
+        f"- Frontend units reached: **{_pct(c['frontend'])}**" + ("" if c["frontendTests"] else " (no web/mobile tests found)"),
+        "",
+    ]
     if c["untestedEndpoints"]:
         out += ["**Untested endpoints, riskiest first**", "", "| endpoint | writes | outside services | used by |", "|---|---|---|---|"]
         for r in c["untestedEndpoints"][:25]:
@@ -92,6 +109,11 @@ def test_coverage(g: dict, by_id: dict) -> list:
 
 def wiring(g: dict, by_id: dict) -> list:
     out = []
+    if skipped := g.get("skippedFiles"):
+        from collections import Counter
+
+        counts = Counter(x["reason"] for x in skipped)
+        out += [f"Skipped {len(skipped)} files (" + ", ".join(f"{k}: {v}" for k, v in counts.items()) + "). See graph.json.", ""]
     missing = g.get("issues", {}).get("missingEndpoints", [])
     if missing:
         out += ["### Frontend calls with no matching backend endpoint", "", *[f"- `{by_id[x]['name']}`" for x in missing], ""]

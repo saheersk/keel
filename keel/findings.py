@@ -11,6 +11,9 @@ import ast
 import collections
 import re
 import textwrap
+import warnings
+
+from . import review
 
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 AUTH_HINT = re.compile(r"(auth|identity|current_user|ctx|require|session|token|login|permission|guard)", re.I)
@@ -25,13 +28,22 @@ SECRET_SHAPES = re.compile(r"(sk_live_[0-9a-zA-Z]{10,}|AKIA[0-9A-Z]{16}|ghp_[0-9
 
 def _f(rule, category, severity, node, title, plain, tech, fix, line=None, extra=None):
     return {
-        "id": f"{rule}:{node['id']}", "rule": rule, "category": category, "severity": severity,
-        "node": node["id"], "file": node.get("file"), "line": line or node.get("line"),
-        "title": title, "plain": plain, "tech": tech, "fix": fix, **(extra or {}),
+        "id": f"{rule}:{node['id']}",
+        "rule": rule,
+        "category": category,
+        "severity": severity,
+        "node": node["id"],
+        "file": node.get("file"),
+        "line": line or node.get("line"),
+        "title": title,
+        "plain": plain,
+        "tech": tech,
+        "fix": fix,
+        **(extra or {}),
     }
 
 
-def scan(nodes: dict, edges: list, public: set | None = None, rules: dict | None = None, custom: list | None = None) -> list:
+def scan(nodes: dict, edges: list, public: set | None = None, rules: dict | None = None, custom: list | None = None, config=None) -> list:
     """rules (from keel.json): {"rule.id": "off"} or {"rule.id": {"severity": "low"}}; prefix match on category too.
     custom: team-defined checks, any category name (see _custom_rules)."""
     public = public or set()
@@ -44,14 +56,14 @@ def scan(nodes: dict, edges: list, public: set | None = None, rules: dict | None
         if n.get("change") == "removed" or n["kind"] == "test":
             continue
         if n["kind"] == "endpoint":
-            findings += _endpoint_rules(n, nodes, out, public)
+            findings += _endpoint_rules(n, nodes, out, public, config or {}, custom or [])
         code = n.get("code") or ""
         if not code:
             continue
         if n.get("lang") == "py":
             findings += _py_rules(n, code, nodes, out)
         elif n.get("lang") == "ts":
-            findings += _ts_rules(n, code)
+            findings += _ts_rules(n, code) + review.js_checks(n, code, _f)
         findings += _common_rules(n, code)
     findings += _duplicates(nodes)
     findings += _custom_rules(nodes, custom or [])
@@ -101,7 +113,7 @@ def _closure(start, out, kinds=None):
     return seen
 
 
-def _endpoint_rules(n, nodes, out, public):
+def _endpoint_rules(n, nodes, out, public, cfg, custom):
     res = []
     handler = next((nodes[e["target"]] for e in out[n["id"]] if e["kind"] == "handles"), None)
     if not handler:
@@ -109,40 +121,67 @@ def _endpoint_rules(n, nodes, out, public):
     # what the handler runs before/inside: its dependencies and direct calls
     guards = _closure(handler["id"], out, {"depends", "calls"})
     has_auth = any(AUTH_HINT.search(nodes[g]["name"]) for g in guards if g in nodes)
-    flow = _closure(n["id"], out)
-    writes = sorted({e["target"][6:] for x in flow | {handler["id"]} for e in out[x] if e["kind"] == "writes"})
+    if n.get("framework") == "express":
+        has_auth = False
+    else:
+        has_auth = has_auth or any(AUTH_HINT.search(g) for g in n.get("guards", []))
+    has_auth = review.access(n, cfg.get("auth", {}), has_auth)
+    flow = _closure(n["id"], out, {"handles", "depends", "calls", "reads", "writes"})
+    writes = sorted({nodes[e["target"]]["name"] for x in flow | {handler["id"]} for e in out[x] if e["kind"] == "writes"})
+    res += review.flow_checks(n, nodes, out, flow, writes, cfg, custom, _f)
     name = n["name"]
-    if not has_auth and name not in public and n["path"] not in public and not DEFAULT_PUBLIC.search(n["path"]):
+    if not has_auth and name not in public and n["path"] not in public and (n.get("framework") == "express" or not DEFAULT_PUBLIC.search(n["path"])):
         sev = "high" if writes else "medium"
-        res.append(_f(
-            "security.no-auth-check", "security", sev, n, f"No sign-in check found on {name}",
-            f"Anyone on the internet who knows this address can use it without logging in. "
-            f"{'It changes saved data (' + ', '.join(writes[:4]) + '), so a stranger could alter records. ' if writes else 'It hands back information, so a stranger might read things meant for logged-in people. '}"
-            f"Some addresses are meant to be open (the login page itself, a health check, a share link with a secret token in it). "
-            f"If this is one of those, mark it as public in keel.json so it stops showing here; if not, it needs a lock on the door.",
-            f"Handler `{handler['name']}` has no dependency or call matching an auth guard (a Depends(...) or call named like current_user / require_* / auth).",
-            "Add the auth dependency to the route (e.g. `user = Depends(current_user)`), or list the route under `publicEndpoints` in keel.json if it is public on purpose.",
-            extra={"writes": writes}))
+        res.append(
+            _f(
+                "security.no-auth-check",
+                "security",
+                sev,
+                n,
+                f"No sign-in check found on {name}",
+                f"Keel could not identify a sign-in check. Verify gateway and middleware policies. "
+                f"{'It changes saved data (' + ', '.join(writes[:4]) + '), so a stranger could alter records. ' if writes else 'It hands back information, so a stranger might read things meant for logged-in people. '}"
+                f"Some addresses are meant to be open (the login page itself, a health check, a share link with a secret token in it). "
+                f"If this is one of those, mark it as public in keel.json so it stops showing here; if not, it needs a lock on the door.",
+                f"Handler `{handler['name']}` has no dependency or call matching an auth guard (a Depends(...) or call named like current_user / require_* / auth).",
+                "Add the auth dependency to the route (e.g. `user = Depends(current_user)`), or list the route under `publicEndpoints` in keel.json if it is public on purpose.",
+                extra={"writes": writes},
+            )
+        )
     if n.get("method") == "GET" and not re.search(r"(callback|oauth|webhook|verify|confirm|unsubscribe)", n["path"], re.I):
-        direct = sorted({e["target"][6:] for e in out[handler["id"]] if e["kind"] == "writes"} - NOISE_WRITES)
+        direct = sorted({nodes[e["target"]]["name"] for e in out[handler["id"]] if e["kind"] == "writes"} - NOISE_WRITES)
         if direct:
-            res.append(_f(
-                "security.get-changes-data", "security", "medium", n, f"{name} changes data on a simple page load",
-                f"Opening this address quietly changes saved data ({', '.join(direct)}). Web browsers, link previews in Slack or WhatsApp, "
-                f"and search crawlers all open links on their own, so records can change without anyone pressing a button. "
-                f"Changes should only happen when someone deliberately submits something.",
-                f"GET handler `{handler['name']}` writes {', '.join(direct)}. GET must be safe and idempotent; it also bypasses CSRF protection that applies to unsafe methods.",
-                "Move the write to a POST/PATCH endpoint, or make the write idempotent and harmless (e.g. a read marker) and document why."))
+            res.append(
+                _f(
+                    "security.get-changes-data",
+                    "security",
+                    "medium",
+                    n,
+                    f"{name} changes data on a simple page load",
+                    f"Opening this address quietly changes saved data ({', '.join(direct)}). Web browsers, link previews in Slack or WhatsApp, "
+                    f"and search crawlers all open links on their own, so records can change without anyone pressing a button. "
+                    f"Changes should only happen when someone deliberately submits something.",
+                    f"GET handler `{handler['name']}` writes {', '.join(direct)}. GET must be safe and idempotent; it also bypasses CSRF protection that applies to unsafe methods.",
+                    "Move the write to a POST/PATCH endpoint, or make the write idempotent and harmless (e.g. a read marker) and document why.",
+                )
+            )
         h_code = handler.get("code") or ""
         returns_list = re.search(r"response_model\s*=\s*list\[", h_code)
         paged = re.search(r"\b(limit|page|offset|cursor|per_page|size)\b", h_code.split(")", 1)[0] + h_code[:400])
         if returns_list and not paged:
-            res.append(_f(
-                "performance.unbounded-list", "performance", "low", n, f"{name} returns the whole list at once",
-                "This screen asks for every matching record in one go, with no 'show 50 at a time'. Today, with a small amount of data, it is instant. "
-                "As a busy account grows to thousands of items, every visit will load all of them: slower pages, bigger mobile data use, and more load on the server.",
-                f"`{handler['name']}` returns `list[...]` with no limit/offset/cursor parameter.",
-                "Add pagination (`limit` + cursor/offset) with a sensible default, and have the UI load more on scroll."))
+            res.append(
+                _f(
+                    "performance.unbounded-list",
+                    "performance",
+                    "low",
+                    n,
+                    f"{name} returns the whole list at once",
+                    "This screen asks for every matching record in one go, with no 'show 50 at a time'. Today, with a small amount of data, it is instant. "
+                    "As a busy account grows to thousands of items, every visit will load all of them: slower pages, bigger mobile data use, and more load on the server.",
+                    f"`{handler['name']}` returns `list[...]` with no limit/offset/cursor parameter.",
+                    "Add pagination (`limit` + cursor/offset) with a sensible default, and have the UI load more on scroll.",
+                )
+            )
     return res
 
 
@@ -150,14 +189,18 @@ def _endpoint_rules(n, nodes, out, public):
 def _py_rules(n, code, nodes, out):
     res = []
     try:
-        tree = ast.parse(textwrap.dedent(code))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            tree = ast.parse(textwrap.dedent(code), filename=n.get("file") or "source")
     except SyntaxError:
         return res
     fn = next((x for x in tree.body if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef))), None)
     offset = (n.get("codeStart") or n.get("line") or 1) - 1
+    res += review.python_checks(n, fn, offset, _f)
     # functions this one calls that read the database
-    readers = {nodes[e["target"]]["name"].split(".")[-1] for e in out[n["id"]]
-               if e["kind"] == "calls" and e["target"] in nodes and any(x["kind"] == "reads" for x in out[e["target"]])}
+    readers = {
+        nodes[e["target"]]["name"].split(".")[-1] for e in out[n["id"]] if e["kind"] == "calls" and e["target"] in nodes and any(x["kind"] == "reads" for x in out[e["target"]])
+    }
     seen_loop_lines = set()
     for loop in ast.walk(tree):
         # `while` loops are usually polling/retry loops, not per-item work
@@ -171,17 +214,24 @@ def _py_rules(n, code, nodes, out):
                 f = c.func
                 name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
                 chain = ast.unparse(f) if isinstance(f, ast.Attribute) else ""
-                is_db = name in DB_CALLS and re.search(r"\b(db|session|conn)\b", chain)
+                is_db = name in ("find_one", "insert_one", "update_one", "count_documents") or name in DB_CALLS and re.search(r"\b(db|session|conn)\b", chain)
                 if (is_db or name in readers) and loop.lineno not in seen_loop_lines:
                     seen_loop_lines.add(loop.lineno)
-                    res.append(_f(
-                        "performance.query-in-loop", "performance", "medium", n, f"`{n['name']}` asks the database once per item",
-                        "Inside a loop, this code goes back to the database for every single item instead of fetching them all together. "
-                        "It is like a cashier walking to the stockroom separately for each item in your basket. With ten items nobody notices; "
-                        "with a few hundred the screen that depends on it slows down noticeably, and it gets worse as the business grows.",
-                        f"`{name}(...)` inside a loop at line {loop.lineno + offset} (N+1 query pattern).",
-                        "Fetch everything in one query before the loop (`select(...).where(X.id.in_(ids))`, a join, or `selectinload`), then look items up in a dict.",
-                        line=c.lineno + offset))
+                    res.append(
+                        _f(
+                            "performance.query-in-loop",
+                            "performance",
+                            "medium",
+                            n,
+                            f"`{n['name']}` asks the database once per item",
+                            "Inside a loop, this code goes back to the database for every single item instead of fetching them all together. "
+                            "It is like a cashier walking to the stockroom separately for each item in your basket. With ten items nobody notices; "
+                            "with a few hundred the screen that depends on it slows down noticeably, and it gets worse as the business grows.",
+                            f"`{name}(...)` inside a loop at line {loop.lineno + offset} (N+1 query pattern).",
+                            "Fetch everything in one query before the loop (`select(...).where(X.id.in_(ids))`, a join, or `selectinload`), then look items up in a dict.",
+                            line=c.lineno + offset,
+                        )
+                    )
                     break
     if fn:
         res += _shape_rules(n, fn, offset)
@@ -190,48 +240,124 @@ def _py_rules(n, code, nodes, out):
             f = c.func
             fname = ast.unparse(f)
             if isinstance(f, ast.Name) and f.id in ("eval", "exec"):
-                res.append(_f("security.eval", "security", "high", n, f"`{n['name']}` runs text as code",
-                              "This code takes a piece of text and runs it as a program. If that text can ever come from a user, they can make the server do anything at all.",
-                              f"`{f.id}()` at line {c.lineno + offset}.", "Replace with explicit parsing (json.loads, ast.literal_eval) or a lookup table.", line=c.lineno + offset))
+                res.append(
+                    _f(
+                        "security.eval",
+                        "security",
+                        "high",
+                        n,
+                        f"`{n['name']}` runs text as code",
+                        "This code takes a piece of text and runs it as a program. If that text can ever come from a user, they can make the server do anything at all.",
+                        f"`{f.id}()` at line {c.lineno + offset}.",
+                        "Replace with explicit parsing (json.loads, ast.literal_eval) or a lookup table.",
+                        line=c.lineno + offset,
+                    )
+                )
             if fname.endswith(("text", "execute")) and c.args and isinstance(c.args[0], ast.JoinedStr):
-                res.append(_f("security.sql-injection", "security", "high", n, f"`{n['name']}` builds a database command from text",
-                              "A database command is being glued together from pieces of text. If any piece comes from a user, they can rewrite the command and read or delete data they should never touch. This is one of the most common ways companies get breached.",
-                              f"f-string passed to `{fname}` at line {c.lineno + offset}.", "Use bound parameters: `text(\"... WHERE id = :id\"), {\"id\": x}`.", line=c.lineno + offset))
+                res.append(
+                    _f(
+                        "security.sql-injection",
+                        "security",
+                        "high",
+                        n,
+                        f"`{n['name']}` builds a database command from text",
+                        "A database command is being glued together from pieces of text. If any piece comes from a user, they can rewrite the command and read or delete data they should never touch. This is one of the most common ways companies get breached.",
+                        f"f-string passed to `{fname}` at line {c.lineno + offset}.",
+                        'Use bound parameters: `text("... WHERE id = :id"), {"id": x}`.',
+                        line=c.lineno + offset,
+                    )
+                )
             if any(k.arg == "shell" and isinstance(k.value, ast.Constant) and k.value.value is True for k in c.keywords):
-                res.append(_f("security.shell", "security", "high", n, f"`{n['name']}` runs a shell command",
-                              "The server runs a command-line instruction here. If any part of it comes from user input, a user could run their own commands on the server.",
-                              f"`shell=True` at line {c.lineno + offset}.", "Pass an argument list without shell=True.", line=c.lineno + offset))
+                res.append(
+                    _f(
+                        "security.shell",
+                        "security",
+                        "high" if review.from_args(fn, next(iter(c.args), None)) else "medium",
+                        n,
+                        f"`{n['name']}` runs a shell command",
+                        "The server runs a command-line instruction here. If any part of it comes from user input, a user could run their own commands on the server.",
+                        f"`shell=True` at line {c.lineno + offset}.",
+                        "Pass an argument list without shell=True.",
+                        line=c.lineno + offset,
+                    )
+                )
             if any(k.arg == "verify" and isinstance(k.value, ast.Constant) and k.value.value is False for k in c.keywords):
-                res.append(_f("security.tls-off", "security", "high", n, f"`{n['name']}` turns off connection security checks",
-                              "This connection skips checking it is really talking to the right server, so someone on the same network could listen in or pretend to be that server.",
-                              f"`verify=False` at line {c.lineno + offset}.", "Remove verify=False; configure the right CA bundle instead.", line=c.lineno + offset))
+                res.append(
+                    _f(
+                        "security.tls-off",
+                        "security",
+                        "high",
+                        n,
+                        f"`{n['name']}` turns off connection security checks",
+                        "This connection skips checking it is really talking to the right server, so someone on the same network could listen in or pretend to be that server.",
+                        f"`verify=False` at line {c.lineno + offset}.",
+                        "Remove verify=False; configure the right CA bundle instead.",
+                        line=c.lineno + offset,
+                    )
+                )
             if fname in ("pickle.loads", "pickle.load", "yaml.load") and not any(k.arg == "Loader" for k in c.keywords):
-                res.append(_f("security.unsafe-load", "security", "high", n, f"`{n['name']}` unpacks data unsafely",
-                              "Data is being unpacked in a way that can run hidden instructions inside it. A crafted file or message could take over the server.",
-                              f"`{fname}` at line {c.lineno + offset}.", "Use json, or yaml.safe_load.", line=c.lineno + offset))
+                res.append(
+                    _f(
+                        "security.unsafe-load",
+                        "security",
+                        "high",
+                        n,
+                        f"`{n['name']}` unpacks data unsafely",
+                        "Data is being unpacked in a way that can run hidden instructions inside it. A crafted file or message could take over the server.",
+                        f"`{fname}` at line {c.lineno + offset}.",
+                        "Use json, or yaml.safe_load.",
+                        line=c.lineno + offset,
+                    )
+                )
     return res
 
 
 def _shape_rules(n, fn, offset):
     res = []
-    length = (getattr(fn, "end_lineno", fn.lineno) - fn.lineno + 1)
+    length = getattr(fn, "end_lineno", fn.lineno) - fn.lineno + 1
     if length > 80:
-        res.append(_f(
-            "readability.long-function", "readability", "medium" if length > 140 else "low", n, f"`{n['name']}` is {length} lines long",
-            f"This one piece of code does a lot of things in {length} lines. Long pieces are hard to read, so changes take longer and mistakes slip in, "
-            "and it is hard to test each part on its own. It works today; it is just expensive to change safely.",
-            f"{length}-line function.", "Split it into named steps (validate → load → change → notify), each a small function with its own test."))
+        res.append(
+            _f(
+                "readability.long-function",
+                "readability",
+                "medium" if length > 140 else "low",
+                n,
+                f"`{n['name']}` is {length} lines long",
+                f"This one piece of code does a lot of things in {length} lines. Long pieces are hard to read, so changes take longer and mistakes slip in, "
+                "and it is hard to test each part on its own. It works today; it is just expensive to change safely.",
+                f"{length}-line function.",
+                "Split it into named steps (validate → load → change → notify), each a small function with its own test.",
+            )
+        )
     params = [a for a in fn.args.args + fn.args.kwonlyargs if a.arg not in ("self", "cls")]
     if len(params) > 7:
-        res.append(_f("readability.many-params", "readability", "low", n, f"`{n['name']}` takes {len(params)} inputs",
-                      f"This function needs {len(params)} separate inputs to work. That many is easy to mix up, and every caller has to know them all.",
-                      f"{len(params)} parameters.", "Group related inputs into a small object (dataclass / pydantic model)."))
+        res.append(
+            _f(
+                "readability.many-params",
+                "readability",
+                "low",
+                n,
+                f"`{n['name']}` takes {len(params)} inputs",
+                f"This function needs {len(params)} separate inputs to work. That many is easy to mix up, and every caller has to know them all.",
+                f"{len(params)} parameters.",
+                "Group related inputs into a small object (dataclass / pydantic model).",
+            )
+        )
     depth = _nesting(fn)
     if depth >= 5:
-        res.append(_f("readability.deep-nesting", "readability", "medium", n, f"`{n['name']}` has {depth} levels of if/loop inside each other",
-                      "The logic here is stacked many layers deep (an 'if' inside a loop inside an 'if' and so on). It is like a sentence with five sets of brackets: "
-                      "people misread it, and bugs hide in the corners nobody tests.",
-                      f"Max nesting depth {depth}.", "Return early for the simple cases, and pull inner blocks out into helper functions."))
+        res.append(
+            _f(
+                "readability.deep-nesting",
+                "readability",
+                "medium",
+                n,
+                f"`{n['name']}` has {depth} levels of if/loop inside each other",
+                "The logic here is stacked many layers deep (an 'if' inside a loop inside an 'if' and so on). It is like a sentence with five sets of brackets: "
+                "people misread it, and bugs hide in the corners nobody tests.",
+                f"Max nesting depth {depth}.",
+                "Return early for the simple cases, and pull inner blocks out into helper functions.",
+            )
+        )
     return res
 
 
@@ -244,6 +370,7 @@ def _nesting(fn):
             nd = d + 1 if isinstance(c, (ast.If, ast.For, ast.While, ast.With, ast.Try, ast.AsyncFor, ast.AsyncWith)) else d
             best = max(best, nd)
             walk(c, nd)
+
     walk(fn, 0)
     return best
 
@@ -253,28 +380,62 @@ def _ts_rules(n, code):
     res = []
     lines = code.count("\n") + 1
     if n["kind"] in ("page", "component") and lines > 220:
-        res.append(_f(
-            "readability.big-component", "readability", "medium" if lines > 400 else "low", n, f"The `{n['name']}` screen part is {lines} lines",
-            f"This one screen element holds {lines} lines of code: layout, data loading and behaviour all mixed together. "
-            "Small design changes mean touching a large file, which makes it slow to change and easy to break something nearby.",
-            f"{lines}-line component.", "Split into smaller components (header, list, item, panel) and move data fetching into a hook."))
+        res.append(
+            _f(
+                "readability.big-component",
+                "readability",
+                "medium" if lines > 400 else "low",
+                n,
+                f"The `{n['name']}` screen part is {lines} lines",
+                f"This one screen element holds {lines} lines of code: layout, data loading and behaviour all mixed together. "
+                "Small design changes mean touching a large file, which makes it slow to change and easy to break something nearby.",
+                f"{lines}-line component.",
+                "Split into smaller components (header, list, item, panel) and move data fetching into a hook.",
+            )
+        )
     for m in re.finditer(r"refetchInterval:\s*([\d_]+)", code):
         ms = int(m.group(1).replace("_", ""))
         if ms < 15000:
-            res.append(_f(
-                "performance.fast-polling", "performance", "low", n, f"`{n['name']}` re-checks the server every {ms / 1000:g}s",
-                f"While this screen is open it asks the server for fresh data every {ms / 1000:g} seconds, even when nothing changed. "
-                "One person is fine; a hundred people leaving tabs open all day means a steady stream of wasted requests and battery drain on phones.",
-                f"`refetchInterval: {ms}`.", "Poll slower (30-60s), pause when the tab is hidden (`refetchIntervalInBackground: false`), or push updates instead.",
-                line=(n.get("line") or 1) + code[:m.start()].count("\n")))
+            res.append(
+                _f(
+                    "performance.fast-polling",
+                    "performance",
+                    "low",
+                    n,
+                    f"`{n['name']}` re-checks the server every {ms / 1000:g}s",
+                    f"While this screen is open it asks the server for fresh data every {ms / 1000:g} seconds, even when nothing changed. "
+                    "One person is fine; a hundred people leaving tabs open all day means a steady stream of wasted requests and battery drain on phones.",
+                    f"`refetchInterval: {ms}`.",
+                    "Poll slower (30-60s), pause when the tab is hidden (`refetchIntervalInBackground: false`), or push updates instead.",
+                    line=(n.get("line") or 1) + code[: m.start()].count("\n"),
+                )
+            )
     if "dangerouslySetInnerHTML" in code:
-        res.append(_f("security.raw-html", "security", "high", n, f"`{n['name']}` puts raw HTML on the page",
-                      "This screen shows HTML exactly as it was received. If any of it came from a user, they can hide a script in it that runs in other people's browsers and acts as them.",
-                      "`dangerouslySetInnerHTML`.", "Render text, or sanitise with DOMPurify first."))
+        res.append(
+            _f(
+                "security.raw-html",
+                "security",
+                "high",
+                n,
+                f"`{n['name']}` puts raw HTML on the page",
+                "This screen shows HTML exactly as it was received. If any of it came from a user, they can hide a script in it that runs in other people's browsers and acts as them.",
+                "`dangerouslySetInnerHTML`.",
+                "Render text, or sanitise with DOMPurify first.",
+            )
+        )
     if re.search(r"localStorage\.setItem\([^)]*(token|jwt|auth)", code, re.I):
-        res.append(_f("security.token-in-storage", "security", "medium", n, f"`{n['name']}` keeps the login key in browser storage",
-                      "The login key is saved where any script on the page can read it. If one bad script ever gets onto the site, it can copy people's logins.",
-                      "Auth token written to localStorage.", "Use an httpOnly cookie (the web app already does) or secure device storage."))
+        res.append(
+            _f(
+                "security.token-in-storage",
+                "security",
+                "medium",
+                n,
+                f"`{n['name']}` keeps the login key in browser storage",
+                "The login key is saved where any script on the page can read it. If one bad script ever gets onto the site, it can copy people's logins.",
+                "Auth token written to localStorage.",
+                "Use an httpOnly cookie (the web app already does) or secure device storage.",
+            )
+        )
     return res
 
 
@@ -282,12 +443,29 @@ def _common_rules(n, code):
     res = []
     for i, line in enumerate(code.splitlines()):
         m = SECRET_RE.search(line) or SECRET_SHAPES.search(line)
+        if (
+            m
+            and m.re is SECRET_RE
+            and m.group(1).lower() in ("apikey", "api_key")
+            and (m.group(2).startswith("pk_") or (m.group(2).startswith("AIza") and re.search("firebase|google.?maps", code, re.I)))
+        ):
+            n.setdefault("info", []).append("Public client key. Check domain restrictions.")
+            continue
         if m and not re.search(r"(example|dummy|test|changeme|xxx|placeholder|environ|getenv|settings\.)", line, re.I):
-            res.append(_f("security.hardcoded-secret", "security", "high", n, f"A password or key is written into the code in `{n['name']}`",
-                          "A secret (password or access key) is typed directly into the code. Everyone who can see the code (and anyone it ever leaks to) has it, "
-                          "and changing it means shipping new code.",
-                          "Literal secret in source.", "Move it to an environment variable / secret manager and rotate the exposed value.",
-                          line=(n.get("codeStart") or n.get("line") or 1) + i))
+            res.append(
+                _f(
+                    "security.hardcoded-secret",
+                    "security",
+                    "high",
+                    n,
+                    f"A password or key is written into the code in `{n['name']}`",
+                    "A secret (password or access key) is typed directly into the code. Everyone who can see the code (and anyone it ever leaks to) has it, "
+                    "and changing it means shipping new code.",
+                    "Literal secret in source.",
+                    "Move it to an environment variable / secret manager and rotate the exposed value.",
+                    line=(n.get("codeStart") or n.get("line") or 1) + i,
+                )
+            )
             break
     return res
 
@@ -304,12 +482,20 @@ def _duplicates(nodes):
             continue
         first = group[0]
         others = ", ".join(f"{g['file']}" for g in group[1:])
-        res.append(_f("readability.duplicate", "readability", "low", first, f"`{first['name']}` is copy-pasted in {len(files)} places",
-                      f"The same piece of code exists in {len(files)} different files ({first['file']} and {others}). "
-                      "When someone fixes a bug in one copy, the others keep the bug: a classic way for the web app and the phone app to drift apart.",
-                      f"Identical bodies (hash {first['hash']}) in {len(files)} files.",
-                      "Move it into one shared module both apps import (or accept the copy deliberately and note it in keel.json).",
-                      extra={"copies": [g["id"] for g in group]}))
+        res.append(
+            _f(
+                "readability.duplicate",
+                "readability",
+                "low",
+                first,
+                f"`{first['name']}` is copy-pasted in {len(files)} places",
+                f"The same piece of code exists in {len(files)} different files ({first['file']} and {others}). "
+                "When someone fixes a bug in one copy, the others keep the bug: a classic way for the web app and the phone app to drift apart.",
+                f"Identical bodies (hash {first['hash']}) in {len(files)} files.",
+                "Move it into one shared module both apps import (or accept the copy deliberately and note it in keel.json).",
+                extra={"copies": [g["id"] for g in group]},
+            )
+        )
     return res
 
 
@@ -332,9 +518,18 @@ def _custom_rules(nodes, custom):
             m = rx.search(code)
             if bool(m) == bool(r.get("absent")):
                 continue
-            line = (n.get("codeStart") or n.get("line") or 1) + (code[:m.start()].count("\n") if m else 0)
-            res.append(_f(f"custom.{r.get('id', 'rule')}", r.get("category", "custom"), r.get("severity", "medium") if r.get("severity") in SEVERITY_ORDER else "medium", n,
-                          r.get("title", r.get("id", "custom rule")) + f" in `{n['name']}`", r.get("plain", r.get("title", "")),
-                          f"Team rule `{r.get('id')}`: " + (f"pattern `{r['pattern']}` is missing." if r.get("absent") else f"matched `{m.group(0)[:60]}`."),
-                          r.get("fix", ""), line=line))
+            line = (n.get("codeStart") or n.get("line") or 1) + (code[: m.start()].count("\n") if m else 0)
+            res.append(
+                _f(
+                    f"custom.{r.get('id', 'rule')}",
+                    r.get("category", "custom"),
+                    r.get("severity", "medium") if r.get("severity") in SEVERITY_ORDER else "medium",
+                    n,
+                    r.get("title", r.get("id", "custom rule")) + f" in `{n['name']}`",
+                    r.get("plain", r.get("title", "")),
+                    f"Team rule `{r.get('id')}`: " + (f"pattern `{r['pattern']}` is missing." if r.get("absent") else f"matched `{m.group(0)[:60]}`."),
+                    r.get("fix", ""),
+                    line=line,
+                )
+            )
     return res

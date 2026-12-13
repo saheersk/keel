@@ -128,28 +128,24 @@
     .views { display: none; }
   }
 </style>
+<link rel="stylesheet" href="concept.css"><link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%227%22%20fill%3D%22%23081612%22%2F%3E%3Cpath%20fill%3D%22%238fffc0%22%20d%3D%22M5%206h6v20H5zM14%2014%2021%206h7l-9%2010%209%2010h-7l-7-8z%22%2F%3E%3C%2Fsvg%3E">
 </head>
 <body>
 <div class="wrap">
 
   <header class="bar hud">
     <a class="brand" href="#"><span class="reactor"></span><span><b>KEEL</b><small>see how your code flows</small></span></a>
-    <nav class="views"><a class="on" href="#demo">Demo</a><a href="#what">What</a><a href="#live">Live map</a><a href="#why">Why</a><a href="#start">Start</a></nav>
+    <nav class="views"><a class="on" href="#demo">Demo</a><a href="#what">Features</a><a href="#live">Live map</a><a href="#why">Use cases</a><a href="#start">Quickstart</a></nav>
     <a class="gh" href="https://github.com/saheersk/keel">GitHub ↗</a>
   </header>
 
   <div class="hero">
     <div>
-      <div class="eyebrow">Open source · runs on your machine · nothing leaves it</div>
-      <h1>See how your code <em>actually flows</em>, floor by floor.</h1>
-      <p class="lead">keel reads your repository and draws it like a building: from the screen a person taps, down through the API and your server code, to the database table it changes. Then it shows what a change breaks, what your tests miss, and where the system gives out under load.</p>
-      <div class="cta">
-        <a class="btn solid" href="#live">Open the live map</a>
-        <a class="btn" href="#start">Get started</a>
-        <a class="btn" href="https://github.com/saheersk/keel">GitHub</a>
-      </div>
+      <div class="eyebrow">● &nbsp; Open source &nbsp; / &nbsp; Runs locally</div>
+      <h1>Change code.<em>See the ripple.</em></h1>
+      <p class="lead">Keel maps the path from a click to a database write. See which screens depend on your change and which tests to run before you merge.</p>
+      <div class="cta"><a class="btn solid" href="demo/">Explore the demo ↗</a><a class="btn" href="#start">Map my code</a></div>
     </div>
-
     <div class="stage" id="demo">
       <div class="floors">
         <div class="fl hud"><i>1</i>Screens</div>
@@ -160,19 +156,13 @@
         <div class="fl hud f6"><i>6</i>Tests</div>
       </div>
       <div class="frame hud">
-        <video src="media/demo.mp4" poster="media/poster.jpg" autoplay muted loop playsinline controls></video>
-        <div class="cap"><span>DEMO · example shop · 129 units</span><span>3D → walk-through → tests → system</span></div>
+        <video src="media/demo.mp4" poster="media/poster.jpg" preload="metadata" width="1280" height="800" muted loop playsinline controls></video>
+        <div class="cap"><span>● &nbsp; EXAMPLE SHOP</span><span>32s &nbsp; / &nbsp; Flow · Tests · Simulated load</span></div>
       </div>
     </div>
   </div>
 
-  <div class="bento">
-    <div class="card mint"><div class="cl">Floors, from screen to database</div><div data-px="5" data-c="#0b1a14"></div><div class="cs">plus a floor for tests</div></div>
-    <div class="card"><div class="cl">Ways to look at it</div><div data-px="4"></div><div class="cs">2D · 3D · game · system</div></div>
-    <div class="card"><div class="cl">Commands to learn</div><div data-px="3"></div><div class="cs">analyze · status · install-skill</div></div>
-    <div class="card"><div class="cl">Bytes of your code that leave your machine</div><div data-px="0" data-c="#ff8a1f"></div><div class="cs">static analysis, no account</div></div>
-  </div>
-
+  <div class="trace"><small>TRACE A CHECKOUT</small><a href="demo/#ts%3Aweb%2Fsrc%2Fpages%2FCheckout.tsx%23CheckoutPage">Checkout</a><i>→</i><a href="checkout/">POST /api/orders/checkout</a><i>→</i><a href="demo/#table%3Aorders">orders</a><i>→</i><a href="demo/?tab=tests">Review test gaps ↗</a></div>
   <section id="what">
     <div class="sh"><i>01</i><h2>What it does</h2></div>
     <p class="sub">One map of the whole system, and the questions engineers ask every day answered on it.</p>
@@ -181,7 +171,7 @@
       <div class="txt">
         <div class="tag">Walk through</div>
         <h3>Follow one request from tap to table</h3>
-        <p>Pick any API call and watch it travel the floors in the order the code runs.</p>
+        <p>Trace a route inferred from source. Inspect each handoff and the arguments visible in the code.</p>
         <ul class="pts">
           <li><b>Screen → API → handler</b> → services → database, step by step</li>
           <li><b>Permission checks</b> and outside calls shown on the way</li>
@@ -268,7 +258,7 @@
       <a class="demo hud" href="demo/"><img src="media/3d.jpg" alt="Example shop mapped by keel" loading="lazy">
         <div class="meta"><div><b>Example shop</b><small>FastAPI + React · 31 endpoints · 16 tables · problems left in on purpose</small></div><span class="go">Open ↗</span></div></a>
       <a class="demo hud" href="keel-map/"><img src="media/keel-map.jpg" alt="keel's own code mapped by keel" loading="lazy">
-        <div class="meta"><div><b>keel itself</b><small>The tool mapping its own code · 115 functions · 76% reached by tests</small></div><span class="go">Open ↗</span></div></a>
+        <div class="meta"><div><b>keel itself</b><small>The tool mapping its own code · Explore functions, links and test reach</small></div><span class="go">Open ↗</span></div></a>
     </div>
   </section>
 
@@ -315,15 +305,12 @@ keel install-skill /path/to/your/repo --hook   <i># Claude Code skill + view aft
 </div>
 
 <script>
-  // the viewer's pixel numerals
-  const G = { 0: "111101101101111", 1: "010110010010111", 2: "111001111100111", 3: "111001111001111", 4: "101101111001001", 5: "111100111001111",
-    6: "111100111101111", 7: "111001001001001", 8: "111101111101111", 9: "111101111001111" };
-  for (const el of document.querySelectorAll("[data-px]")) {
-    const chars = el.dataset.px.split(""), cell = 8;
-    let r = "";
-    chars.forEach((c, i) => [...G[c]].forEach((b, j) => { if (b === "1") r += `<rect x="${i * 4 * cell + (j % 3) * cell}" y="${Math.floor(j / 3) * cell}" width="${cell - 1.5}" height="${cell - 1.5}" rx="1"/>`; }));
-    el.outerHTML = `<svg class="px" preserveAspectRatio="xMinYMid meet" viewBox="0 0 ${chars.length * 4 * cell - cell} ${5 * cell}" fill="${el.dataset.c || "#7dffa8"}">${r}</svg>`;
+  const video=document.querySelector("video");
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches && !navigator.connection?.saveData) {
+    let resume = true;
+    new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && resume) video.play().catch(()=>{});
+      else if (!entry.isIntersecting) { resume = !video.paused || video.currentTime === 0; video.pause(); }
+    }, {threshold:0.15}).observe(video);
   }
-</script>
-</body>
-</html>
+</script></body></html>

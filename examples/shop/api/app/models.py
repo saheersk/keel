@@ -1,5 +1,7 @@
-from sqlalchemy import Column, Integer, String, ForeignKey, Numeric
+from sqlalchemy import Column, Integer
+
 from .db import Base
+
 
 class Users(Base):
     __tablename__ = "users"

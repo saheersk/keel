@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 
 def segments(path: str) -> list[str]:
@@ -15,7 +16,7 @@ def segments_match(client: list[str], server: list[str]) -> bool:
     if len(client) != len(server):
         return False
     for c, s in zip(client, server, strict=False):
-        if s.startswith("{") or c == "{}":
+        if s.startswith(("{", ":")) or c == "{}":
             continue
         if "{}" in c:  # partly dynamic segment, e.g. "v{}": match the literal parts
             if not re.fullmatch(".*".join(map(re.escape, c.split("{}"))), s):
@@ -38,24 +39,43 @@ def find_endpoint(method: str, path: str, endpoints: list) -> dict | None:
     for cand in (segs, ["api", *segs]):
         hits = [e for e in endpoints if e["method"] == method and segments_match(cand, segments(e["path"]))]
         if hits:  # prefer the endpoint whose fixed and variable parts line up with the call's
-            return max(hits, key=lambda e: sum((c == "{}") == s.startswith("{") for c, s in zip(cand, segments(e["path"]), strict=False)))
+            return max(hits, key=lambda e: sum((c == "{}") == s.startswith(("{", ":")) for c, s in zip(cand, segments(e["path"]), strict=False)))
     return None
 
 
 def link_http(nodes: dict, edges: list, calls: list) -> None:
     """Add an `http` edge per frontend call; a call with no matching endpoint gets a `missing_endpoint` node."""
     endpoints = [n for n in nodes.values() if n["kind"] == "endpoint"]
+    frontend = any(n["kind"] in ("page", "component") for n in nodes.values())
+    hosts = {"api.stripe.com": "Stripe", "api.openai.com": "OpenAI", "graph.facebook.com": "Facebook / Meta"}
     for c in calls:
+        url = c["path"]
+        try:
+            host = urlsplit(url).hostname if re.match("^https?://", url) else None
+        except ValueError:
+            continue
+        service = c.get("service")
+        candidates = [e for e in endpoints if e.get("repo") == c["destination"]] if c.get("destination") else endpoints
+        hit = find_endpoint(c["method"], urlsplit(url).path if host else url, candidates)
+        if host or service or (not hit and (c.get("server") or (frontend and not endpoints))):
+            if hit and (c.get("destination") or (nodes[c["source"]].get("repo") and hit.get("repo") != nodes[c["source"]]["repo"])):
+                edges.append({"source": c["source"], "target": hit["id"], "kind": "http", "line": c["line"]})
+                continue
+            name = service or hosts.get(host, host) or c["method"] + " " + url.split("?")[0]
+            target = "ext:" + name
+            nodes.setdefault(target, {"id": target, "kind": "external", "name": name, "group": "external", "lang": "ext"})
+            edges.append({"source": c["source"], "target": target, "kind": "external", "line": c["line"]})
+            continue
         if not has_literal(c["path"]):
             continue
-        hit = find_endpoint(c["method"], c["path"], endpoints)
         if hit:
             edges.append({"source": c["source"], "target": hit["id"], "kind": "http", "line": c["line"]})
             continue
         shown = "/" + "/".join(segments(c["path"]))
         mid = f"missing:{c['method']} {shown}"
-        nodes.setdefault(mid, {"id": mid, "name": f"{c['method']} {shown}", "kind": "missing_endpoint", "lang": "http",
-                               "method": c["method"], "path": shown, "group": "missing", "file": None})
+        nodes.setdefault(
+            mid, {"id": mid, "name": f"{c['method']} {shown}", "kind": "missing_endpoint", "lang": "http", "method": c["method"], "path": shown, "group": "missing", "file": None}
+        )
         edges.append({"source": c["source"], "target": mid, "kind": "http", "line": c["line"]})
 
 

@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends
+
 from ..db import get_db
-from ..models import Payments
 from ..deps import require_admin
+from ..models import Payments
 from ..services import payments
 
 router = APIRouter(prefix="/api/payments")

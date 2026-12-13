@@ -8,22 +8,40 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const ts = require("typescript");
 
-const SKIP = new Set(["node_modules", "dist", "build", ".next", ".expo", "android", "ios", "coverage", "legacy", ".git", "public", "__tests__", "vendor"]);
-const EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs"];
+const SKIP = new Set(["node_modules", "dist", "build", ".next", ".expo", "android", "ios", "coverage", "legacy", ".git", "public", "vendor"]);
+const EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"];
 const HTTP_VERBS = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", del: "DELETE", delete: "DELETE", upload: "POST" };
 const HTTP_CLIENTS = new Set(["api", "http", "client", "axios", "apiClient", "request"]);
 
-const MAX_FILE_BYTES = 300_000;
+import { frameworks } from "./frameworks.mjs";
+const {files: tracked, config = {}} = JSON.parse(fs.readFileSync(0,"utf8") || "{}");
+const allowed = tracked && new Set(tracked), visited = new Set(), skippedFiles = [];
+const MAX_FILE_BYTES = config.limits?.maxFileBytes ?? 300_000;
 
 const repo = path.resolve(process.argv[2]);
 const files = [];
 (function walk(d) {
+  const real = fs.realpathSync(d);
+  if (visited.has(real)) return;
+  if (allowed && path.relative(repo,real).startsWith("..")) return;
+  visited.add(real);
   for (const e of fs.readdirSync(d, { withFileTypes: true })) {
     if (e.name.startsWith(".") || SKIP.has(e.name)) continue;
     const p = path.join(d, e.name);
-    if (e.isDirectory()) walk(p);
-    else if (EXT.includes(path.extname(e.name)) && !/\.(test|spec|d|min)\.[jt]sx?$/.test(e.name) && !/config\.[mc]?[jt]s$/.test(e.name)
-      && fs.statSync(p).size < MAX_FILE_BYTES) files.push(p);  // skip bundles and generated files
+    if (e.isDirectory() || (!allowed && e.isSymbolicLink() && fs.existsSync(p) && fs.statSync(p).isDirectory())) walk(p);
+    else if(e.isFile() && /\.(go|java|rs|rb|php|cs|vue|svelte)$/.test(p)){
+      const file=path.relative(repo,p);
+      if(!allowed||allowed.has(file))skippedFiles.push({file,reason:"unsupported language"});
+    }
+    else if (e.isFile() && EXT.includes(path.extname(p))) {
+      const file = path.relative(repo,p);
+      if (allowed && !path.relative(repo,real).startsWith("..") && !allowed.has(file)) continue;
+      const reason = /\.(d|min)\.[jt]sx?$/.test(e.name) ? "generated" :
+        /^(eslint|tailwind|vite|jest|webpack|vitest|postcss)\.config\.[mc]?[jt]s$/.test(e.name) ? "tool config" :
+        fs.statSync(p).size > MAX_FILE_BYTES ? "size limit" : null;
+      if (reason) skippedFiles.push({file, reason});
+      else files.push(p);
+    }
   }
 })(repo);
 
@@ -47,7 +65,7 @@ function resolveImport(fromFile, spec) {
     base = path.join(repo, app, "src", spec.slice(2));
   }
   for (const c of [base, ...EXT.map((e) => base + e), ...EXT.map((e) => path.join(base, "index" + e))]) {
-    if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
+    if (fileDecls.has(c)) return c;
   }
   return null;
 }
@@ -102,12 +120,14 @@ const nodes = [];
 const edges = [];
 const fileDecls = new Map(); // file -> Map(name -> id)
 const parsed = [];
+const parseErrors = [];
 
 // pass 1: declarations
 for (const file of files) {
   const text = fs.readFileSync(file, "utf8");
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const r = rel(file);
+  for(const diag of sf.parseDiagnostics) parseErrors.push({file:r,line:sf.getLineAndCharacterOfPosition(diag.start).line+1,message:ts.flattenDiagnosticMessageText(diag.messageText," ")});
   const app = appOf(file);
   const decls = new Map();
   const tops = [];
@@ -145,7 +165,18 @@ for (const file of files) {
         }
       }
     } else if (ts.isExportAssignment(st) && ts.isIdentifier(st.expression)) defaultName = st.expression.text;
-    else if (ts.isClassDeclaration(st) && st.name) addDecl(st.name.text, st, st, exported);
+    else if (ts.isClassDeclaration(st) && st.name) {
+      const name = st.name.text;
+      if (/@Component\s*\(/.test(st.getText(sf))) {
+        addDecl(name, st, st, exported);
+        nodes.at(-1).kind = "component";
+        tops.pop();
+      }
+      for (const m of st.members) {
+        if (m.name && (m.body || (m.initializer && ts.isArrowFunction(m.initializer))))
+          addDecl(name+"."+m.name.getText(sf), m, m, exported);
+      }
+    }
   }
   if (defaultName) decls.set("default", decls.get(defaultName));
   // expo-router / file-based pages: the default export of a page file is the screen
@@ -159,12 +190,13 @@ for (const file of files) {
 
 // what a file exports, following `export * from` and `export { a as b } from` (barrel index files)
 const exportCache = new Map();
+const modules = new Map(parsed.map(p=>[p.file,p]));
 function exportsOf(file, seen = new Set()) {
   if (exportCache.has(file)) return exportCache.get(file);
   if (seen.has(file)) return new Map();
   seen.add(file);
   const out = new Map(fileDecls.get(file) ?? []);
-  const p = parsed.find((x) => x.file === file);
+  const p = modules.get(file);
   for (const st of p?.sf.statements ?? []) {
     if (!ts.isExportDeclaration(st)) continue;
     const from = st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? resolveImport(file, st.moduleSpecifier.text) : null;
@@ -226,9 +258,9 @@ for (const { file, sf, r, tops, decls } of parsed) {
         const callee = n.expression;
         if (ts.isIdentifier(callee)) {
           link(resolve(callee.text), "calls");
-          if (callee.text === "fetch") {
+          if (callee.text === "fetch" || callee.text === "api") {
             const p = pathOfArg(n.arguments[0], consts);
-            if (p && p.startsWith("/")) httpCalls.push({ source: t.id, method: "GET", path: p, line: lineOf(n) });
+            if (p && p.startsWith("/")) httpCalls.push({ source: t.id, method: n.arguments[1]?.getText().match(/method\s*:\s*['"]([A-Z]+)/)?.[1] || "GET", path: p, line: lineOf(n) });
           }
         } else if (ts.isPropertyAccessExpression(callee)) {
           const obj = callee.expression;
@@ -260,4 +292,5 @@ for (const { file, sf, r, tops, decls } of parsed) {
 }
 
 for (const n of nodes) n.referenced = referenced.has(n.id);
-process.stdout.write(JSON.stringify({ nodes, edges, httpCalls }));
+const {tests,servers} = frameworks({ts, parsed, nodes, edges, httpCalls, resolveImport, config, hash, codeOf, pathOfArg, HTTP_VERBS, repo, exportsOf});
+process.stdout.write(JSON.stringify({ nodes, edges, httpCalls, tests, servers, skippedFiles, parseErrors }));

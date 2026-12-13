@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends
+
 from ..db import get_db
-from ..models import Carts, CartItems, Products
 from ..deps import current_user
+from ..models import CartItems, Carts, Products
 from ..services import pricing
 
 router = APIRouter(prefix="/api/cart")

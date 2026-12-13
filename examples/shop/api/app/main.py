@@ -1,5 +1,6 @@
 from fastapi import FastAPI
-from .routers import auth, products, cart, orders, payments, reviews, account, shipping, admin
+
+from .routers import account, admin, auth, cart, orders, payments, products, reviews, shipping
 
 app = FastAPI()
 app.include_router(auth.router)

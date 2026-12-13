@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends
+
 from ..db import get_db
-from ..models import Orders, OrderItems, CartItems, AuditLog
 from ..deps import current_user
-from ..services import payments, inventory, pricing
-from ..queue import enqueue
 from ..jobs import send_receipt
+from ..models import AuditLog, CartItems, OrderItems, Orders
+from ..queue import enqueue
+from ..services import inventory, payments, pricing
 
 router = APIRouter(prefix="/api/orders")
 
