@@ -1,6 +1,6 @@
 # Keel releases
 
-## Unreleased
+## v2.2.0
 
 - Say why each endpoint has no front-end caller: only tests call it, outside systems (webhooks, OAuth, cron, health), a different method, an ambiguous match, server-to-server, tRPC (not followed yet), or nothing found. The report and Explore → API flows show the link rate and the breakdown; `graph.json` has it under `callers`.
 - Resolve front-end URLs built from class fields (`private host = this.hostServer + '/api/Products'`, then `${this.host}/${id}`), and from `+` string constants.
@@ -10,6 +10,10 @@
 - `request.get('Authorization')` (a header read) and `fetch('/ring.mp3')` (a file) are no longer reported as calls to missing endpoints.
 - An issue's owner is now whoever last changed the flagged line (`git blame`), falling back to the file's top committer.
 - The viewer asks for `live.json` only on maps served by `keel watch`; the loading-screen signal stays hidden until it moves.
+
+```bash
+python -m pip install https://github.com/saheersk/keel/releases/download/v2.2.0/keel_code_map-2.2.0-py3-none-any.whl
+```
 
 ## v2.1.0
 
