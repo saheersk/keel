@@ -1,5 +1,9 @@
 # Keel releases
 
+## Unreleased
+
+- The 3D glow is off by default; the **glow** checkbox turns it on and the choice is remembered.
+
 ## v1.3.0
 
 Findings people can trust (request data is traced through the code, every finding says how sure keel is, one cause is one finding), and `keel compare` for branches and environments.
