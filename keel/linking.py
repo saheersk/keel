@@ -44,6 +44,19 @@ def find_endpoint(method: str, path: str, endpoints: list) -> dict | None:
         hits = [(e, s) for e, s in routes if segments_match(cand, s)]
         if hits:  # prefer the endpoint whose fixed and variable parts line up with the call's
             return max(hits, key=lambda h: sum((c == "{}") == s.startswith(("{", ":")) for c, s in zip(cand, h[1], strict=False)))[0]
+    # Fall back to a Pages Router dispatcher only after explicit method/path matching.
+    generic = [e for e in endpoints if e["method"] == "ANY" and e.get("framework") == "next-pages"]
+    for cand in cands:
+        matches = []
+        for e in generic:
+            parts = segments(e["path"])
+            catch = parts and parts[-1].startswith("[...")
+            if catch and len(cand) >= len(parts) and segments_match(cand[:len(parts)-1], parts[:-1]):
+                matches.append((len(parts), e))
+            elif segments_match(cand, parts):
+                matches.append((10000 + len(parts), e))
+        if matches:
+            return max(matches, key=lambda pair: pair[0])[1]
     return None
 
 
@@ -65,6 +78,11 @@ def link_http(nodes: dict, edges: list, calls: list) -> None:
         try:
             host = urlsplit(url).hostname if re.match("^https?://", url) else None
         except ValueError:
+            continue
+        if (host or c.get("serviceHost")) in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}:
+            local = find_endpoint(c["method"], urlsplit(url).path, endpoints)
+            if local:
+                edges.append({"source": c["source"], "target": local["id"], "kind": "http", "line": c["line"]})
             continue
         if c.get("serviceHost"):  # another service, named by its host (http://catalogue:8080/...)
             h = c["serviceHost"].lower()
