@@ -36,10 +36,14 @@ def find_endpoint(method: str, path: str, endpoints: list) -> dict | None:
     if not has_literal(path):
         return None  # nothing literal to go on (a generic client wrapper building the URL)
     segs = segments(path)
-    for cand in (segs, ["api", *segs]):
-        hits = [e for e in endpoints if e["method"] == method and segments_match(cand, segments(e["path"]))]
+    # an endpoint mounted under several prefixes answers on each of them (alsoAt)
+    routes = [(e, segments(p)) for e in endpoints if e["method"] == method for p in [e["path"], *e.get("alsoAt", [])]]
+    # a base URL keel could not resolve shows up as a leading {} (this.hostServer + '/rest/x'): try without it
+    cands = [segs, ["api", *segs]] + ([segs[1:], ["api", *segs[1:]]] if len(segs) > 1 and segs[0] == "{}" else [])
+    for cand in cands:
+        hits = [(e, s) for e, s in routes if segments_match(cand, s)]
         if hits:  # prefer the endpoint whose fixed and variable parts line up with the call's
-            return max(hits, key=lambda e: sum((c == "{}") == s.startswith(("{", ":")) for c, s in zip(cand, segments(e["path"]), strict=False)))
+            return max(hits, key=lambda h: sum((c == "{}") == s.startswith(("{", ":")) for c, s in zip(cand, h[1], strict=False)))[0]
     return None
 
 

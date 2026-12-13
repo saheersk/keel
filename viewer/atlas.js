@@ -304,6 +304,10 @@
       S.cam = { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e, k: from.k * (to.k / from.k) ** e };
       if (p >= 1) { S.anim = null; done?.(); }
     } };
+    // when the page gets no animation frames (a background tab), still land on the target, so later
+    // clicks are not ignored behind an animation that never ends
+    const mine = S.anim;
+    setTimeout(() => { if (S.anim === mine) { S.anim = null; S.cam = { ...to }; done?.(); draw(); } }, ms + 120);
     draw();
   }
 
@@ -460,6 +464,22 @@
       return i === views.length - 1 ? `<b>${esc(label)}</b>` : `<a data-crumb="${i}">${esc(label)}</a>`;
     }).join(" <span>›</span> ");
   }
+  // one + or − press: zoom about the middle; past the edge of this level it goes in or out a level
+  function step(dir) {
+    if (S.anim) return;
+    const fit = fitCam(S.L.box);
+    if (dir < 0 && S.cam.k <= fit.k * 1.02) { if (S.stack.length) up(); return; }
+    let to = null;
+    if (dir > 0) {
+      // aim at the box under the middle of the view, or the nearest one, so repeated + keeps going deeper
+      const [cx, cy] = toWorld(vw() / 2, vh() / 2);
+      const it = hit(vw() / 2, vh() / 2) || S.L.items.filter((i) => !i.out).sort((a, b) => Math.hypot(a.x + a.w / 2 - cx, a.y + a.h / 2 - cy) - Math.hypot(b.x + b.w / 2 - cx, b.y + b.h / 2 - cy))[0];
+      if (it && !it.out && it.w * S.cam.k * 1.4 > vw() * .6) { if (it.g || (it.u && !S.view.flow)) { enter(it); return; } }
+      if (it) { const k = Math.min(12, S.cam.k * 1.4); to = { k, x: cx + (it.x + it.w / 2 - cx) * .5, y: cy + (it.y + it.h / 2 - cy) * .5 }; }
+    }
+    const k = dir > 0 ? Math.min(12, S.cam.k * 1.4) : Math.max(fit.k, S.cam.k / 1.4);
+    animate(to || { ...S.cam, k, x: dir < 0 && k === fit.k ? fit.x : S.cam.x, y: dir < 0 && k === fit.k ? fit.y : S.cam.y }, 200);
+  }
   function renderBar() {
     const n = S.L.items.length;
     $("#atlas-bar").innerHTML = `
@@ -470,7 +490,7 @@
         <button data-fit>Fit</button>
         <button data-3d title="show what is inside this level in 3D">3D of this ↗</button>
       </div>`;
-    $("#atlas-hint").textContent = `${n} boxes here · scroll to zoom · drag to move · click a box to go inside · Esc or ⌫ to go back`;
+    $("#atlas-hint").textContent = `${n} boxes here · scroll to zoom · drag to move · click a box to go inside · + and − to go in and out · Esc to go back`;
   }
 
   // the 3D and Game views show only what is inside the level you are on
@@ -534,11 +554,19 @@
     $("#atlas-bar").addEventListener("change", (e) => {
       if (e.target.id === "atlas-tests") { S.tests = e.target.checked; cache.clear(); open(S.view); }
     });
+    $("#atlas-zoom").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-step]");
+      if (!b) return;
+      const d = b.dataset.step;
+      if (d === "fit") animate(fitCam(S.L.box), 260);
+      else if (d === "up") up();
+      else step(d === "in" ? 1 : -1);
+    });
     addEventListener("keydown", (e) => {
       if (document.body.dataset.view !== "map" || e.target.matches("input, textarea, select")) return;
       if (e.key === "Escape" || e.key === "Backspace") { e.preventDefault(); up(); }
-      else if (e.key === "+" || e.key === "=") { S.cam.k *= 1.25; draw(); }
-      else if (e.key === "-") { S.cam.k /= 1.25; draw(); }
+      else if (e.key === "+" || e.key === "=") step(1);
+      else if (e.key === "-") step(-1);
       else if (e.key === "0") animate(fitCam(S.L.box), 260);
     });
     addEventListener("resize", draw);
@@ -566,7 +594,8 @@
     if (!S.mounted) {
       S.mounted = true;
       wrap = $("#atlas");
-      wrap.innerHTML = `<div id="atlas-bar"></div><canvas id="atlas-cv"></canvas><div id="atlas-tip" hidden></div><div id="atlas-hint"></div>`;
+      wrap.innerHTML = `<div id="atlas-bar"></div><canvas id="atlas-cv"></canvas><div id="atlas-tip" hidden></div><div id="atlas-hint"></div>
+        <div id="atlas-zoom"><button data-step="in" title="zoom in · goes inside the box in the middle when it fills the view (+)">+</button><button data-step="out" title="zoom out · goes back up a level when the whole level is in view (−)">−</button><button data-step="fit" title="fit this level (0)">Fit</button><button data-step="up" title="go back up one level (Esc)">↑</button></div>`;
       cv = $("#atlas-cv"); ctx = cv.getContext("2d"); dpr = Math.min(2, devicePixelRatio || 1);
       bind();
       new ResizeObserver(draw).observe(cv);  // the details drawer opening or the window resizing
@@ -597,6 +626,14 @@
   }
   // open the i-th box of this level (keyboard and tests)
   const enterItem = (i) => { const it = S.L.items[i]; if (it) enter(it); };
-  window.keelAtlas = { mount, reveal, openPart, scopeIds, enterItem, up: () => up(), state: S };
+  // open one unit's own flow (what calls it, what it runs): used when an issue is clicked
+  function showFlow(id) {
+    if (!units.has(id)) return;
+    if (!S.mounted) mount();
+    if (S.view?.flow === id) { S.pulse = { id, t: performance.now() }; draw(); return; }
+    S.stack.push(S.view);
+    open({ lens: S.lens, flow: id });
+  }
+  window.keelAtlas = { mount, reveal, openPart, scopeIds, enterItem, showFlow, up: () => up(), state: S };
   if (document.body.dataset.view === "map") mount();
 })();

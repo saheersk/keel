@@ -217,15 +217,30 @@
         <h3>Security, speed and readability, explained</h3>
         <p>Each finding says what is wrong, why it matters, and how to fix it, for people who don't read code too.</p>
         <ul class="pts">
-          <li><b>A delete with no sign-in check</b>, a list that asks the database once per row</li>
-          <li><b>Your own rules</b> in <code>keel.json</code></li>
-          <li><b>Not a real problem?</b> Hide it, never touching the code</li>
+          <li><b>Follows request data</b> from <code>req.body</code> through your functions to the line it lands on: SQL and NoSQL injection, SSRF, path traversal, code and shell execution</li>
+          <li><b>Says how sure it is:</b> exact, likely or name-only. Name-only guesses stay hidden until you ask</li>
+          <li><b>One finding per cause:</b> a helper used by 40 endpoints is one problem, not 40</li>
+          <li><b>Your own rules</b> in <code>keel.json</code>. Not a real problem? Hide it without touching the code</li>
         </ul>
       </div>
       <div class="frame hud"><img src="media/issues.jpg" alt="Issues tab with plain-English findings" loading="lazy"></div>
     </div>
 
     <div class="feat">
+      <div class="txt">
+        <div class="tag">Big codebases</div>
+        <h3>Zoom from the whole system to one line</h3>
+        <p>The Map opens on your folders and services as boxes. Press <b>+</b> to go inside, <b>−</b> to come back out, until you reach one function and everything it calls.</p>
+        <ul class="pts">
+          <li><b>Tens of thousands of units</b> stay smooth: only the level you look at is drawn</li>
+          <li><b>Click an issue</b> and see only its path, from the screen to the endpoint to the problem line</li>
+          <li><b>System view:</b> zoom the architecture, click any part to see what it does, what it talks to and where it is weak</li>
+        </ul>
+      </div>
+      <div class="brief"><h4>Checked on real open source</h4><p>On OWASP Juice Shop, a shop built with known security holes, keel traces the login and search SQL injections, the profile-image SSRF and two path traversals from the request to the exact line. A missed or noisy rule we find on a real codebase becomes a test in keel's suite.</p></div>
+    </div>
+
+    <div class="feat flip">
       <div class="txt">
         <div class="tag">Terminal</div>
         <h3>After every commit, in your terminal</h3>
@@ -285,7 +300,7 @@
           <li><b>Teams using AI coding agents</b></li>
         </ul>
       </div>
-      <div class="brief"><h4>Reads today</h4><p>Python back ends (FastAPI, SQLAlchemy, raw SQL, background jobs) and TypeScript / React front ends, web and mobile. More languages are on the roadmap.</p></div>
+      <div class="brief"><h4>Reads today</h4><p>Python back ends (FastAPI, Flask, SQLAlchemy, raw SQL, background jobs), Node back ends (Express, MongoDB / Mongoose, Sequelize, queues) and TypeScript front ends (React, Angular), web and mobile, including several services in one map. More languages are on the roadmap.</p></div>
     </div>
   </section>
 

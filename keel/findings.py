@@ -16,6 +16,15 @@ import warnings
 from . import review
 
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+# how sure keel is: exact = the code certainly does this (or the value is traced from the request),
+# likely = the pattern matched with partial evidence, name-only = matched by a name. Views hide name-only by default.
+CONFIDENCE_ORDER = {"exact": 0, "likely": 1, "name-only": 2}
+EXACT_RULES = {
+    "security.hardcoded-secret", "security.tls-off", "security.unsafe-load", "security.global-model", "security.get-changes-data",
+    "security.token-in-storage", "security.raw-error-response", "reliability.floating-promise", "reliability.foreach-async",
+    "performance.fast-polling", "readability.long-function", "readability.many-params", "readability.deep-nesting",
+    "readability.big-component", "readability.duplicate",
+}
 AUTH_HINT = re.compile(r"(auth|identity|current_user|ctx|require|session|token|login|permission|guard|bearer|jwt|api_?key|oauth2)", re.I)
 DB_CALLS = {"execute", "get", "scalar", "scalars", "scalar_one", "scalar_one_or_none", "query", "first", "all", "one"}
 NOISE_WRITES = {"audit_log", "activity", "sessions"}  # bookkeeping that reads also do
@@ -86,9 +95,34 @@ def scan(nodes: dict, edges: list, public: set | None = None, rules: dict | None
             f["plain"] += " (This is in a developer tool or seed script, not the live product, so it matters less.)"
         f["scope"] = "dev" if DEV_PATH.search(f.get("file") or "") else "product"
         kept.append(f)
-    findings = kept
-    findings.sort(key=lambda f: (SEVERITY_ORDER[f["severity"]], f["category"], f["file"] or ""))
+    findings = _group_causes(kept, nodes)
+    for f in findings:
+        f.setdefault("confidence", "exact" if f["rule"] in EXACT_RULES else "likely")
+    findings.sort(key=lambda f: (SEVERITY_ORDER[f["severity"]] + CONFIDENCE_ORDER[f["confidence"]], SEVERITY_ORDER[f["severity"]], f["category"], f["file"] or ""))
     return findings
+
+
+def _group_causes(findings: list, nodes: dict) -> list:
+    """One problem in one function, reached from many endpoints, is one finding with the list of endpoints."""
+    groups, out = {}, []
+    for f in findings:
+        cause = f.get("cause")
+        if not cause:
+            out.append(f)
+            continue
+        key = (f["rule"], cause)
+        if key in groups:
+            groups[key]["endpoints"].append(f["node"])
+            continue
+        unit = nodes.get(cause, {})
+        f = dict(f, id=f"{f['rule']}:{cause}", endpoints=[f["node"]], file=unit.get("file") or f["file"], line=unit.get("line") or f["line"])
+        groups[key] = f
+        out.append(f)
+    for f in groups.values():
+        if len(f["endpoints"]) > 1:
+            f["title"] += f" ({len(f['endpoints'])} endpoints)"
+            f["tech"] += f" Reached from {len(f['endpoints'])} endpoints: " + ", ".join(nodes[e]["name"] for e in f["endpoints"][:5] if e in nodes) + ("…" if len(f["endpoints"]) > 5 else "") + "."
+    return out
 
 
 def drop_ignored(findings: list, ignore: set) -> list:
@@ -99,12 +133,13 @@ def drop_ignored(findings: list, ignore: set) -> list:
 def mark(nodes: dict, findings: list) -> list:
     """Attach finding ids and the worst severity to each node; returns the findings unchanged."""
     for f in findings:
-        n = nodes.get(f["node"])
-        if n is None:
-            continue
-        n.setdefault("issues", []).append(f["id"])
-        if SEVERITY_ORDER[f["severity"]] < SEVERITY_ORDER.get(n.get("worst"), 9):
-            n["worst"] = f["severity"]
+        for nid in dict.fromkeys([f["node"], *f.get("endpoints", [])]):
+            n = nodes.get(nid)
+            if n is None:
+                continue
+            n.setdefault("issues", []).append(f["id"])
+            if f.get("confidence") != "name-only" and SEVERITY_ORDER[f["severity"]] < SEVERITY_ORDER.get(n.get("worst"), 9):
+                n["worst"] = f["severity"]
     return findings
 
 
@@ -131,9 +166,7 @@ def _endpoint_rules(n, nodes, out, public, cfg, custom):
     if n.get("framework") == "express":
         # only the route's own middleware counts (handlers often call helpers named like `getToken`);
         # with auth.middleware in keel.json, only those names count
-        has_auth = not cfg.get("auth", {}).get("middleware") and any(
-            AUTH_HINT.search(review.guard_name(g)) and not re.search(r"optional|maybe|public", g, re.I) for g in n.get("guards", [])
-        )
+        has_auth = not cfg.get("auth", {}).get("middleware") and any(review.express_auth_guard(g) for g in n.get("guards", []))
     else:
         has_auth = has_auth or any(AUTH_HINT.search(g) for g in n.get("guards", []))
     has_auth = review.access(n, cfg.get("auth", {}), has_auth)
@@ -291,6 +324,7 @@ def _py_rules(n, code, nodes, out):
                         f"`shell=True` at line {c.lineno + offset}.",
                         "Pass an argument list without shell=True.",
                         line=c.lineno + offset,
+                        extra={"confidence": "exact" if n["kind"] == "handler" and review.from_args(fn, next(iter(c.args), None)) else "likely"},
                     )
                 )
             if any(k.arg == "verify" and isinstance(k.value, ast.Constant) and k.value.value is False for k in c.keywords):

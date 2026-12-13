@@ -232,3 +232,208 @@ def test_i17_big_file_is_read_and_skipped_file_shows_in_the_flow(tmp_path):
     )
     step = next(n for n in g["nodes"] if n.get("skipped"))
     assert step["skipped"] == "size limit" and ("run", "calls", step["name"]) in names(g)
+
+
+# ---------------------------------------------------------------- step 2: findings people trust (A3, A4, A7)
+def test_a7_traces_request_data_across_calls(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {
+                "r.js": """const router = express.Router(); const S = require('./s');
+router.post('/inbound', verifyToken, async (req, res) => {
+  const { entry } = req.body;
+  const parts = entry[0];
+  await S.handle(parts, req.query.q);
+  res.json(await Lead.create(req.body));
+});
+router.get('/safe', verifyToken, async (req, res) => Lead.find({ status: String(req.query.status) }).limit(5));
+module.exports = router;""",
+                "s.js": """module.exports = {
+  async handle(parts, q) {
+    const filter = { phone: parts.from };
+    await Lead.find(filter).limit(5);
+    const re = new RegExp(q);
+    await axios.get(parts.callbackUrl, { timeout: 5000 });
+  },
+  async unrelated(Model) { const query = { status: 'ACTIVE' }; return Model.find(query).limit(5); },
+};""",
+            },
+        )
+    )
+    got = {(f["rule"], f["line"]): f for f in g["findings"] if f["category"] == "security" and f["rule"] != "security.write-without-role"}
+    assert {k for k in got} == {
+        ("security.nosql-operator-injection", 4),
+        ("security.regex-injection", 5),
+        ("security.ssrf", 6),
+        ("security.mass-assignment", 6),
+    }
+    f = got[("security.nosql-operator-injection", 4)]
+    assert f["confidence"] == "exact" and f["severity"] == "high"
+    assert f["path"][0] == "req.body" and "S.handle()" in f["path"]
+
+
+def test_a3_confidence_and_root_cause_grouping(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {
+                "keel.json": json.dumps({"tenancy": {"requestConnection": ["req.db"]}}),
+                "r.js": """const router = express.Router(); const S = require('./s');
+router.get('/a', verifyToken, (req, res) => S.list());
+router.get('/b', verifyToken, (req, res) => S.list());
+module.exports = router;""",
+                "s.js": "const Global = mongoose.model('orders', schema);\nmodule.exports = { list() { return Global.find({}).limit(5); } };",
+            },
+        )
+    )
+    model = [f for f in g["findings"] if f["rule"] == "security.global-model"]
+    assert len(model) == 1 and len(model[0]["endpoints"]) == 2 and model[0]["file"] == "s.js"
+    assert all(f["confidence"] in ("exact", "likely", "name-only") for f in g["findings"])
+
+
+def test_a4_one_endpoint_for_one_handler_mounted_twice(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {
+                "app.js": "const app = express(); const meta = require('./meta');\napp.use('/api/meta', meta);\napp.use('/meta', meta);\napp.listen(1);",
+                "meta.js": "const router = express.Router();\nrouter.get('/list', verifyToken, (req, res) => res.json([]));\nmodule.exports = router;",
+                "web/src/app/x.service.ts": "export class X { private http = inject(HttpClient); load() { return this.http.get('/meta/list'); } }",
+            },
+        )
+    )
+    eps = [n for n in g["nodes"] if n["kind"] == "endpoint"]
+    assert len(eps) == 1 and eps[0]["alsoAt"] == ["/meta/list"]
+    assert ("X.load", "http", eps[0]["name"]) in names(g)
+
+
+# ---------------------------------------------------------------- 1.2 retest (I18 to I23)
+def test_i18_app_wide_middleware_is_not_sign_in(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {
+                "app.js": """const app = express();
+app.use(require('morgan')('dev'));
+app.use(passport.initialize());
+app.use(passport.session());
+app.use(express.json());
+app.post('/api/login', (req, res) => res.json({}));
+app.post('/api/webhook', (req, res) => res.json({}));
+app.get('/api/orders', (req, res, next) => AuthMiddleware.verifyToken(req, res, next), (req, res) => res.json([]));
+app.listen(1);""",
+            },
+        )
+    )
+    assert node(g, "POST /api/login")["access"] == "No sign-in detected"
+    assert node(g, "POST /api/webhook")["access"] == "No sign-in detected"
+    assert node(g, "GET /api/orders")["access"] == "Signed in"
+
+
+def test_i19_tsconfig_base_url_and_template_urls(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {
+                "tsconfig.json": '{ // base config\n "compilerOptions": { "baseUrl": "./", "paths": { "@core/*": ["src/app/core/*"] }, },\n}',
+                "src/environments/environment.ts": "export const environment = { apiDomain: 'https://api.example.com/api' };",
+                "src/app/core/api-urls.service.ts": "import { environment } from 'src/environments/environment';\nexport const domain = environment.apiDomain;\nexport const ApiUrls = { ORDERS: `${domain}/orders`, USERS: `${domain}/users` };",
+                "src/app/order.service.ts": """import { ApiUrls } from 'src/app/core/api-urls.service';
+import { ApiUrls as U } from '@core/api-urls.service';
+export class OrderService { private http = inject(HttpClient);
+ list() { return this.http.get(ApiUrls.ORDERS); }
+ one(id) { return this.http.get(`${ApiUrls.ORDERS}/${id}`); }
+ users() { return this.http.get(U.USERS + '/active'); } }""",
+            },
+        )
+    )
+    linked = {(a, b) for a, _, b in names(g)}
+    assert {("OrderService.list", "GET /api/orders"), ("OrderService.one", "GET /api/orders/{}"), ("OrderService.users", "GET /api/users/active")} <= linked
+
+
+def test_i20_every_cause_is_kept(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {
+                "keel.json": json.dumps({"tenancy": {"requestConnection": ["req.db"]}}),
+                "r.js": "const router = express.Router(); const S = require('./s');\nrouter.get('/o/:id', verifyToken, async (req, res) => { await S.loadSettings(); return S.readOrder(req.params.id); });\nmodule.exports = router;",
+                "s.js": """const Settings = mongoose.model('settings', a);
+const Order = mongoose.model('orders', b);
+module.exports = { loadSettings() { return Settings.findOne({ key: 'x' }); }, readOrder(id) { return Order.findOne({ _id: id }); } };""",
+            },
+        )
+    )
+    causes = {f["tech"].split(" uses")[0] for f in rules(g, "security.global-model")}
+    assert causes == {"loadSettings", "readOrder"}
+
+
+def test_i21_unbounded_list_needs_a_returned_unkeyed_list(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {
+                "keel.json": json.dumps({"tenancy": {"requestConnection": ["conn"]}}),
+                "r.js": "const router = express.Router(); const S = require('./s');\nrouter.get('/a', verifyToken, (req, res) => S.all(req.db));\nrouter.get('/b', verifyToken, (req, res) => S.mine(req.db, req.user));\nrouter.get('/c', verifyToken, (req, res) => S.role(req.db, req.user));\nmodule.exports = router;",
+                "s.js": """module.exports = {
+  all(conn) { const M = conn.model('orders'); return M.find({ status: 'open' }); },
+  mine(conn, user) { const M = conn.model('notes'); return M.find({ userId: user.id }); },
+  role(conn, user) { const M = conn.model('roles'); const r = M.find({}); return r.some(x => x.ok) ? 1 : 0; },
+};""",
+            },
+        )
+    )
+    assert [f["file"] + ":" + f["tech"] for f in rules(g, "performance.unbounded-list")] == ["s.js:all"]
+
+
+def test_i22_generated_file_hint(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {
+                "vendor.bundle.js": "module.exports={handle(x){return x}};" + "var a=1;" * 60000,
+                "c.js": "const S = require('./vendor.bundle');\nmodule.exports={run(x){ return S.handle(x); }};",
+            },
+        )
+    )
+    step = next(n for n in g["nodes"] if n.get("skipped"))
+    assert step["skipped"] == "generated" and "alwaysRead" in step["doc"]
+
+
+def test_i23_route_params_are_strings(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {"r.js": "const router = express.Router();\nrouter.get('/t/:id', verifyToken, async (req, res) => res.json(await Tx.findOne({ transactionId: req.params.id })));\nrouter.get('/u', verifyToken, async (req, res) => res.json(await Tx.findOne({ euid: req.query.euid })));\nmodule.exports = router;"},
+        )
+    )
+    found = {f["node"]: f["severity"] for f in rules(g, "security.nosql-operator-injection")}
+    assert found == {"ts:r.js#GET /u handler": "high"}
+
+
+# ---------------------------------------------------------------- found on open-source apps (Juice Shop, Robot Shop)
+def test_sql_injection_and_sequelize_filters(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {"r.js": """const router = express.Router();
+router.post('/login', async (req, res) => res.json(await models.sequelize.query(`SELECT * FROM Users WHERE email = '${req.body.email}'`)));
+router.post('/w', verifyToken, async (req, res) => res.json(await WalletModel.findOne({ where: { UserId: req.body.UserId } })));
+router.get('/s', verifyToken, async (req, res) => res.json(await models.sequelize.query('SELECT * FROM P WHERE name = ?', { replacements: [req.query.q] })));
+module.exports = router;"""},
+        )
+    )
+    assert [(f["rule"], f["line"]) for f in rules(g, "security.sql-injection")] == [("security.sql-injection", 2)]
+    assert not rules(g, "security.nosql-operator-injection")
+
+
+def test_flask_routes(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {"payment.py": "from flask import Flask, Blueprint\napp = Flask(__name__)\nbp = Blueprint('x', __name__, url_prefix='/admin')\n\n@app.route('/pay/<int:id>', methods=['POST'])\ndef pay(id):\n    return 'ok'\n\n@app.route('/health')\ndef health():\n    return 'ok'\n\n@bp.route('/stats')\ndef stats():\n    return 'ok'\n"},
+        )
+    )
+    eps = {n["name"] for n in g["nodes"] if n["kind"] == "endpoint"}
+    assert {"POST /pay/{id}", "GET /health", "GET /admin/stats"} <= eps

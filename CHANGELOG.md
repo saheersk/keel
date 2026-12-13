@@ -1,5 +1,33 @@
 # Keel releases
 
+## Unreleased
+
+Findings people can trust: request data is traced through the code, every finding says how sure keel is, and one cause is one finding.
+
+### Upgrading
+
+- **Finding ids change** for injection, SSRF, eval and the per-endpoint flow rules (global model, owner check, unbounded list). Entries in `ignore` that name these rules by id may need updating.
+- **Sign-in verdicts change** when there is no `keel.json`: app-wide middleware (logging, body parsing, CORS, passport setup) no longer counts as sign-in, so public routes show "No sign-in detected" again.
+
+### Findings
+- **Request-data tracing (taint).** Values from `req.body`, `req.query`, `req.params`, headers and cookies are followed through variables, destructuring, string building and calls into other functions (up to 5 deep). New and moved rules: SQL injection (`sequelize.query`, `knex.raw`, `$queryRawUnsafe` built from request text), NoSQL operator injection, regex injection, SSRF, eval, shell, path traversal, mass assignment. Each finding shows the value path, e.g. `req.body → entry → S.handle() → filter`.
+- **Confidence on every finding:** exact, likely or name-only. Lists are sorted by severity and confidence; name-only matches are low severity.
+- **One finding per root cause.** A problem in a helper reached from many endpoints is one finding with the list of endpoints, and every cause on an endpoint is kept (a harmless one no longer hides a dangerous one).
+- `req.params` values are strings and are no longer reported as operator injection; Sequelize `{ where }` filters are not NoSQL.
+- `unbounded-list` fires only for a list returned to the caller with no page size and no filter on a narrow key (id, user, owner, email, or `tenancy.narrowKeys`).
+
+### Map
+- One endpoint for one handler mounted under several paths, with an "also mounted at" list; front-end calls to any of the paths link to it.
+- Imports through `tsconfig.json` `baseUrl` and `paths` (including `extends`) are followed, and `` `${ApiUrls.X}/${id}` `` URLs are resolved.
+- A base URL keel cannot resolve (`this.hostServer + '/rest/x'`) no longer turns the call into a missing endpoint.
+- Flask routes and blueprints are read.
+- Files skipped as generated say so, and `limits.alwaysRead` reads them anyway.
+
+### Viewer
+- Clicking an issue shows only its path (screens, endpoints, the calls in between, what the problem unit touches) and frames it; in the Map it opens the problem unit's flow.
+- Map: **+ / − / Fit / ↑** buttons. + goes into the nearest box, − comes back out a level.
+- System view: zoom with the wheel or buttons, drag to move, and click a part to see what it does, its busiest endpoints, tables, callers or jobs. Double-click still opens it in the Map.
+
 ## v1.2.0
 
 Large codebases open as a zoomable Map, and the map and findings are more accurate (all 17 issues from the 1.x field report).
