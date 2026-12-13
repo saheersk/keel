@@ -1693,7 +1693,7 @@
   // keel watch: the map reloads itself when the code changes, on the same tab and the same unit
   const liveTab = sessionStorage.getItem("keel.liveTab");
   if (liveTab) { sessionStorage.removeItem("keel.liveTab"); if (liveTab !== state.tab) goTab(liveTab); }
-  if (location.protocol.startsWith("http")) {
+  if (G.meta.live && location.protocol.startsWith("http")) {
     let version = null;
     const poll = async () => {
       try {

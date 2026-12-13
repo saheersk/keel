@@ -141,7 +141,7 @@
 
   <div class="hero">
     <div>
-      <div class="eyebrow">● &nbsp; Open source &nbsp; / &nbsp; Runs locally</div>
+      <div class="eyebrow">● &nbsp; Open source &nbsp; / &nbsp; Runs locally &nbsp; / &nbsp; <a href="https://github.com/saheersk/keel/releases/tag/v2.1.0" style="color:inherit">v2.1</a></div>
       <h1>Change code.<em>See the ripple.</em></h1>
       <p class="lead">Keel maps the path from a click to a database write. See which screens depend on your change and which tests to run before you merge.</p>
       <div class="cta"><a class="btn solid" href="demo/">Explore the demo ↗</a><a class="btn" href="#start">Map my code</a></div>
@@ -237,7 +237,7 @@
           <li><b>System view:</b> zoom the architecture, click any part to see what it does, what it talks to and where it is weak</li>
         </ul>
       </div>
-      <div class="brief"><h4>Checked on real open source</h4><p>On OWASP Juice Shop, a shop built with known security holes, keel traces the login and search SQL injections, the profile-image SSRF and two path traversals from the request to the exact line. A missed or noisy rule we find on a real codebase becomes a test in keel's suite.</p></div>
+      <div class="brief"><h4>Checked on real open source</h4><p>On OWASP Juice Shop, a shop built with known security holes, keel traces the login and search SQL injections, the profile-image SSRF and two path traversals from the request to the exact line. On cal.com (about 5,000 TypeScript files) it maps the NestJS API, 102 Prisma tables and every read and write to them. A missed or noisy rule we find on a real codebase becomes a test in keel's suite.</p></div>
     </div>
 
     <div class="feat flip">
@@ -301,17 +301,17 @@
           <li><b>Teams using AI coding agents</b></li>
         </ul>
       </div>
-      <div class="brief"><h4>Reads today</h4><p>Python back ends (FastAPI, Flask, SQLAlchemy, raw SQL, background jobs), Node back ends (Express, MongoDB / Mongoose, Sequelize, queues) and TypeScript front ends (React, Angular), web and mobile, including several services in one map. More languages are on the roadmap.</p></div>
+      <div class="brief"><h4>Reads today</h4><p>Python back ends (FastAPI, Flask, SQLAlchemy, raw SQL, background jobs), Node back ends (Express, NestJS, Next.js routes, Prisma, MongoDB / Mongoose, Sequelize, Redis, queues), Go and Java services (named routes, Spring controllers) and TypeScript front ends (React, Next.js, Angular), web and mobile. Several services, or one route mounted by several servers, in one map.</p></div>
     </div>
   </section>
 
   <section id="start">
     <div class="sh"><i>04</i><h2>Get started</h2></div>
     <p class="sub">Two minutes. Needs Python 3.10+, Node 18+ and git.</p>
-<pre class="code hud">git clone https://github.com/saheersk/keel && cd keel
-npm install && pip install -e .
+<pre class="code hud">pip install https://github.com/saheersk/keel/releases/download/v2.1.0/keel_code_map-2.1.0-py3-none-any.whl
 
 keel analyze /path/to/your/repo --serve        <i># open the map in your browser</i>
+keel watch /path/to/your/repo                  <i># live map that updates on every save</i>
 keel analyze /path/to/your/repo --base main    <i># what your branch changes</i>
 keel status                                    <i># terminal view, run inside your repo</i>
 keel install-skill /path/to/your/repo --agent codex   <i># Codex skill</i>
