@@ -609,7 +609,7 @@ export function frameworks({
             [argFile, arg] = headValue;
           }
         }
-        if (!url) return;
+        if (!url || (object === "request" && method === "get" && !url.includes("/"))) return;
         // 'http://' + catalogueHost + ':8080/product/' + sku: another service, named by its host variable's default
         let hostService = null;
         const hostMatch = url.match(/^https?:\/\/\{\}(?::\d+)?(\/.*)?$/);
@@ -710,6 +710,41 @@ export function frameworks({
   }
   // request data -> dangerous use, per function and across resolved calls
   const fnUnits = [];
+  // Pages Router default exports dispatch multiple verbs. Preserve that uncertainty.
+  for (const p of parsed) {
+    const route = p.r.match(/^(.*?)(?:src\/)?pages\/(api\/.+)\.[jt]sx?$/);
+    if (!route || route[2].endsWith(".d")) continue;
+    const stmt = p.sf.statements.find(s => ts.isExportAssignment(s) || s.modifiers?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword));
+    if (!stmt) continue;
+    const path = "/" + route[2].replace(/\/index$/, "").replace(/\[([\w-]+)\]/g,"{$1}");
+    const name = "ANY " + path;
+    const id = add("ep:" + name + (byId.has("ep:" + name) ? "@" + p.r : ""),name,"endpoint",p,stmt,
+      {method:"ANY",path,server:route[1].replace(/\/$/,"") || "next",framework:"next-pages"});
+    const target = p.decls.get(stmt.expression?.text || stmt.name?.text || "default");
+    if (target) link(id,target,"handles",stmt);
+  }
+  // Next.js App Router. Route groups do not appear in the URL.
+  for (const p of parsed) {
+    const match = p.r.match(/^(.*?)(?:src\/)?app\/(api(?:\/.*?)?)\/route\.[jt]sx?$/);
+    if (!match) continue;
+    const path = "/" + match[2].split("/").filter(x => !x.startsWith("(")).map(x =>
+      x.replace(/^\[([\w-]+)\]$/, "{$1}")).join("/");
+    for (const stmt of p.sf.statements) {
+      if (!stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
+      const declarations = ts.isVariableStatement(stmt) ? stmt.declarationList.declarations : [stmt];
+      for (const decl of declarations) {
+        const method = decl.name?.text;
+        if (!/^(GET|POST|PATCH|DELETE|PUT|OPTIONS|HEAD)$/.test(method)) continue;
+        const name = method + " " + path;
+        const id = add("ep:" + name + (byId.has("ep:" + name) ? "@" + p.r : ""), name, "endpoint", p, decl,
+          {method, path, server: match[1].replace(/\/$/, "") || "next", framework:"next"});
+        const init = decl.initializer;
+        const fn = init && ts.isCallExpression(init) && init.arguments.find(ts.isIdentifier);
+        const target = (fn && p.decls.get(fn.text)) || p.decls.get(method);
+        if (target) link(id, target, "handles", decl);
+      }
+    }
+  }
   for (const p of parsed)
     for (const t of p.tops) {
       const node = t.node?.parameters ? t.node : t.node?.initializer?.parameters ? t.node.initializer : null;
