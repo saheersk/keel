@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends
+
 from ..db import get_db
-from ..models import Products, Categories, Reviews, Inventory
 from ..deps import require_admin
+from ..models import Categories, Inventory, Products, Reviews
 from ..services import search
 
 router = APIRouter(prefix="/api/products")

@@ -1,5 +1,5 @@
 from .db import SessionLocal
-from .services import mailer, inventory
+from .services import inventory, mailer
 
 
 def send_receipt(user, order):

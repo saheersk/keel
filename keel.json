@@ -1,5 +1,5 @@
 {
-  "exclude": ["tests/fixtures/", "viewer/vendor.js", "node_modules/"],
+  "exclude": ["tests/fixtures/", "examples/shop/", "viewer/vendor.js", "node_modules/"],
   "entrypoints": [],
   "publicEndpoints": [],
   "ignore": [],
