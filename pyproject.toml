@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "keel-code-map"
-version = "1.7.0"
+version = "1.7.1"
 description = "A 3D hologram of how your codebase flows: screens → API → server → data, with change impact, test gaps and plain-English issues."
 dependencies = ["tree-sitter>=0.24,<0.26", "tree-sitter-go>=0.23,<0.26", "tree-sitter-java>=0.23,<0.24"]
 requires-python = ">=3.10"
