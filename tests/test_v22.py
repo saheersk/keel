@@ -150,3 +150,26 @@ def test_issue_owner_is_who_wrote_the_flagged_line(tmp_path):
     g = pipeline.build(root)
     flagged = [f for f in g["findings"] if f["file"] == "app.py" and f["line"] >= 8]
     assert flagged and all(f["owner"] == "Ben" and f["ownerSource"] == "line" for f in flagged)
+
+
+def test_i29_registry_url_joined_with_plus(tmp_path):
+    g = pipeline.build(project(tmp_path, {
+        "server/app.js": """const express = require('express'); const app = express();
+app.put('/api/orders/:id', (req, res) => res.json({}));
+app.delete('/api/orders/:id', (req, res) => res.json({}));
+app.get('/api/orders/:id/items', (req, res) => res.json([]));
+app.get('/api/orders/:id/lines/:line', (req, res) => res.json({}));
+app.listen(3000);""",
+        "web/src/environments/environment.ts": "export const environment = { apiDomain: 'https://api.example.com/api' };",
+        "web/src/app/api-urls.service.ts": "import { environment } from '../environments/environment';\nexport const domain = environment.apiDomain;\nexport const ApiUrls = { ORDERS: `${domain}/orders` };",
+        "web/src/app/order.service.ts": """import { ApiUrls } from './api-urls.service';
+export class OrderService { private http = inject(HttpClient);
+  update(id, body) { return this.http.put(ApiUrls.ORDERS + '/' + id, body); }
+  remove(id) { return this.http.delete(ApiUrls.ORDERS + `/${id}`); }
+  items(id) { return this.http.get(`${ApiUrls.ORDERS}/${id}/items`); }
+  line(id, n) { return this.http.get(ApiUrls.ORDERS + '/' + id + '/lines/' + n); } }""",
+    }))
+    links = http_links(g)
+    for method, ep in [("update", "PUT /api/orders/:id"), ("remove", "DELETE /api/orders/:id"),
+                       ("items", "GET /api/orders/:id/items"), ("line", "GET /api/orders/:id/lines/:line")]:
+        assert ("OrderService." + method, "endpoint", ep) in links, method

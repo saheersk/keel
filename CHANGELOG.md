@@ -1,5 +1,13 @@
 # Keel releases
 
+## v2.2.1
+
+- Link front-end URLs joined as `ApiUrls.X + '/' + id` (and longer joins such as `+ '/lines/' + n`): the registry value is the leftmost part of the `+` chain (I29).
+
+```bash
+pipx install https://github.com/saheersk/keel/releases/download/v2.2.1/keel_code_map-2.2.1-py3-none-any.whl
+```
+
 ## v2.2.0
 
 - Say why each endpoint has no front-end caller: only tests call it, outside systems (webhooks, OAuth, cron, health), a different method, an ambiguous match, server-to-server, tRPC (not followed yet), or nothing found. The report and Explore → API flows show the link rate and the breakdown; `graph.json` has it under `callers`.
