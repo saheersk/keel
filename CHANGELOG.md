@@ -1,5 +1,15 @@
 # Keel releases
 
+## v1.7.0
+
+- Parse Go and Java with Tree-sitter. Trace named Go routes and Spring controllers, local calls, and supported cross-service HTTP calls.
+- Show inferred or assigned issue owners. Share a handoff with the system share dialog or copy it to the clipboard.
+- Install the GitHub release wheel with the viewer, TypeScript parser, repository skill and a packaged Node runtime dependency.
+
+```bash
+python -m pip install https://github.com/saheersk/keel/releases/download/v1.7.0/keel_code_map-1.7.0-py3-none-any.whl
+```
+
 ## v1.6.0
 
 - Import OTLP JSON server spans and JSONL requests. Group errors by route and status, refresh watched files, and compare measured p95 with a load estimate.

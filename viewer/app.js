@@ -1166,10 +1166,13 @@
         <div class="issue">
           <div class="kindline" style="margin:0 0 6px"><span class="chipx" style="background:${SEV[x.severity]}">${x.severity}</span><span>${CAT[x.category].icon} ${CAT[x.category].label}</span>${x.scope === "dev" ? '<span class="tag">dev only</span>' : ""}</div>
           <div class="ititle">${md(x.title)}</div>
+          <p>Owner · ${esc(x.owner || "Unassigned")} (${esc(x.ownerSource || "no history")})</p>
+          <div class="actions"><button class="btn" data-handoff="${esc(x.id)}">Share handoff</button>
+          <button class="btn" data-assign="${esc(x.id)}">Copy assignment</button></div>
           <h3>For everyone</h3><div class="plain">${md(x.plain)}</div>
           <h3>For the engineer</h3><div class="doc" style="border-color:var(--cyan)">${md(x.tech)}${x.line && n.file && vsc(n, x.line) ? ` <a href="${vsc(n, x.line)}">line ${x.line} ↗</a>` : ""}</div>
           <h3>Suggested fix</h3><div class="plain">${md(x.fix)}</div>
-          <div class="actions"><button class="btn" data-copy="${i}">⧉ Copy prompt for Claude Code</button><button class="btn" data-ignore="${esc(x.id)}" title="copy the keel.json entry that hides this">⊘ Not a problem</button></div>
+          <div class="actions"><button class="btn" data-copy="${i}">⧉ Copy prompt for Codex or Claude Code</button><button class="btn" data-ignore="${esc(x.id)}" title="copy the keel.json entry that hides this">⊘ Not a problem</button></div>
         </div>`).join("");
     }
     if (state.dtab === "tests") {
@@ -1191,7 +1194,7 @@
           + (n.lineCoverage !== undefined ? ` Measured: ${Math.round(n.lineCoverage * 100)}% of its lines ran.` : "") + `</div>`;
       return head + `<h3>What good tests check here</h3>`
         + ideas.map((i) => `<div class="check ${i.ok ? "ok" : ""}"><span>${i.ok ? "✓" : "○"}</span><span>${md(i.text)}</span></div>`).join("")
-        + (todo ? `<div class="actions"><button class="btn" data-copy-ideas="1">⧉ Copy test prompt for Claude Code</button></div>` : "")
+        + (todo ? `<div class="actions"><button class="btn" data-copy-ideas="1">⧉ Copy test prompt for Codex or Claude Code</button></div>` : "")
         + (by.length ? `<h3>Tests that reach it · ${by.length}</h3>` + by.map((t) => `<div class="link" data-id="${esc(t.id)}"><span class="via" style="color:${floorColor(5)}">test</span><span class="nm">${esc(t.name)}</span><span class="ln">${esc(t.file.split("/").pop())}</span></div>`).join("") : "");
     }
     const ins = inc.get(n.id), outs = [...out.get(n.id)].sort((a, b) => (a.line || 0) - (b.line || 0));
@@ -1226,12 +1229,35 @@
     const sa = t.closest("[data-sim]")?.dataset.sim;
     if (sa === "run") { if (sim.run) { stopSim(); renderDetail(); } else runSim(n); return; }
     if (sa === "find") { stopSim(); sim.rps = Math.max(1, model(costOf(n.id), PROFILES[sim.profile]).cap * 1.15); renderDetail(); return; }
+    const handoff = t.closest("[data-handoff],[data-assign]");
+    if (handoff) {
+      const id = handoff.dataset.handoff || handoff.dataset.assign;
+      const finding = findings.find(f => f.id === id);
+      if (!finding) return;
+      if (handoff.dataset.assign) {
+        const owner = prompt("Owner or team name for keel.json", finding.owner || "");
+        if (owner?.trim()) {
+          await copyText(JSON.stringify({owners:{[id]:owner.trim()}},null,2));
+          handoff.textContent = "Merge into keel.json";
+        }
+        return;
+      }
+      const text = [finding.owner || "Team",finding.title,
+        (finding.file || n.file || n.name) + " · line " + (finding.line || n.line || "?"), finding.fix].join("\n");
+      if (navigator.share) {
+        try { await navigator.share({title:"Keel review",text}); return; }
+        catch (error) { if (error.name === "AbortError") return; }
+      }
+      await copyText(text);
+      handoff.textContent = "Handoff copied";
+      return;
+    }
     const copy = t.closest("[data-copy]");
-    if (copy) { await copyText(claudePrompt((findingsOf.get(n.id) || [])[+copy.dataset.copy])); copy.textContent = "✓ Copied: paste into Claude Code"; return; }
+    if (copy) { await copyText(claudePrompt((findingsOf.get(n.id) || [])[+copy.dataset.copy])); copy.textContent = "✓ Copied: paste into your agent"; return; }
     const ci = t.closest("[data-copy-ideas]");
-    if (ci) { await copyText(ideasPrompt(n, testIdeas(n))); ci.textContent = "✓ Copied: paste into Claude Code"; return; }
+    if (ci) { await copyText(ideasPrompt(n, testIdeas(n))); ci.textContent = "✓ Copied: paste into your agent"; return; }
     const ct = t.closest("[data-copy-test]");
-    if (ct) { await copyText(testPrompt(n)); ct.textContent = "✓ Copied: paste into Claude Code"; return; }
+    if (ct) { await copyText(testPrompt(n)); ct.textContent = "✓ Copied: paste into your agent"; return; }
     const ign = t.closest("[data-ignore]");
     if (ign) { await copyText(`"${ign.dataset.ignore}"`); ign.textContent = "✓ Copied: add it to \"ignore\" in keel.json"; return; }
     const step = t.closest("[data-step]");

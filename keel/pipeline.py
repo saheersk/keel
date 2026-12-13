@@ -79,6 +79,13 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
     graph.set_degrees(nodes, edges)
     cov = coverage.compute(nodes, edges, measured)
     found = _findings(cur, cfg)
+    assignments = cfg.get("owners") or {}
+    for issue in found:
+        target = issue.get("cause") or issue["node"]
+        owners = nodes.get(target, {}).get("owners") or []
+        assigned = assignments.get(issue["id"]) or assignments.get(target)
+        issue["owner"] = assigned or (owners[0]["name"] if owners else None)
+        issue["ownerSource"] = "assigned" if assigned else "history" if owners else "unassigned"
     findings.mark(nodes, found)
     if change is not None:
         change["newFindings"] = identity.introduced(_findings(before, cfg), found)
