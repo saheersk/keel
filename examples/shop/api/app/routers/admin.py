@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends
+
 from ..db import get_db
-from ..models import Orders, Users, AuditLog
 from ..deps import require_admin
+from ..models import AuditLog, Orders, Users
 from ..services import inventory
 
 router = APIRouter(prefix="/api/admin")

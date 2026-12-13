@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends
+
 from ..db import get_db
-from ..models import Users, Sessions
 from ..deps import current_user
+from ..models import Sessions, Users
 
 router = APIRouter(prefix="/api/auth")
 

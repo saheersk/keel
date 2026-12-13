@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends
+
 from ..db import get_db
-from ..models import Shipments, Orders
-from ..deps import require_admin, current_user
+from ..deps import current_user, require_admin
+from ..models import Orders, Shipments
 from ..services import mailer
 
 router = APIRouter(prefix="/api/shipping")
