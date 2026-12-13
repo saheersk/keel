@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Map accuracy (from the 1.x field report)
+
+- Express sign-in middleware wrapped in an arrow function, `(req, res, next) => Auth.verifyToken(req, res, next)`, now counts as sign-in. Role middleware wrapped the same way, `requireRole(['ADMIN'])(req, res, next)`, keeps its roles. Without `auth.middleware` in keel.json, the route's own middleware names are used. (I1)
+- Angular URL registries kept as exported objects (`ApiUrls.ORDERS`) are read across files, including aliases like `const domain = environment.apiDomain`. The path part of the base URL (`https://api.example.com/api`) comes from the environment file, or from `http.baseUrlVars: {"domain": "/api"}`. (I4)
+- Collection names passed as constants (`conn.model(COLLECTION_NAMES.ORDERS)`) resolve to the real table. A name that cannot be resolved, such as a helper's `modelName` parameter, no longer becomes a table. (I5)
+- Angular NgModule lazy routes keep the parent path (`/users/list`) and inherit parent guards. Duplicate guard names are removed. (I6)
+- Express apps built inside test files no longer add endpoints or servers. (I7)
+- `conn.model('x').findOne()` written inline counts as a query on `x`, for reads, writes and query-in-loop. (I14)
+- Unnamed route handlers are named after their route (`GET /orders/:id handler`), so editing a line above them no longer marks them as changed. (I15)
+- Files up to 1.5 MB are read; big files are skipped only if they look minified or generated. A call into a skipped file shows as a "not read" step instead of ending the flow silently. (I17)
+
+### Findings people can trust
+
+- FastAPI sign-in classes named `JWTBearer`, `HTTPBearer`, `OAuth2PasswordBearer` or `APIKeyHeader` count as sign-in. (I2)
+- The owner check ignores comments and variable names. It looks for an owner field in the query filter, or a comparison after the lookup. Set `tenancy.ownerFields` to name your own fields. (I3)
+- NoSQL operator injection is high only when request data reaches the filter without validation. A filter merely named `query` is low. A filter of fixed values is not flagged. (I8)
+- Floating-promise findings point at the call itself and name it. Every JS rule's detail shows the exact expression. (I9)
+- New for JavaScript: `eval` / `new Function` / string timers (I11), SSRF and missing timeouts on `axios`, `fetch` and `got` in request paths (I13). Secret names like `accessToken` and `WHATSAPP_API_KEY` are caught (I12).
+- New rule `security.webhook-signature`: a POST webhook whose code never reads a signature header or computes an HMAC. Commented-out checks do not count. Add header names under `webhooks.signatureHeaders`. (I16)
+
 - New **Map** view (key `1`, the default): a zoomable canvas you click into, from the whole system to folders, files and one function's flow. It draws one level at a time, so a 60,000-unit codebase opens in under a second and stays at 60 fps. Switch between **Folders** and **API** (features → sub-features → endpoints). Boxes on the right show what this level talks to outside itself. **3D of this** shows only the part you are inside. It replaces the 2D view.
 - System view: double-click a box to open that part in the Map. Big systems show the busiest outside services and group the rest. Endpoint counts per server are fixed, and maps that list servers as objects no longer break the view.
 - Big maps (over 3,000 units) load a lighter `graph.js`: source code moves to `code/` files fetched when you open a unit's code, and links are stored compactly. On a 63,000-unit map this cuts the first load from 55 MB to 25 MB (2 MB gzipped). `graph.json` keeps the full format for tools.

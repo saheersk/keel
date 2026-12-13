@@ -16,7 +16,15 @@ const HTTP_CLIENTS = new Set(["api", "http", "client", "axios", "apiClient", "re
 import { frameworks } from "./frameworks.mjs";
 const {files: tracked, config = {}} = JSON.parse(fs.readFileSync(0,"utf8") || "{}");
 const allowed = tracked && new Set(tracked), visited = new Set(), skippedFiles = [];
-const MAX_FILE_BYTES = config.limits?.maxFileBytes ?? 300_000;
+// Hand-written files can be large (an 8,000-line service is real), so the limit is high;
+// big files that look generated or minified (very long lines) are still skipped.
+const MAX_FILE_BYTES = config.limits?.maxFileBytes ?? 1_500_000;
+const LOOK_AT = 300_000;
+function looksMinified(p) {
+  const text = fs.readFileSync(p, "utf8");
+  const lines = text.split("\n");
+  return text.length / lines.length > 300 || lines.some((l) => l.length > 20_000);
+}
 
 const repo = path.resolve(process.argv[2]);
 const files = [];
@@ -38,7 +46,8 @@ const files = [];
       if (allowed && !path.relative(repo,real).startsWith("..") && !allowed.has(file)) continue;
       const reason = /\.(d|min)\.[jt]sx?$/.test(e.name) ? "generated" :
         /^(eslint|tailwind|vite|jest|webpack|vitest|postcss)\.config\.[mc]?[jt]s$/.test(e.name) ? "tool config" :
-        fs.statSync(p).size > MAX_FILE_BYTES ? "size limit" : null;
+        fs.statSync(p).size > MAX_FILE_BYTES ? "size limit" :
+        fs.statSync(p).size > LOOK_AT && looksMinified(p) ? "generated" : null;
       if (reason) skippedFiles.push({file, reason});
       else files.push(p);
     }
@@ -56,6 +65,24 @@ const appOf = (file) => {
   return "";
 };
 
+// a call into a skipped file stops there: show that step on the map instead of ending the flow silently
+const skippedAbs = new Map(skippedFiles.map((x) => [path.join(repo, x.file), x.reason]));
+const skippedNodes = new Map();
+function skippedImport(fromFile, spec) {
+  if (!spec || !spec.startsWith(".")) return null;
+  const base = path.resolve(path.dirname(fromFile), spec);
+  const hit = [base, ...EXT.map((e) => base + e), ...EXT.map((e) => path.join(base, "index" + e))].find((c) => skippedAbs.has(c));
+  if (!hit) return null;
+  const file = rel(hit), id = "skipped:" + file;
+  if (!skippedNodes.has(id)) {
+    const reason = skippedAbs.get(hit);
+    const node = { id, name: `${path.basename(file)} (not read: ${reason})`, kind: "function", lang: "ts", file, line: 1, group: file.split("/")[0], skipped: reason,
+      doc: `keel did not read this file (${reason}), so the flow stops here. Raise limits.maxFileBytes in keel.json to follow it.` };
+    skippedNodes.set(id, node);
+    nodes.push(node);
+  }
+  return id;
+}
 function resolveImport(fromFile, spec) {
   if (!spec.startsWith(".") && !spec.startsWith("@/") && !spec.startsWith("~/")) return null;
   let base;
@@ -218,7 +245,16 @@ for (const { file, sf, r, tops, decls } of parsed) {
   for (const st of sf.statements) {
     if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier)) continue;
     const target = resolveImport(file, st.moduleSpecifier.text);
-    if (!target) continue;
+    if (!target) {
+      const skip = skippedImport(file, st.moduleSpecifier.text), clause = st.importClause;
+      if (skip && clause) {
+        if (clause.name) imports.set(clause.name.text, skip);
+        const nb = clause.namedBindings;
+        if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) imports.set(el.name.text, skip);
+        if (nb && ts.isNamespaceImport(nb)) imports.set(nb.name.text, skip);
+      }
+      continue;
+    }
     const tdecls = exportsOf(target);
     const clause = st.importClause;
     if (!clause || !tdecls) continue;
@@ -268,6 +304,7 @@ for (const { file, sf, r, tops, decls } of parsed) {
           if (ts.isIdentifier(obj)) {
             const imp = imports.get(obj.text);
             if (imp && typeof imp === "object" && imp.ns) link(imp.ns.get(prop), "calls");
+            else if (typeof imp === "string" && imp.startsWith("skipped:")) link(imp, "calls");
             if (HTTP_CLIENTS.has(obj.text) && HTTP_VERBS[prop]) {
               link(resolve(obj.text), "calls");
               const p = pathOfArg(n.arguments[0], consts);
@@ -292,5 +329,5 @@ for (const { file, sf, r, tops, decls } of parsed) {
 }
 
 for (const n of nodes) n.referenced = referenced.has(n.id);
-const {tests,servers} = frameworks({ts, parsed, nodes, edges, httpCalls, resolveImport, config, hash, codeOf, pathOfArg, HTTP_VERBS, repo, exportsOf});
+const {tests,servers} = frameworks({ts, parsed, nodes, edges, httpCalls, resolveImport, config, hash, codeOf, pathOfArg, HTTP_VERBS, repo, exportsOf, skippedImport});
 process.stdout.write(JSON.stringify({ nodes, edges, httpCalls, tests, servers, skippedFiles, parseErrors }));

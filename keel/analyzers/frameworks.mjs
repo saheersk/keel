@@ -16,6 +16,7 @@ export function frameworks({
   HTTP_VERBS,
   repo,
   exportsOf,
+  skippedImport,
 }) {
   const byFile = new Map(parsed.map((p) => [p.file, p])),
     byId = new Map(nodes.map((n) => [n.id, n]));
@@ -27,6 +28,8 @@ export function frameworks({
     pages = [],
     lazy = new Map();
   const line = (n) => n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1;
+  // test files may build their own express() apps: those routes are not the product's endpoints
+  const isTestFile = (r) => /(^|\/)(tests?|__tests__|spec|e2e)\//.test(r) || /\.(test|spec)\.[mc]?[jt]sx?$/.test(r);
   const text = (n) => n?.getText() || "";
   const join = (...s) => "/" + s.join("/").split("/").filter(Boolean).join("/");
   function walk(n, fn) {
@@ -34,6 +37,28 @@ export function frameworks({
     ts.forEachChild(n, (c) => {
       walk(c, fn);
     });
+  }
+  // http.baseUrlVars: a list of names, or {name: "/path prefix"}
+  const baseVars = Array.isArray(config.http?.baseUrlVars)
+    ? Object.fromEntries(config.http.baseUrlVars.map((v) => [v, ""]))
+    : config.http?.baseUrlVars || {};
+  // string values in environment files (environment.ts, environment.prod.ts): apiDomain -> 'https://x/api'
+  const envValues = new Map();
+  for (const p of parsed)
+    if (/(^|\/)environment[\w.-]*\.[jt]s$/.test(p.r))
+      walk(p.sf, (n) => {
+        if (ts.isPropertyAssignment(n) && n.initializer && ts.isStringLiteral(n.initializer) && !envValues.has(text(n.name)))
+          envValues.set(text(n.name), n.initializer.text);
+      });
+  function basePath(base) {
+    const v = envValues.get(base.split(".").at(-1));
+    if (!v) return "";
+    if (v.startsWith("/")) return v.replace(/\/$/, "");
+    try {
+      return new URL(v).pathname.replace(/\/$/, "");
+    } catch {
+      return "";
+    }
   }
   function add(id, name, kind, p, n, extra = {}) {
     if (!byId.has(id)) {
@@ -74,9 +99,16 @@ export function frameworks({
     p.models = new Map();
     p.queues = new Map();
     p.guards = [];
+    p.objects = new Map(); // top-level `const X = { ... }` object literals, for X.KEY lookups
+    p.consts = new Map(); // top-level `const x = <expression>` (strings and aliases like environment.apiDomain)
+    p.skipRefs = new Map(); // names imported from a file keel skipped (too big): calls stop at a marked step
     const bind = (name, s, member = "default") => {
       const other = source(p, s);
       if (other) p.refs.set(name, [other, member]);
+      else if (s && skippedImport) {
+        const id = skippedImport(p.file, s);
+        if (id) p.skipRefs.set(name, id);
+      }
     };
     for (const st of p.sf.statements) {
       if (ts.isImportDeclaration(st)) {
@@ -95,6 +127,10 @@ export function frameworks({
             else bind(d.name.text, v.arguments[0]?.text);
           }
           if (/^new (?:\w+\.)?Queue\(/.test(text(v))) p.queues.set(d.name.text, v.arguments[0]?.text);
+          if (ts.isIdentifier(d.name)) {
+            if (ts.isObjectLiteralExpression(v)) p.objects.set(d.name.text, v);
+            else if (!ts.isCallExpression(v) || text(v.expression) !== "require") p.consts.set(d.name.text, v);
+          }
           if (ts.isNewExpression(v)) p.alias.set(d.name.text, text(v.expression));
         }
       if (ts.isClassDeclaration(st) && st.name) {
@@ -119,6 +155,7 @@ export function frameworks({
         else if (ts.isFunctionExpression(value) || ts.isArrowFunction(value) || ts.isMethodDeclaration(value))
           unit(p, name, value);
       }
+      if (ts.isObjectLiteralExpression(right)) p.objects.set(m[1] || "default", right);
       if (ts.isObjectLiteralExpression(right))
         for (const prop of right.properties)
           expose(text(prop.name), prop.initializer || (ts.isMethodDeclaration(prop) ? prop : prop.name));
@@ -129,9 +166,56 @@ export function frameworks({
     const [other, symbol] = p.refs.get(name) || [p, name];
     return [other, other.alias.get(symbol) || symbol];
   }
+  // what a constant expression stands for, across imports: X.KEY in an exported object, a const string, an alias.
+  // Returns [file, node] or null when it cannot be known (a function parameter, a computed value).
+  function constValue(p, expr, depth = 0) {
+    if (!expr || depth > 6) return null;
+    while (ts.isParenthesizedExpression(expr) || ts.isAsExpression?.(expr)) expr = expr.expression;
+    if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr) || ts.isTemplateExpression(expr) || ts.isObjectLiteralExpression(expr)) return [p, expr];
+    if (ts.isIdentifier(expr)) {
+      const local = p.consts.get(expr.text) || p.objects.get(expr.text);
+      if (local) return constValue(p, local, depth + 1);
+      const ref = p.refs.get(expr.text);
+      if (!ref) return null;
+      const [other, member] = ref;
+      const sym = other.alias.get(member) || member;
+      const v = other.objects.get(sym) || other.consts.get(sym);
+      return v ? constValue(other, v, depth + 1) : null;
+    }
+    if (ts.isPropertyAccessExpression(expr) || ts.isElementAccessExpression(expr)) {
+      const obj = constValue(p, expr.expression, depth + 1);
+      const k = ts.isPropertyAccessExpression(expr) ? expr.name.text : expr.argumentExpression?.text;
+      if (!obj || !k || !ts.isObjectLiteralExpression(obj[1])) return null;
+      const prop = obj[1].properties.find((x) => x.name && text(x.name).replace(/^['"]|['"]$/g, "") === k);
+      if (!prop) return null;
+      return constValue(obj[0], prop.initializer || prop.name, depth + 1);
+    }
+    return null;
+  }
+  const constString = (p, expr) => {
+    const v = constValue(p, expr);
+    return v && (ts.isStringLiteral(v[1]) || ts.isNoSubstitutionTemplateLiteral(v[1])) ? v[1].text : null;
+  };
+  // the function a middleware stands for: `(req, res, next) => Auth.verifyToken(req, res, next)` -> Auth.verifyToken,
+  // `(req, res, next) => requireRole(['ADMIN'])(req, res, next)` -> requireRole
+  function guardCallee(x) {
+    let body = x;
+    if (ts.isArrowFunction(x) || ts.isFunctionExpression(x)) {
+      body = x.body;
+      if (ts.isBlock(body) && body.statements.length === 1) {
+        const st = body.statements[0];
+        body = ts.isReturnStatement(st) ? st.expression : ts.isExpressionStatement(st) ? st.expression : body;
+      }
+      while (body && ts.isAwaitExpression(body)) body = body.expression;
+      if (!body || !ts.isCallExpression(body)) return text(x).split("(")[0];
+    }
+    while (ts.isCallExpression(body)) body = body.expression;
+    return text(body);
+  }
   function resolve(p, expr, owner) {
     const parts = expr.replace(/\?\.(?=\w)/g, ".").split(".");
     let name = parts.shift();
+    if (p.skipRefs.has(name)) return p.skipRefs.get(name);
     if (name === "this") {
       name = owner;
       const field = classes.get(key(p, name))?.fields.get(parts[0]);
@@ -154,10 +238,16 @@ export function frameworks({
       [p, name] = binding(p, base);
     }
   }
-  function handler(p, n) {
+  // unnamed handlers are named after what they serve ("GET /orders/:id handler"), never by line number,
+  // so deleting a line above them does not mark them as changed
+  function handler(p, n, hint) {
     if (!n) return;
-    if (ts.isArrowFunction(n) || ts.isFunctionExpression(n))
-      return unit(p, "callback@" + line(n) + "-" + n.pos, n, "handler");
+    if (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) {
+      const base = hint ? hint + " handler" : "callback";
+      let name = base;
+      for (let i = 2; p.decls.has(name); i++) name = base + " #" + i;
+      return unit(p, name, n, "handler");
+    }
     return resolve(p, text(n).split(".bind(")[0]);
   }
   for (const p of parsed) {
@@ -179,7 +269,7 @@ export function frameworks({
       }
       if (ts.isNewExpression(n) && /(^|\.)Worker$/.test(text(n.expression)) && n.arguments?.[0]?.text) {
         const [q, fn] = n.arguments;
-        link(add("job:" + q.text, q.text, "job", p, n), handler(p, fn), "runs", n);
+        link(add("job:" + q.text, q.text, "job", p, n), handler(p, fn, "job " + q.text), "runs", n);
       }
       if (!ts.isCallExpression(n)) return;
       const expr = text(n.expression),
@@ -224,7 +314,7 @@ export function frameworks({
         tests.push(t);
       }
       const route = expr.match(/^(\w+)\.(use|get|post|patch|put|delete)$/);
-      if (!route || !first) return;
+      if (!route || !first || isTestFile(p.r)) return;
       const [, obj, verb] = route;
       if (!/^(app|router|server)$/i.test(obj) && !sf.text.includes(obj + " = express(")) return;
       const router = key(p, obj);
@@ -251,7 +341,7 @@ export function frameworks({
             prefix: first.text?.startsWith("/") ? first.text : "",
           });
       } else if (first.text?.startsWith("/") && args.length)
-        routes.push({ p, n, router, path: first.text, method: HTTP_VERBS[verb], target: handler(p, args.pop()), mw: args });
+        routes.push({ p, n, router, path: first.text, method: HTTP_VERBS[verb], target: handler(p, args.pop(), HTTP_VERBS[verb] + " " + first.text), mw: args });
     });
   }
   function emit(r, current, url, mw, seen = new Set()) {
@@ -261,7 +351,7 @@ export function frameworks({
       .filter((g) => g.router === router && g.n.pos < n.pos && url.startsWith(g.prefix))
       .flatMap((g) => g.mw);
     const chain = [...guards, ...current.mw]
-      .map((x) => ({ name: text(x), id: resolve(p, text(x).split("(")[0]) }))
+      .map((x) => ({ name: text(x), id: resolve(p, guardCallee(x)) }))
       .concat(mw);
     const parents = mounts.filter((m) => m.child === router);
     if (parents.length) {
@@ -284,6 +374,15 @@ export function frameworks({
     link(id, r.target, "handles", r.n);
     for (const g of chain) link(id, g.id, "depends", r.n);
   }
+  // NgModule lazy routes: loadChildren points at users.module.ts, whose routes live in the
+  // users-routing.module.ts it imports (RouterModule.forChild). Those routes sit under the parent path too.
+  for (const [mod, part] of [...lazy]) {
+    for (const st of mod.sf.statements) {
+      if (!ts.isImportDeclaration(st)) continue;
+      const other = source(mod, st.moduleSpecifier.text);
+      if (other && other !== mod && !lazy.has(other) && /RouterModule\.forChild\s*\(/.test(other.sf.text)) lazy.set(other, part);
+    }
+  }
   for (const r of routes) emit(r, r, join(r.path), []);
   for (const page of pages) {
     const item = byId.get(page.id);
@@ -295,7 +394,7 @@ export function frameworks({
       parts.unshift(part);
       for (let x = part.n.parent; x; x = x.parent) if (part.p.parents?.has(x)) parts.unshift(part.p.parents.get(x));
     }
-    const guards = parts.flatMap((x) => x.guards);
+    const guards = [...new Set(parts.flatMap((x) => x.guards))];
     Object.assign(item, {
       kind: "page",
       path: join(...parts.map((x) => x.path)),
@@ -333,7 +432,10 @@ export function frameworks({
   // Persist the connection alongside each query, including imported global models.
   for (const p of parsed)
     walk(p.sf, (n) => {
-      if (!ts.isCallExpression(n) || !text(n.expression).endsWith(".model") || !n.arguments[0]?.text) return;
+      if (!ts.isCallExpression(n) || !text(n.expression).endsWith(".model") || !n.arguments[0]) return;
+      // the name must resolve to a string: `conn.model(modelName)` inside a helper is not a table
+      const name = constString(p, n.arguments[0]);
+      if (!name) return;
       const schema = n.arguments[1];
       const initializer =
         schema &&
@@ -342,12 +444,14 @@ export function frameworks({
           .flatMap((st) => st.declarationList.declarations)
           .find((d) => text(d.name) === text(schema))?.initializer;
       const collection =
-        n.arguments[2]?.text ||
+        (n.arguments[2] && constString(p, n.arguments[2])) ||
         text(initializer || schema).match(/collection\s*:\s*['"]([^'"]+)/)?.[1] ||
-        n.arguments[0].text;
+        name;
       const connection = text(n.expression.expression);
       const model = { collection, connection };
-      p.models.set(text(n.parent.name) || "default", model);
+      n.keelModel = model; // inline use: conn.model('x').findOne()
+      if (ts.isVariableDeclaration(n.parent)) p.models.set(text(n.parent.name), model);
+      else if (ts.isBinaryExpression(n.parent) && /^module\.exports$/.test(text(n.parent.left))) p.models.set("default", model);
       add("table:" + collection, collection, "table", p, n, { connections: [] });
     });
   for (const p of parsed) {
@@ -362,7 +466,7 @@ export function frameworks({
       }
       if (/^(?:io|socket)\.on$/.test(label) && call.arguments[0]?.text) {
         const event = call.arguments[0].text;
-        link(add("job:socket:" + event, event, "job", p, call), handler(p, call.arguments[1]), "runs", call);
+        link(add("job:socket:" + event, event, "job", p, call), handler(p, call.arguments[1], "socket " + event), "runs", call);
       }
     }
     for (const t of p.tops) {
@@ -381,9 +485,9 @@ export function frameworks({
           ts.isExpressionStatement(n.parent) &&
           /^\s*(?:public |private |static )*async\b/.test(byId.get(target)?.code || "")
         )
-          item.floating = true;
+          (item.floating ||= []).push({ line: line(n), call: text(n).replace(/\s+/g, " ").slice(0, 80) });
         const [other, symbol] = binding(p, object);
-        const model = other.models.get(symbol);
+        const model = n.expression.expression?.keelModel || other.models.get(symbol);
         if (
           model &&
           /^(find\w*|aggregate|countDocuments|create|insert\w*|update\w*|delete\w*|bulkWrite|replaceOne)$/.test(method)
@@ -400,7 +504,7 @@ export function frameworks({
           link(t.id, add("job:socket:" + n.arguments[0].text, n.arguments[0].text, "job", p, n), "enqueues", n);
         if (/^(cron|agenda)\.(schedule|define)$/.test(expr) && n.arguments.length) {
           const job = n.arguments[0].text || expr;
-          link(add("job:" + job, job, "job", p, n), handler(p, n.arguments.at(-1)), "runs", n);
+          link(add("job:" + job, job, "job", p, n), handler(p, n.arguments.at(-1), "job " + job), "runs", n);
         }
         const verb =
           expr === "fetch" ? text(n.arguments[1]).match(/method\s*:\s*['"]([A-Z]+)/)?.[1] || "GET" : HTTP_VERBS[method];
@@ -415,25 +519,33 @@ export function frameworks({
           )
         )
           return;
-        let arg = n.arguments[0];
+        let arg = n.arguments[0],
+          argFile = p;
         const ref = text(arg).match(/^this\.(\w+)\.(\w+)$/);
         if (ref && typeof fields?.get(ref[1]) === "string") {
           const [mod, cls] = binding(p, fields.get(ref[1]));
           arg = classes.get(key(mod, cls))?.fields.get(ref[2]) || arg;
         }
         if (!arg || typeof arg === "string") return;
+        // ApiUrls.ORDERS from an exported URL registry object, or a const holding the URL
+        if (ts.isPropertyAccessExpression(arg) || ts.isIdentifier(arg)) {
+          const cv = constValue(p, arg);
+          if (cv && !ts.isObjectLiteralExpression(cv[1])) [argFile, arg] = cv;
+        }
         let url = pathOfArg(arg, new Map());
         if (!url) return;
-        const base = text(arg).match(/^\x60\$\{([^}]+)\}/)?.[1];
-        if (
-          base &&
-          !/^(config\.|process\.env\.|environment\.|this\.)/.test(base) &&
-          !config.http?.baseUrlVars?.includes(base)
-        )
-          return;
-        const service =
-          base && !config.http?.baseUrlVars?.includes(base) && /(URL|HOST)$/.test(base) ? base.split(".").at(-1) : null;
-        if (base) url = url.replace(/^\{\}/, "");
+        let base = text(arg).match(/^\x60\$\{([^}]+)\}/)?.[1];
+        // `const domain = environment.apiDomain` in the registry file: follow the alias
+        const alias = base && argFile.consts.get(base);
+        if (alias && (ts.isPropertyAccessExpression(alias) || ts.isIdentifier(alias))) base = text(alias);
+        if (base && !/^(config\.|process\.env\.|environment\.|this\.)/.test(base) && !(base in baseVars)) return;
+        const service = base && !(base in baseVars) && /(URL|HOST)$/.test(base) ? base.split(".").at(-1) : null;
+        if (base) {
+          url = url.replace(/^\{\}/, "");
+          // the base may carry a path, e.g. https://api.example.com/api: keep that part
+          const prefix = base in baseVars ? baseVars[base] : !service ? basePath(base) : "";
+          if (prefix) url = join(prefix, url);
+        }
         if (
           !base &&
           !server &&
@@ -448,7 +560,9 @@ export function frameworks({
   }
   const servers = parsed
     .filter(
-      (p) => config.entrypoints?.includes(p.r) || (/\bexpress\s*\(/.test(p.sf.text) && /\.listen\s*\(/.test(p.sf.text)),
+      (p) =>
+        config.entrypoints?.includes(p.r) ||
+        (!isTestFile(p.r) && /\bexpress\s*\(/.test(p.sf.text) && /\.listen\s*\(/.test(p.sf.text)),
     )
     .map((p) => p.r);
   return { tests, servers };
