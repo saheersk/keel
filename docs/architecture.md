@@ -42,3 +42,19 @@ Nodes have `id`, `kind`, `name`, `file`, `line`, `layer` (0 to 5) and, depending
 ## Testing
 
 `tests/fixtures/sample_app` is a tiny shop: a FastAPI server, a React page and two tests, with known problems (a route without a sign-in check, a query in a loop, a call to an endpoint that does not exist). The suite maps it, and for change impact it builds a two-commit git repository from it.
+
+### Simulating failures
+
+Open System and choose the whole system, a feature or one endpoint. Click a box
+or choose a handler or table. Set the outage share, assumed recovery and optional
+recovery capacity, then choose **Simulate fix**. Click an exposed endpoint to inspect
+its code. **Clear failure** returns to the capacity model.
+
+The simulation uses static paths, including dependencies that may be conditional.
+It applies the outage only to exposed traffic surviving baseline overload. The
+recovered amount is limited to the smaller of assumed recovery times exposed
+outage traffic and the specified spare capacity. Background-only paths count as
+delays, separately from synchronous errors. Delayed rates count originating
+requests, not individual jobs. Cross-feature dependencies outside the selected
+scope appear separately and do not contribute to the selected traffic mix.
+No scenario runs code, sends traffic, or predicts that a repair will succeed.
