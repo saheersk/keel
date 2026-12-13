@@ -781,13 +781,21 @@
       }
     } else if (state.tab === "issues") {
       const cats = Object.keys(CAT);
-      const shown = findings.filter((f) => !state.catFilter || f.category === state.catFilter);
+      // severity and confidence filters; name-only guesses stay hidden unless asked for
+      const base = findings.filter((f) => state.showGuesses || f.confidence !== "name-only");
+      const guesses = findings.filter((f) => f.confidence === "name-only").length;
+      const bySev = (f) => !state.sevFilter || f.severity === state.sevFilter;
+      const shown = base.filter((f) => (!state.catFilter || f.category === state.catFilter) && bySev(f))
+        .sort((a, b) => ({ high: 0, medium: 1, low: 2 })[a.severity] - ({ high: 0, medium: 1, low: 2 })[b.severity] || ({ exact: 0, likely: 1, "name-only": 2 })[a.confidence || "likely"] - ({ exact: 0, likely: 1, "name-only": 2 })[b.confidence || "likely"]);
+      const sevBtns = `<div class="filters sev">${[["", "All severities"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]]
+        .map(([v, l]) => `<button class="btn ${(state.sevFilter || "") === v ? "on" : ""}" data-sev="${v}" ${v ? `style="--sev:${SEV[v]}"` : ""}>${v ? `<i class="sevdot" style="background:${SEV[v]}"></i>` : ""}${l} ${base.filter((f) => (!state.catFilter || f.category === state.catFilter) && (!v || f.severity === v)).length}</button>`).join("")}
+        ${guesses ? `<button class="btn ${state.showGuesses ? "on" : ""}" data-guesses title="findings matched only by a name: often not real">${state.showGuesses ? "Hide" : "Show"} ${guesses} guesses</button>` : ""}</div>`;
       html = `<div class="note">Grouped by kind of problem. Each has a plain-English explanation, the technical detail, a fix and a Claude Code prompt. Not a real problem? Hide it with <code>ignore</code> in keel.json.</div>
-        <div class="filters">${[["", "All", findings.length], ...cats.map((c) => [c, CAT[c].label, findings.filter((f) => f.category === c).length])]
-          .map(([c, l, n]) => `<button class="btn ${(state.catFilter || "") === c ? "on" : ""}" data-filter="${c}">${l} ${n}</button>`).join("")}</div>`
+        <div class="filters">${[["", "All", base.filter(bySev).length], ...cats.map((c) => [c, CAT[c].label, base.filter((f) => f.category === c && bySev(f)).length])]
+          .map(([c, l, n]) => `<button class="btn ${(state.catFilter || "") === c ? "on" : ""}" data-filter="${c}">${l} ${n}</button>`).join("")}</div>${sevBtns}`
         + cats.filter((c) => !state.catFilter || c === state.catFilter).map((c) => {
           const fs = shown.filter((f) => f.category === c);
-          if (!fs.length) return `<div class="grp">${CAT[c].icon} ${CAT[c].label}</div><div class="note" style="color:${STATE.ok}">✓ nothing found</div>`;
+          if (!fs.length) return `<div class="grp">${CAT[c].icon} ${CAT[c].label}</div><div class="note" style="color:${STATE.ok}">${state.sevFilter ? "none at this severity" : "✓ nothing found"}</div>`;
           return `<div class="grp">${CAT[c].icon} ${CAT[c].label} · ${fs.length}</div>` + fs.map((f) =>
             `<div class="row k ${state.fid === f.id ? "sel" : ""}" data-id="${esc(f.cause || f.node)}" data-fid="${esc(f.id)}" data-dtab="issues" title="${esc(f.title.replace(/`/g, ""))}"><span class="dot" style="color:${SEV[f.severity]}"></span><span class="nm">${esc(f.title.replace(/`/g, ""))}</span>
               <span class="aside">${f.scope === "dev" ? '<span class="tag">dev</span>' : ""}<span class="chipx" style="background:${SEV[f.severity]}">${f.severity}</span></span></div>`).join("");
@@ -844,6 +852,9 @@
     }
     const ce = e.target.closest("[data-cmpenv]");
     if (ce) { state.cmpEnv = ce.dataset.cmpenv; renderList(); return; }
+    const sv = e.target.closest("[data-sev]");
+    if (sv) { state.sevFilter = sv.dataset.sev || null; renderList(); return; }
+    if (e.target.closest("[data-guesses]")) { state.showGuesses = !state.showGuesses; renderList(); return; }
     const flt = e.target.closest("[data-filter]");
     if (flt) { state.catFilter = flt.dataset.filter || null; renderList(); return; }
     const go = e.target.closest("[data-goto]");

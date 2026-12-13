@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Map: microservices and more data stores (found on Robot Shop and Juice Shop)
+- Raw MongoDB driver collections (`db.collection('users')`) are tables, with reads and writes.
+- Redis and ioredis clients are a data store; `get` and friends are reads, `set`, `del`, `incr` and friends are writes.
+- Sequelize models (`User.init(..., { tableName, sequelize })`, `sequelize.define`) are tables; `destroy`, `upsert`, `increment` count as writes.
+- Calls between services link to the other service's endpoint: `request('http://' + catalogueHost + ':8080/product/' + sku)` in Node and `requests.get('http://{user}:8080/check/{id}'.format(user=USER))` or f-strings in Python, where the host variable's default (`process.env.X || 'catalogue'`, `os.getenv('X', 'user')`) names the service folder or repo.
+- `request`, `got`, `needle` and `superagent` count as HTTP clients.
+- RabbitMQ (`basic_publish`) and Celery (`send_task`) publishes are background work, named by routing key or exchange.
+- `export { User as UserModel }` is followed, so imports of the alias reach the model.
+
+### Viewer
+- Issues tab: filter by severity (High, Medium, Low) with counts; issues are sorted by severity, then confidence. Name-only guesses are hidden behind a **Show guesses** button.
+
 - The 3D glow is off by default; the **glow** checkbox turns it on and the choice is remembered.
 
 ## v1.3.0
