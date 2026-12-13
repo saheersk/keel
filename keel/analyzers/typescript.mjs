@@ -15,7 +15,17 @@ const HTTP_VERBS = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", del: 
 const HTTP_CLIENTS = new Set(["api", "http", "client", "axios", "apiClient", "request"]);
 
 import { frameworks } from "./frameworks.mjs";
-const {files: tracked, config = {}} = JSON.parse(fs.readFileSync(0,"utf8") || "{}");
+// Parsed files, kept between runs in `--serve` mode (keel watch): a run after an edit re-reads only the changed files.
+const SOURCES = new Map();
+function parseFile(file) {
+  const st = fs.statSync(file), key = st.mtimeMs + ":" + st.size, hit = SOURCES.get(file);
+  if (hit && hit.key === key) return hit.sf;
+  const sf = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  SOURCES.set(file, { key, sf });
+  return sf;
+}
+
+function run({ files: tracked, config = {} }, repoArg) {
 const allowed = tracked && new Set(tracked), visited = new Set(), skippedFiles = [];
 // Hand-written files can be large (an 8,000-line service is real), so the limit is high;
 // big files that look generated or minified (very long lines) are still skipped.
@@ -28,7 +38,7 @@ function looksMinified(p) {
   return text.length / lines.length > 300 || lines.some((l) => l.length > 20_000);
 }
 
-const repo = path.resolve(process.argv[2]);
+const repo = path.resolve(repoArg);
 const files = [];
 (function walk(d) {
   const real = fs.realpathSync(d);
@@ -59,13 +69,13 @@ const files = [];
 
 const rel = (p) => path.relative(repo, p).split(path.sep).join("/");
 // which app a file belongs to: the nearest folder with a package.json
+const appDirs = new Map();
 const appOf = (file) => {
-  let d = path.dirname(file);
-  while (d.startsWith(repo) && d !== repo) {
-    if (fs.existsSync(path.join(d, "package.json"))) return rel(d);
-    d = path.dirname(d);
-  }
-  return "";
+  const d = path.dirname(file);
+  if (appDirs.has(d)) return appDirs.get(d);
+  const app = !d.startsWith(repo) || d === repo ? "" : fs.existsSync(path.join(d, "package.json")) ? rel(d) : appOf(d);
+  appDirs.set(d, app);
+  return app;
 };
 
 // a call into a skipped file stops there: show that step on the map instead of ending the flow silently
@@ -111,15 +121,12 @@ function compilerOptions(file, depth = 0) {
   };
 }
 function tsconfigFor(fromFile) {
-  let d = path.dirname(fromFile);
-  while (d.startsWith(repo)) {
-    if (tsconfigs.has(d)) return tsconfigs.get(d);
-    const f = path.join(d, "tsconfig.json");
-    if (fs.existsSync(f)) { const o = compilerOptions(f); tsconfigs.set(d, o); return o; }
-    if (d === repo) break;
-    d = path.dirname(d);
-  }
-  return {};
+  const d = path.dirname(fromFile);
+  if (tsconfigs.has(d)) return tsconfigs.get(d);
+  const f = path.join(d, "tsconfig.json");
+  const o = !d.startsWith(repo) ? {} : fs.existsSync(f) ? compilerOptions(f) : d === repo ? {} : tsconfigFor(d);
+  tsconfigs.set(d, o);
+  return o;
 }
 function importBases(fromFile, spec) {
   if (spec.startsWith(".")) return [path.resolve(path.dirname(fromFile), spec)];
@@ -196,8 +203,7 @@ const parseErrors = [];
 
 // pass 1: declarations
 for (const file of files) {
-  const text = fs.readFileSync(file, "utf8");
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const sf = parseFile(file);
   const r = rel(file);
   for(const diag of sf.parseDiagnostics) parseErrors.push({file:r,line:sf.getLineAndCharacterOfPosition(diag.start).line+1,message:ts.flattenDiagnosticMessageText(diag.messageText," ")});
   const app = appOf(file);
@@ -375,4 +381,24 @@ for (const { file, sf, r, tops, decls } of parsed) {
 
 for (const n of nodes) n.referenced = referenced.has(n.id);
 const {tests,servers} = frameworks({ts, parsed, nodes, edges, httpCalls, resolveImport, config, hash, codeOf, pathOfArg, HTTP_VERBS, repo, exportsOf, skippedImport});
-process.stdout.write(JSON.stringify({ nodes, edges, httpCalls, tests, servers, skippedFiles, parseErrors }));
+return { nodes, edges, httpCalls, tests, servers, skippedFiles, parseErrors };
+}
+
+if (process.argv[2] === "--serve") {
+  // one request per line on stdin: {"repo", "files", "config"}; one JSON answer per line on stdout
+  const rl = (await import("node:readline")).createInterface({ input: process.stdin });
+  for await (const line of rl) {
+    if (!line.trim()) continue;
+    let out;
+    try {
+      const req = JSON.parse(line);
+      for (const f of SOURCES.keys()) if (!fs.existsSync(f)) SOURCES.delete(f);
+      out = run(req, req.repo);
+    } catch (e) {
+      out = { error: String(e && e.stack || e) };
+    }
+    process.stdout.write(JSON.stringify(out) + "\n");
+  }
+} else {
+  process.stdout.write(JSON.stringify(run(JSON.parse(fs.readFileSync(0, "utf8") || "{}"), process.argv[2])));
+}

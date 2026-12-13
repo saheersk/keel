@@ -8,18 +8,23 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import brief, cache, config, coverage, diff, findings, git, graph
+from . import brief, cache, config, coverage, diff, findings, git, graph, identity
 from .analyzers import analyze_tree, combine
+
+# keel watch keeps parsed files in memory and re-analyzes on every save: writing each working-tree
+# analysis to the disk cache would only slow it down (git refs are still cached).
+CACHE_TREE = True
 
 
 def analyze_ref(repo: Path, ref: str | None, defer=False) -> dict:
     """Analyze the working tree (ref=None) or a git ref."""
-    key = cache.ref_key(repo, ref) if ref else cache.tree_key(repo)
+    key = cache.ref_key(repo, ref) if ref else cache.tree_key(repo) if CACHE_TREE else None
     if key:
         key += ":deferred" if defer else ""
     key = key and hashlib.sha1(key.encode()).hexdigest()
     raw = cache.get(key)
     if raw is not None:
+        raw["_cacheKey"] = key
         return raw
     if not ref:
         result = analyze_tree(repo, defer=defer)
@@ -29,6 +34,7 @@ def analyze_ref(repo: Path, ref: str | None, defer=False) -> dict:
             result = analyze_tree(Path(tmp), defer=defer)
     # later steps (corrections, diff, findings) change the analysis in place: store a clean copy
     cache.put(key, copy.deepcopy(result))
+    result["_cacheKey"] = key
     return result
 
 
@@ -75,8 +81,7 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
     found = _findings(cur, cfg)
     findings.mark(nodes, found)
     if change is not None:
-        before_ids = {f["id"] for f in _findings(before, cfg)}
-        change["newFindings"] = [f["id"] for f in found if f["id"] not in before_ids]
+        change["newFindings"] = identity.introduced(_findings(before, cfg), found)
     g = {
         "meta": {
             "name": repo.name,
@@ -122,8 +127,16 @@ def _ownership(root: Path) -> dict:
 
 
 def _findings(analysis: dict, cfg: dict) -> list:
+    key = analysis.get("_cacheKey")
+    if key:
+        key = hashlib.sha256(f"findings:{key}:{cfg!r}".encode()).hexdigest()
+        saved = cache.get(key)
+        if saved is not None:
+            return saved
     found = findings.scan(analysis["nodes"], analysis["edges"], set(cfg.get("publicEndpoints", [])), cfg.get("rules", {}), cfg.get("customRules", []), cfg)
-    return findings.drop_ignored(found, set(cfg.get("ignore", [])))
+    result = findings.drop_ignored(found, set(cfg.get("ignore", [])))
+    cache.put(key, result)
+    return result
 
 
 ENTRY_NAMES = ("main", "__init__", "__repr__", "__str__")

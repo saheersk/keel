@@ -1,13 +1,13 @@
 ---
 name: keel
-description: Map this codebase as a 3D hologram of how requests flow (screens → API → server code → database → outside services) and answer questions from it - what a flow does step by step, what a change affects, which code is untested, security / performance / readability issues explained in plain English, whether the system is ready for more traffic. Use when the user asks how something in the code works or flows, what a change or PR touches, where tests are missing, what is risky or slow, how the system will scale, says "keel", or says the map shows something wrong.
+description: Use Keel to trace a repository’s request flows, review branch impact, explain test gaps and findings, simulate dependency outages, or correct an inferred code map.
 ---
 
 # keel
 
 keel reads the code (it never runs it) and writes a map: `graph.json` (every unit, link, test, issue), `REPORT.md` (plain-English brief + issues + coverage) and a 3D viewer (`index.html`).
 
-Run it from the repository root:
+Run from the repository root. Keep generated maps local because they can include source code. If the CLI is unavailable, use the installed Keel environment or explain the missing prerequisite.
 
 ```bash
 {{KEEL}} analyze . --out .keel --report .keel/REPORT.md --quiet
@@ -46,7 +46,7 @@ Re-run keel after editing and confirm the correction took. Only change source co
 
 **"What does my change affect?"** Run with `--base <main branch>`. Use the "Change impact" section: the per-change blast-radius table tells which edited function is responsible for the wide reach. Recommend testing those flows first.
 
-**"Where are we missing tests?"** Use `coverage.untestedEndpoints` (already sorted riskiest first: what they write, which outside services they call, which screens use them). Offer to write tests for the top ones following the existing test suite's patterns. Static reach means "a test runs through it", not "every branch is checked"; say so, and suggest measured coverage if they want certainty.
+**"Where are we missing tests?"** Use `coverage.untestedEndpoints` (already sorted riskiest first: what they write, which outside services they call, which screens use them). Offer to write tests for the top ones following the existing test suite's patterns. Static reach means "a test may reach it", not "every branch is checked"; say so, and suggest measured coverage if they want certainty.
 
 **"Is anything risky / slow / messy?"** Use `findings`, grouped by category. Lead with the `plain` text for non-engineers, then `tech` and `fix` for engineers. Ignore `scope: "dev"` unless asked. When fixing one, make the smallest safe change and add a test.
 
@@ -57,3 +57,6 @@ Re-run keel after editing and confirm the correction took. Only change source co
 4. Offer a load test for the top flows (k6 or Locust) so the next answer can use real numbers.
 
 **"The map is wrong."** Find the cause (dynamic call, decorator, framework magic, generated code), then fix it in `keel.json` as in the table above. If it is a gap in keel itself, say so plainly.
+
+
+**Dependency outages.** In System, select the relevant feature and component. Compare the same traffic and server profile before and after recovery. Report the assumed outage share, spare capacity and recovery rate. Separate immediate errors, background delays and baseline overload. Verify inferred dependencies against source before recommending a repair. Never send traffic or modify infrastructure as part of a simulation.

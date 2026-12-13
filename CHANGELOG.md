@@ -1,5 +1,12 @@
 # Keel releases
 
+## v1.5.0
+
+- Filter the People cards by ownership, touched code, issue severity and untested API. Use readable System zoom, scrolling and focused connections.
+- Install for Codex or Claude Code. Watch local edits with reusable parser state.
+- Compare moved findings without line-number churn. Use stable SARIF fingerprints, indexed test reach and cached findings.
+- Add PR summaries and benchmark FastAPI and NestJS routes. Recognize more framework sign-in conventions and exclude regex calls from shell warnings.
+
 ## v1.4.0
 
 ### CI

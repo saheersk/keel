@@ -1,0 +1,62 @@
+"""keel watch: keep the map open and up to date while you code.
+
+The first run is a normal analysis. After that keel keeps every parsed file in memory (one Node process
+stays running for TypeScript and JavaScript) and checks the code every second: when a file is saved it
+re-reads only the changed files, rebuilds the map, and the open viewer reloads itself."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+from . import cache, pipeline, site
+from .analyzers import typescript
+
+
+def _write(g: dict, out: Path, version: int, took: float) -> None:
+    site.write(g, out)
+    # written last: the viewer reloads when this changes, so graph.js is complete by then
+    (out / "live.json").write_text(json.dumps({"v": version, "took": round(took, 2), "generated": g["meta"]["generated"]}))
+
+
+def run(repo: Path, out: Path, port: int, base: str | None = None, repos=(), open_browser: bool = True, interval: float = 1.0, rounds: int | None = None) -> None:
+    """Map `repo`, serve the viewer, and rebuild on every save. `rounds` stops after that many rebuilds (for tests)."""
+    repo = repo.resolve()
+    pipeline.CACHE_TREE = False
+    typescript.keep_running(True)
+    server = None
+    try:
+        seen = cache.tree_key(repo)  # before the first build, so a save during it is not missed
+        t = time.perf_counter()
+        g = pipeline.build(repo, base, repos=repos)
+        version = 1
+        _write(g, out, version, time.perf_counter() - t)
+        print(f"keel watch: mapped {len(g['nodes'])} units in {time.perf_counter() - t:.1f}s")
+        if port:
+            server = site.start(out, port, open_browser)
+        done = 0
+        while rounds is None or done < rounds:
+            time.sleep(interval)
+            now = cache.tree_key(repo)
+            if now == seen:
+                continue
+            seen = now
+            t = time.perf_counter()
+            try:
+                g = pipeline.build(repo, base, repos=repos)
+            except Exception as e:  # a half-saved file must not stop the watch
+                print(f"keel watch: could not map this version ({e}); waiting for the next save")
+                continue
+            version += 1
+            _write(g, out, version, time.perf_counter() - t)
+            done += 1
+            n = len(g["findings"])
+            print(f"keel watch: updated in {time.perf_counter() - t:.1f}s · {len(g['nodes'])} units · {n} finding{'s' if n != 1 else ''}")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        typescript.keep_running(False)
+        pipeline.CACHE_TREE = True
+        if server:
+            server.shutdown()

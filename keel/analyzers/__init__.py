@@ -25,6 +25,11 @@ def analyze_tree(repo: Path, *, defer=False) -> dict:
 
 def finish(result):
     nodes, edges = result["nodes"], result["edges"]
+    for nid, node in list(nodes.items()):
+        if node["kind"] == "external":
+            host = node["name"].strip().lower().split("://")[-1].split("/")[0].split(":")[0]
+            if host in {"", "localhost", "127.0.0.1", "0.0.0.0"}:
+                del nodes[nid]
     calls = result.pop("http")
     # The generic TS pass also sees some framework-specific calls.
     specific = {(c["source"], c["line"], c["method"]) for c in calls if "server" in c}

@@ -25,7 +25,7 @@ def _pct(a: dict) -> int:
 
 
 def _short(name: str) -> str:
-    return name.replace(" /api/", " /")
+    return name.strip().replace(" /api/", " /") or "unnamed endpoint"
 
 
 def _sentences(text: str, n: int = 2) -> str:
@@ -59,7 +59,7 @@ def build(g: dict) -> list:
 
 
 def _overview(g, by) -> dict:
-    apps = sorted({n.get("app") for n in by["page"] if n.get("app")})
+    apps = sorted({n.get("app") for n in by["page"] if (n.get("app") or "").strip()})
     server = len(by["handler"]) + len(by["function"]) + len(by["service"])
     if by["endpoint"] and not by["page"]:
         return _section("overview", "API only", "info", "API only (no screens in this repo).", [f"{len(by['endpoint'])} endpoints and {len(by['table'])} tables or collections."])
@@ -210,7 +210,7 @@ def _issues(findings, by_id) -> list:
 
 
 def _people(nodes) -> dict | None:
-    owners = collections.Counter(o["name"] for n in nodes for o in (n.get("owners") or [])[:1])
+    owners = collections.Counter(o["name"] for n in nodes for o in (n.get("owners") or [])[:1] if o.get("name", "").strip())
     if not owners:
         return None
     solo = sum(1 for n in nodes if n.get("owners") and len(n["owners"]) == 1)

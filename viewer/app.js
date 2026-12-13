@@ -827,25 +827,46 @@
         const own = owned.filter((n) => n.owners[0].name === a);
         const touched = owned.filter((n) => n.owners.some((o) => o.name === a));
         const last = touched.reduce((m, n) => { const d = n.owners.find((o) => o.name === a)?.last; return d && d > m ? d : m; }, "");
-        const areas = {};
+        const areas = Object.create(null);
         for (const n of own) areas[area(n)] = (areas[area(n)] || 0) + 1;
         return { a, own, touched, last, solo: own.filter((n) => n.owners.length === 1), areas: Object.entries(areas).sort((x, y) => y[1] - x[1]) };
       }).sort((x, y) => y.own.length - x.own.length);
       // team view: areas that only one person knows
-      const byArea = {};
+      const byArea = Object.create(null);
       for (const n of owned) { const a = (byArea[area(n)] ||= { units: 0, people: new Map() }); a.units++; for (const o of n.owners) a.people.set(o.name, (a.people.get(o.name) || 0) + o.commits); }
       const risky = Object.entries(byArea).filter(([, v]) => v.units >= 3 && v.people.size === 1).sort((x, y) => y[1].units - x[1].units);
       const me = state.author && stats.find((x) => x.a === state.author);
-      const sevCount = (ns) => { const ids = new Set(ns.map((n) => n.id)); const c = { high: 0, medium: 0, low: 0 }; for (const f of liveFindings) if (ids.has(f.cause || f.node) && f.confidence !== "name-only") c[f.severity]++; return c; };
-      const card2 = (label, v, sub, color) => `<div class="card"><div class="cl">${label}</div><div>${pixels(v, color || "#7dffa8")}<div class="cs">${sub}</div></div></div>`;
+      const card2 = (label, v, sub, color) => `<button type="button" data-person-filter="${label}" aria-pressed="${state.personFilter === label}" class="card"><span class="cl">${label}</span><span>${pixels(v, color || "#7dffa8")}<span class="cs">${sub}</span></span></button>`;
       const detail = (x) => {
         const eps = x.own.filter((n) => n.k === "endpoint" || n.k === "handler");
         const untested = x.own.filter((n) => n.k === "endpoint" && !n.tests);
-        const c = sevCount(x.own);
+        const ids = new Set(x.own.map(n => n.id));
+        const problems = liveFindings.filter(f => ids.has(f.cause || f.node) && f.confidence !== "name-only");
+        const c = {high:0, medium:0, low:0};
+        for (const f of problems) c[f.severity]++;
+        const key = state.personFilter;
+        let results = "";
+        if (key) {
+          const issues = key === "Issues in their code";
+          const term = x.a.toLowerCase().includes(state.q) ? "" : state.q;
+          const hit = n => !term || matches(n);
+          const filtered = problems.filter(f => (!state.personSeverity || f.severity === state.personSeverity) &&
+              (!term || [f.title, f.file, f.rule, f.category].join(" ").toLowerCase().includes(term)));
+          const units = issues ? filtered.map(f => byId.get(f.cause || f.node)).filter(Boolean)
+            : (key === "Touched" ? x.touched : key === "Untested API" ? untested : key === "Owns" ? x.own : x.own.filter(n => area(n) === key.slice(5))).filter(hit);
+          queueMicrotask(() => setListFocus(units));
+          results = `<div class="grp">${esc(key.replace(/^area:/,""))} · ${units.length} <button class="btn" data-person-filter="">Clear</button></div>`;
+          if (issues) {
+            results += '<div class="seg">' + ["","high","medium","low"].map(k => `<button data-person-sev="${k}" class="${(state.personSeverity || "") === k ? "on" : ""}">${k || "All"}</button>`).join("") + '</div>';
+            results += filtered.map(f => `<button class="person-issue" data-fid="${esc(f.id)}"><b style="color:${SEV[f.severity]}">${esc(f.severity)}</b> · ${esc(f.category)}<br>${esc(f.title)}<small>${esc(f.file)} · ${f.line || ""}</small></button>`).join("");
+          } else results += units.map(n => row(n, "", key === "Untested API" ? 'data-dtab="tests"' : "", n.file)).join("");
+          if (!units.length) results += '<p class="note">No matches for these filters.</p>';
+        }
         const recent = [...x.touched].map((n) => ({ n, d: n.owners.find((o) => o.name === x.a)?.last })).filter((r) => r.d).sort((p, q) => (q.d > p.d ? 1 : -1)).slice(0, 12);
         return `<div class="person">
           <div class="bento">${card2("Owns", x.own.length, `${x.solo.length} only they have changed`)}${card2("Touched", x.touched.length, x.last ? `last change ${x.last}` : "")}
-            ${card2("Issues in their code", c.high + c.medium, `${c.high} high · ${c.medium} medium`, c.high ? SEV.high : c.medium ? SEV.medium : STATE.ok)}${card2("Untested API", untested.length, `of ${x.own.filter((n) => n.k === "endpoint").length} endpoints they own`, untested.length ? STATE.medium : STATE.ok)}</div>
+            ${card2("Issues in their code", problems.length, `${c.high} high · ${c.medium} medium · ${c.low} low`, c.high ? SEV.high : c.medium ? SEV.medium : STATE.ok)}${card2("Untested API", untested.length, `of ${x.own.filter((n) => n.k === "endpoint").length} endpoints they own`, untested.length ? STATE.medium : STATE.ok)}</div>
+          ${results}
           <div class="grp">Areas they own most</div>
           ${x.areas.slice(0, 8).map(([ar, k]) => { const tot = byArea[ar]?.units || k; return `<div class="row k" data-area="${esc(ar)}"><span class="nm">${esc(ar)}</span><span class="aside"><span class="bar"><i style="width:${Math.round(100 * k / tot)}%;background:${authorColor(x.a)}"></i></span>${k}/${tot}</span></div>`; }).join("")}
           <div class="grp">Recently touched</div>
@@ -855,7 +876,7 @@
         </div>`;
       };
       html = `<div class="note">Who knows which code, from git history (names only). Click a person for their areas, recent work, API and issues; the map lights up their code.</div>`
-        + stats.map((x) => `<div class="row k ${state.author === x.a ? "sel" : ""}" data-author="${esc(x.a)}"><span class="dot" style="color:${authorColor(x.a)}"></span><span class="nm">${esc(x.a)}<small style="display:block;color:var(--dim)">${x.areas.slice(0, 2).map(([ar]) => esc(ar)).join(" · ")}${x.last ? ` · active ${x.last}` : ""}</small></span><span class="aside">${x.own.length} owned · ${x.solo.length} solo</span></div>${me === x ? detail(x) : ""}`).join("")
+        + stats.filter(x => !state.q || x === me || x.a.toLowerCase().includes(state.q)).map((x) => `<div class="row k ${state.author === x.a ? "sel" : ""}" data-author="${esc(x.a)}"><span class="dot" style="color:${authorColor(x.a)}"></span><span class="nm">${esc(x.a)}<small style="display:block;color:var(--dim)">${x.areas.slice(0, 2).map(([ar]) => esc(ar)).join(" · ")}${x.last ? ` · active ${x.last}` : ""}</small></span><span class="aside">${x.own.length} owned · ${x.solo.length} solo</span></div>${me === x ? detail(x) : ""}`).join("")
         + (risky.length ? `<div class="grp">Areas only one person knows · ${risky.length}</div><div class="note">Everything in these folders was changed by one person. A good place to pair or spread reviews.</div>`
           + risky.slice(0, 12).map(([ar, v]) => { const who = [...v.people.keys()][0]; return `<div class="row k" data-author="${esc(who)}"><span class="dot" style="color:${authorColor(who)}"></span><span class="nm">${esc(ar)}</span><span class="aside">${v.units} units · ${esc(who)}</span></div>`; }).join("") : "")
         + (authors.length <= 1 ? `<div class="callout">Only one author in the history, so every part has a single owner. This view comes alive with a team.</div>` : "");
@@ -893,10 +914,28 @@
     if (flt) { state.catFilter = flt.dataset.filter || null; renderList(); return; }
     const go = e.target.closest("[data-goto]");
     if (go) return goTab(go.dataset.goto, go.dataset.cat || null);
-    const ar = e.target.closest("[data-area]");
-    if (ar) { const pre = ar.dataset.area; setListFocus(nodes.filter((n) => (n.file || "").startsWith(pre))); refresh(); return; }
+    const card = e.target.closest("[data-person-filter],[data-area],[data-person-sev]");
+    if (card) {
+      const d = card.dataset;
+      if (d.personSev !== undefined) state.personSeverity = d.personSev;
+      else {
+        const key = d.area ? "area:" + d.area : d.personFilter;
+        state.personFilter = state.personFilter === key ? "" : key;
+        state.personSeverity = "";
+      }
+      if (!state.personFilter) setListFocus(null);
+      renderList();
+      $(".person")?.scrollIntoView({block:"start"});
+      return;
+    }
     const a = e.target.closest("[data-author]");
-    if (a) { state.author = state.author === a.dataset.author ? null : a.dataset.author; state.colorMode = state.author ? "owner" : "floor"; syncControls(); refresh(); renderList(); return; }
+    if (a) {
+      state.author = state.author === a.dataset.author ? null : a.dataset.author;
+      state.personFilter = state.personSeverity = "";
+      setListFocus(null);
+      state.colorMode = state.author ? "owner" : "floor";
+      syncControls(); refresh(); renderList(); return;
+    }
     const fi = e.target.closest("[data-fid]");
     if (fi) { const f = findings.find((x) => x.id === fi.dataset.fid); if (f) { showIssue(f); return; } }
     const it = e.target.closest("[data-id]");
@@ -1580,4 +1619,29 @@
     } else state.deepLinkTimer = setTimeout(() => select(fromHash, { fly: true }), 2400);
   }
   window.keel = { graph, select, state, byId, startTour, goTab, applyView, costOf, PROFILES };
+
+  // keel watch: the map reloads itself when the code changes, on the same tab and the same unit
+  const liveTab = sessionStorage.getItem("keel.liveTab");
+  if (liveTab) { sessionStorage.removeItem("keel.liveTab"); if (liveTab !== state.tab) goTab(liveTab); }
+  if (location.protocol.startsWith("http")) {
+    let version = null;
+    const poll = async () => {
+      try {
+        const r = await fetch("live.json", { cache: "no-store" });
+        if (r.ok) {
+          const live = await r.json();
+          if (version === null) {
+            version = live.v;
+            $("#meta").insertAdjacentHTML("afterend", `<span class="live" title="keel watch: the map updates when you save a file">● live</span>`);
+          } else if (live.v !== version) {
+            sessionStorage.setItem("keel.liveTab", state.tab);
+            location.reload();
+            return;
+          }
+        } else if (version === null) return; // not served by keel watch: stop asking
+      } catch { if (version === null) return; }
+      setTimeout(poll, 1500);
+    };
+    poll();
+  }
 })();

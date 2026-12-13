@@ -70,6 +70,8 @@ def score(name: str, app: dict, g: dict) -> dict:
     jobs = {n["name"] for n in g["nodes"] if n["kind"] == "job"}
     links = {(by[e["source"]]["name"], by[e["target"]]["name"]) for e in g["edges"] if e["kind"] == "http" and e["target"] in by and e["source"] in by}
     map_missing = [f"table {t}" for t in m.get("tables", []) if t not in tables] + [f"job {j}" for j in m.get("jobs", []) if j not in jobs]
+    endpoints = {n["name"] for n in g["nodes"] if n["kind"] == "endpoint"}
+    map_missing += [f"endpoint {e}" for e in m.get("endpoints", []) if e not in endpoints]
     map_missing += [f"link {a} → {b}" for a, b in m.get("http", []) if (a, b) not in links]
     if len(tables) < m.get("tables_at_least", 0):
         map_missing.append(f"only {len(tables)} tables (expected at least {m['tables_at_least']})")
