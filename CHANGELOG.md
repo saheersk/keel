@@ -1,8 +1,17 @@
 # Keel releases
 
-## Unreleased
+## v1.3.0
 
-Findings people can trust: request data is traced through the code, every finding says how sure keel is, and one cause is one finding.
+Findings people can trust (request data is traced through the code, every finding says how sure keel is, one cause is one finding), and `keel compare` for branches and environments.
+
+### Compare branches and environments
+- **`keel compare production=origin/main uat=origin/uat demo=origin/demo`** maps each one (or reads a saved map folder or `graph.json`) and prints, for each production problem, whether it is fixed or still open in every other environment, what is new there, and which endpoints were added or removed.
+- The written map opens on a **Compare** tab with the same table; click a problem to see only its path.
+- Findings are matched on rule, unit and code expression, never on line numbers.
+
+### PR view
+- A map built with `--base main` opens the Map with **Δ This PR** on: changed parts outlined in amber, parts that run the changed code dashed, the rest faded, with changed and affected counts on every box.
+- **Only this PR on the map** (Change tab) shows just the changed and affected units in 3D and Game and frames them.
 
 ### Upgrading
 
@@ -24,6 +33,8 @@ Findings people can trust: request data is traced through the code, every findin
 - Files skipped as generated say so, and `limits.alwaysRead` reads them anyway.
 
 ### Viewer
+- Map: **← Back** button, and the browser Back button or trackpad swipe now goes up one level instead of leaving the page. Esc goes up a level before it clears the selection. In 3D, **× show all** leaves a part opened from the Map.
+- System view: the feature and traffic menu is larger and readable in the dark theme.
 - Clicking an issue shows only its path (screens, endpoints, the calls in between, what the problem unit touches) and frames it; in the Map it opens the problem unit's flow.
 - Map: **+ / − / Fit / ↑** buttons. + goes into the nearest box, − comes back out a level.
 - System view: zoom with the wheel or buttons, drag to move, and click a part to see what it does, its busiest endpoints, tables, callers or jobs. Double-click still opens it in the Map.

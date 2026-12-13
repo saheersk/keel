@@ -537,7 +537,7 @@
       const data = sceneData();
       if (state.view !== "map" && state.view !== "system") graph.graphData(data);
       state.scoped = !!state.scope;
-      $("#meta").textContent = G.meta.name + " · " + data.nodes.length + " of " + nodes.length + " units" + (state.scope ? " · inside one part (go up in Map to see all)" : " · search all");
+      $("#meta").innerHTML = esc(G.meta.name + " · " + data.nodes.length + " of " + nodes.length + " units") + (state.scope ? ` · inside one part <button class="scope-x" data-unscope title="show the whole map again">× show all</button>` : " · search all");
     }
     graph.nodeThreeObject(nodeObject).linkColor(linkColor).linkWidth(graph.linkWidth()).linkDirectionalParticles(graph.linkDirectionalParticles())
       .linkDirectionalArrowLength(graph.linkDirectionalArrowLength()).nodeVisibility(visible).linkVisibility(graph.linkVisibility());
@@ -616,6 +616,7 @@
   function renderViews() {
     $("#views").innerHTML = Object.entries(VIEWS).filter(([, v]) => !v.hidden).map(([k, v], i) => `<button data-view="${k}" class="${state.view === k ? "on" : ""}" title="${v.label} view (key ${i + 1})">${v.label}</button>`).join("");
   }
+  $("#meta").onclick = (e) => { if (e.target.closest("[data-unscope]")) { state.scope = null; refresh(); fit(); } };
   $("#views").onclick = (e) => { const b = e.target.closest("[data-view]"); if (b && b.dataset.view !== state.view) applyView(b.dataset.view); };
   const liveFindings = findings.filter((f) => f.scope !== "dev");
   const issueCount = (c, sev) => liveFindings.filter((f) => f.category === c && (!sev || f.severity === sev)).length;
@@ -639,6 +640,7 @@
     ["tests", "Tests", cov ? `${fmtPct(headCov())}%` : "–", cov && fmtPct(headCov()) < 60],
     ["issues", "Issues", liveFindings.length, liveFindings.some((f) => f.severity === "high")],
     ["people", "People", authors.length],
+    ...(G.compare ? [["compare", "Compare", G.compare.envs.reduce((a, e) => a + e.new.length, 0) ? "new" : "", G.compare.envs.some((e) => e.new.some((f) => f.severity === "high"))]] : []),
   ].filter(([k]) => !(UI.hideTabs || []).includes(k))
    .sort((a, b) => (UI.tabOrder ? (UI.tabOrder.indexOf(a[0]) + 1 || 99) - (UI.tabOrder.indexOf(b[0]) + 1 || 99) : 0));
   // a list filter also filters the map, so the 3D view shows just those units and what they call
@@ -658,9 +660,9 @@
   function goTab(tab, cat = null) {
     if (state.sel && state.tab !== tab) select(null);
     state.tab = tab; state.catFilter = cat;
-    if (tab !== "tests" && state.listFocus) setListFocus(null);
+    if (tab !== "tests" && state.listFocus) { setListFocus(null); state.prOnly = false; }
     if (tab === "tests") { state.colorMode = "coverage"; state.hiddenFloors.delete(5); }
-    else if (tab === "issues") state.colorMode = "issues";
+    else if (tab === "issues" || tab === "compare") state.colorMode = "issues";
     else if (tab === "impact") state.colorMode = "change";
     else if (["coverage", "issues", "change"].includes(state.colorMode)) { state.colorMode = "floor"; state.hiddenFloors.add(5); }
     syncControls(); renderTabs(); renderList(); refresh();
@@ -789,6 +791,23 @@
             `<div class="row k ${state.fid === f.id ? "sel" : ""}" data-id="${esc(f.cause || f.node)}" data-fid="${esc(f.id)}" data-dtab="issues" title="${esc(f.title.replace(/`/g, ""))}"><span class="dot" style="color:${SEV[f.severity]}"></span><span class="nm">${esc(f.title.replace(/`/g, ""))}</span>
               <span class="aside">${f.scope === "dev" ? '<span class="tag">dev</span>' : ""}<span class="chipx" style="background:${SEV[f.severity]}">${f.severity}</span></span></div>`).join("");
         }).join("");
+    } else if (state.tab === "compare") {
+      const C = G.compare, envs = C.envs;
+      const live = findings.filter((f) => f.scope !== "dev" && f.confidence !== "name-only").sort((a, b) => ({ high: 0, medium: 1, low: 2 })[a.severity] - ({ high: 0, medium: 1, low: 2 })[b.severity]);
+      const mark = (e, f) => e.fixed.includes(f.id)
+        ? `<span class="cmp ok" title="${e.gone.includes(f.id) ? "the code that had it is gone in " + esc(e.name) : e.touched.includes(f.id) ? "fixed: the code changed in " + esc(e.name) : "no longer found in " + esc(e.name)}">${e.gone.includes(f.id) ? "gone" : "fixed"}</span>`
+        : `<span class="cmp bad" title="still in ${esc(e.name)}">open</span>`;
+      const pick = state.cmpEnv && envs.find((e) => e.name === state.cmpEnv) || envs[0];
+      html = `<div class="note">This map is <b>${esc(C.reference)}</b>${C.referenceHead ? " @" + esc(C.referenceHead) : ""}. For each of its problems: is it fixed in the other ${envs.length > 1 ? "environments" : "environment"}? Problems found only there are listed as new.</div>
+        <div class="bento">${envs.map((e) => card(`${esc(C.reference)} → ${esc(e.name)}`, e.fixed.length, `fixed · ${e.open.length} still open · ${e.new.length} new`, "compare", { color: e.fixed.length ? STATE.ok : STATE.medium })).join("")}</div>
+        <div class="grp">Problems in ${esc(C.reference)} · ${live.length}<span class="cmp-h">${envs.map((e) => `<b>${esc(e.name)}</b>`).join("")}</span></div>`
+        + live.map((f) => `<div class="row k ${state.fid === f.id ? "sel" : ""}" data-id="${esc(f.cause || f.node)}" data-fid="${esc(f.id)}" data-dtab="issues" title="${esc(f.title.replace(/`/g, ""))}"><span class="dot" style="color:${SEV[f.severity]}"></span><span class="nm">${esc(f.title.replace(/`/g, ""))}</span><span class="aside">${envs.map((e) => mark(e, f)).join("")}</span></div>`).join("")
+        + (envs.length > 1 ? `<div class="filters" style="margin-top:14px">${envs.map((e) => `<button class="btn ${e === pick ? "on" : ""}" data-cmpenv="${esc(e.name)}">New in ${esc(e.name)} ${e.new.length}</button>`).join("")}</div>` : "")
+        + `<div class="grp">New in ${esc(pick.name)} · not in ${esc(C.reference)} · ${pick.new.length}</div>`
+        + (pick.new.length ? pick.new.map((f) => `<div class="row k" ${byId.get(f.node) ? `data-id="${esc(f.node)}"` : ""} title="${esc((f.plain || "") + " " + (f.tech || ""))}"><span class="dot" style="color:${SEV[f.severity]}"></span><span class="nm">${esc(f.title.replace(/`/g, ""))}<small style="display:block;color:var(--dim)">${esc(f.file || "")}${f.line ? ":" + f.line : ""}</small></span><span class="aside"><span class="chipx" style="background:${SEV[f.severity]}">${f.severity}</span></span></div>`).join("") : `<div class="note" style="color:${STATE.ok}">✓ nothing new</div>`)
+        + (pick.endpointsAdded.length || pick.endpointsRemoved.length ? `<div class="grp">Endpoints in ${esc(pick.name)} · +${pick.endpointsAdded.length} −${pick.endpointsRemoved.length}</div>`
+          + pick.endpointsAdded.slice(0, 30).map((n) => `<div class="row k"><span class="dot" style="color:${STATE.ok}">+</span><span class="nm">${esc(n)}</span></div>`).join("")
+          + pick.endpointsRemoved.slice(0, 30).map((n) => `<div class="row k"><span class="dot" style="color:${SEV.high}">−</span><span class="nm">${esc(n)}</span></div>`).join("") : "");
     } else if (state.tab === "people") {
       const stats = authors.map((a) => {
         const own = nodes.filter((n) => n.owners?.[0]?.name === a);
@@ -802,7 +821,8 @@
       const ch = d.changed.map((x) => byId.get(x)).filter(Boolean);
       const all = [...ch, ...d.impacted.map((x) => byId.get(x)).filter(Boolean)];
       const eps = all.filter((n) => n.k === "endpoint"), pages = all.filter((n) => n.k === "page");
-      html = `<div class="bento">${card("Units changed", ch.length, `${esc(d.base)} → ${esc(d.head || "working tree")}`, "impact", { mint: true })}
+      html = `<div class="filters"><button class="btn ${state.prOnly ? "on" : ""}" data-pronly title="show only what this branch changes and what runs that code, in 3D and Game">◎ Only this PR on the map</button></div>
+        <div class="bento">${card("Units changed", ch.length, `${esc(d.base)} → ${esc(d.head || "working tree")}`, "impact", { mint: true })}
           ${card("Endpoints affected", eps.length, `${pages.length} screens`, "impact", { color: STATE.impacted })}</div>`
         + group("Changed · endpoints that depend on each", ch.sort((a, b) => (d.radius?.[b.id]?.endpoints || 0) - (d.radius?.[a.id]?.endpoints || 0)), (n) => row(n, `<span>${d.radius?.[n.id]?.endpoints ?? 0} ep</span>`))
         + group("Endpoints affected", eps) + group("Screens affected", pages);
@@ -814,6 +834,15 @@
     if (ex) { state.explore = ex.dataset.explore; renderList(); return; }
     const tfl = e.target.closest("[data-tfilter]");
     if (tfl) { state.testFilter = tfl.dataset.tfilter; renderList(); $("#list").scrollTop = 0; return; }
+    if (e.target.closest("[data-pronly]")) {
+      state.prOnly = !state.prOnly;
+      setListFocus(state.prOnly ? [...G.diff.changed, ...G.diff.impacted].map((x) => byId.get(x)).filter(Boolean) : null, true);
+      state.colorMode = "change"; syncControls(); refresh(); renderList();
+      if (state.prOnly && state.view !== "map") { const side = $("#left").getBoundingClientRect().right; setTimeout(() => graph.zoomToFit(800, 80 + side / 3, (n) => state.listFocus?.has(n.id)), 60); }
+      return;
+    }
+    const ce = e.target.closest("[data-cmpenv]");
+    if (ce) { state.cmpEnv = ce.dataset.cmpenv; renderList(); return; }
     const flt = e.target.closest("[data-filter]");
     if (flt) { state.catFilter = flt.dataset.filter || null; renderList(); return; }
     const go = e.target.closest("[data-goto]");
@@ -1469,7 +1498,12 @@
     if (state.tour && e.key === " " && e.target.tagName !== "BUTTON") { e.preventDefault(); $("#tour [data-t=play]").click(); return; }
     if (state.tour && e.key === "/") return;
     if (e.key === "/") { e.preventDefault(); $("#q").focus(); }
-    if (e.key === "Escape") { if (document.activeElement === $("#q")) $("#q").blur(); else if (state.tour) { stopTour(); renderDetail(); } else select(null); }
+    if (e.key === "Escape") {
+      if (document.activeElement === $("#q")) $("#q").blur();
+      else if (state.tour) { stopTour(); renderDetail(); }
+      else if (state.view === "map" && window.keelAtlas?.state.stack.length) return;  // the Map goes up a level first
+      else select(null);
+    }
     if (state.tour && e.key === "ArrowRight") tourMove(1);
     if (state.tour && e.key === "ArrowLeft") tourMove(-1);
     if (!state.tour && ["1", "2", "3", "4"].includes(e.key) && !e.metaKey && !e.ctrlKey) applyView(["map", "3d", "game", "system"][+e.key - 1]);
