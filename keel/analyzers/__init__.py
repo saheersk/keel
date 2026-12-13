@@ -56,7 +56,7 @@ def finish(result):
     for c in calls:
         if nodes[c["source"]].get("servers"):
             c["server"] = True
-    linking.link_http(nodes, edges, calls)
+    result["unresolvedCalls"] = linking.link_http(nodes, edges, calls)
     linking.link_tests(nodes, edges, result.pop("tests"))
     for edge in edges:
         if edge.get("connection") and edge["target"] in nodes:

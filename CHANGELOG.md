@@ -1,5 +1,16 @@
 # Keel releases
 
+## Unreleased
+
+- Say why each endpoint has no front-end caller: only tests call it, outside systems (webhooks, OAuth, cron, health), a different method, an ambiguous match, server-to-server, tRPC (not followed yet), or nothing found. The report and Explore → API flows show the link rate and the breakdown; `graph.json` has it under `callers`.
+- Resolve front-end URLs built from class fields (`private host = this.hostServer + '/api/Products'`, then `${this.host}/${id}`), and from `+` string constants.
+- Link calls through a client whose base URL ends in a version (`baseURL: .../v2` calling `/bookings` for `/v2/bookings`).
+- Map finale-rest / epilogue resources (list and item routes, including ones built in a loop over models).
+- Treat `app.post('/x', check)` followed by `app.post('/x', handler)` as one endpoint whose guards include `check`, as Express runs it.
+- `request.get('Authorization')` (a header read) and `fetch('/ring.mp3')` (a file) are no longer reported as calls to missing endpoints.
+- An issue's owner is now whoever last changed the flagged line (`git blame`), falling back to the file's top committer.
+- The viewer asks for `live.json` only on maps served by `keel watch`; the loading-screen signal stays hidden until it moves.
+
 ## v2.1.0
 
 - Link a front-end call when the same route is mounted by several server files and every match runs the same handler (I28). Endpoints show which server files serve them. Matches that run different code stay ambiguous.
