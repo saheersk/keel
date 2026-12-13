@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>keel: see how your codebase flows</title>
+<meta name="description" content="keel reads your repository and draws it floor by floor: screens, API, server code, data. See what a change breaks, what tests miss, and where your system gives out under load.">
+<style>
+  :root { --bg: #070a08; --panel: #0d130f; --line: #1d2a21; --text: #d8e6dc; --dim: #7f9486; --mint: #7dffa8; --warn: #ff6b5a; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color: var(--mint); }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 22px 0; }
+  .logo { font: 700 18px var(--mono); letter-spacing: .08em; color: var(--mint); text-decoration: none; }
+  nav a { font: 13px var(--mono); color: var(--dim); text-decoration: none; margin-left: 20px; }
+  nav a:hover { color: var(--mint); }
+  .hero { padding: 80px 0 56px; }
+  .eyebrow { font: 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mint); }
+  h1 { font-size: clamp(34px, 6vw, 58px); line-height: 1.08; margin: 14px 0 18px; letter-spacing: -.02em; }
+  h1 em { font-style: normal; color: var(--mint); }
+  .lead { font-size: 19px; color: var(--dim); max-width: 640px; }
+  .cta { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; }
+  .btn { font: 600 14px var(--mono); padding: 12px 18px; border: 1px solid var(--mint); text-decoration: none; }
+  .btn.solid { background: var(--mint); color: #04120a; }
+  .floors { margin: 56px 0 0; border: 1px solid var(--line); background: var(--panel); padding: 20px 22px; font: 13px/2 var(--mono); }
+  .floors div { display: flex; gap: 14px; }
+  .floors b { color: var(--mint); width: 26px; }
+  .floors span { color: var(--dim); }
+  section { padding: 64px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 28px; margin-bottom: 22px; letter-spacing: -.01em; }
+  h2 small { display: block; font: 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mint); margin-bottom: 8px; }
+  ul.pts { list-style: none; display: grid; gap: 12px; }
+  ul.pts li { padding-left: 22px; position: relative; }
+  ul.pts li::before { content: "▸"; position: absolute; left: 0; color: var(--mint); }
+  ul.pts b { color: var(--text); }
+  ul.pts li { color: var(--dim); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; }
+  .card { border: 1px solid var(--line); background: var(--panel); padding: 20px; }
+  .card h3 { font: 600 15px var(--mono); color: var(--mint); margin-bottom: 8px; }
+  .card p { color: var(--dim); font-size: 15px; }
+  pre { background: var(--panel); border: 1px solid var(--line); padding: 18px 20px; overflow-x: auto; font: 13.5px/1.8 var(--mono); color: var(--text); }
+  pre i { color: var(--dim); font-style: normal; }
+  .note { color: var(--dim); font-size: 14px; margin-top: 14px; }
+  footer { border-top: 1px solid var(--line); padding: 28px 0 40px; font: 13px var(--mono); color: var(--dim); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="logo" href="#">◢◤ KEEL</a>
+    <nav><a href="#what">What</a><a href="#why">Why</a><a href="#who">Who</a><a href="#start">Start</a><a href="https://github.com/saheersk/keel">GitHub</a></nav>
+  </header>
+
+  <div class="hero">
+    <div class="eyebrow">Open source · runs on your machine</div>
+    <h1>See how your code <em>actually flows</em>.</h1>
+    <p class="lead">keel reads your repository and draws it floor by floor, from the screen a person taps down to the database table it changes. You see what a change breaks, what your tests miss, and where the system gives out under load.</p>
+    <div class="cta">
+      <a class="btn solid" href="#start">Get started</a>
+      <a class="btn" href="https://github.com/saheersk/keel">View on GitHub</a>
+    </div>
+    <div class="floors">
+      <div><b>1</b>Screens<span>what people click</span></div>
+      <div><b>2</b>App logic<span>hooks, components, API clients</span></div>
+      <div><b>3</b>API<span>the front doors into your server</span></div>
+      <div><b>4</b>Server logic<span>handlers, services, permission checks</span></div>
+      <div><b>5</b>Data &amp; outside<span>tables, queues, outside services</span></div>
+    </div>
+  </div>
+
+  <section id="what">
+    <h2><small>What it does</small>One map of the whole system</h2>
+    <ul class="pts">
+      <li><b>Request flows.</b> Pick any API call and walk it step by step: screen → API → handler → services → database.</li>
+      <li><b>Change impact.</b> Compare your branch with main: what changed, every screen and endpoint it can affect, and the tests to re-run.</li>
+      <li><b>Test gaps.</b> Which endpoints no test reaches, riskiest first, with what a good test should check.</li>
+      <li><b>Plain-English issues.</b> Security, speed and readability problems, each with a fix and a ready prompt for your AI assistant.</li>
+      <li><b>Load and growth simulation.</b> Slide the traffic up, see where it breaks and why, and the next upgrade to make, with the traffic each one becomes needed at.</li>
+      <li><b>Terminal view.</b> <code>keel status</code> after every commit: what your work touches and any breaking points.</li>
+    </ul>
+  </section>
+
+  <section id="why">
+    <h2><small>Why use it</small>Stop guessing what a change will touch</h2>
+    <div class="grid">
+      <div class="card"><h3>Onboard in an hour</h3><p>A new engineer reads the brief and walks three flows instead of a week of grepping.</p></div>
+      <div class="card"><h3>Review with context</h3><p>Every PR gets a short report: blast radius, risky changes, tests to run.</p></div>
+      <div class="card"><h3>Test what matters</h3><p>Write tests for the endpoints that change money and data first, not whatever is easiest.</p></div>
+      <div class="card"><h3>Plan before it breaks</h3><p>Know your first bottleneck before your users find it, and what it costs to fix.</p></div>
+      <div class="card"><h3>Private by design</h3><p>Static analysis on your machine. No code leaves it, nothing to sign up for.</p></div>
+      <div class="card"><h3>Corrects the map, never the code</h3><p>A small <code>keel.json</code> fixes anything the map gets wrong.</p></div>
+    </div>
+  </section>
+
+  <section id="who">
+    <h2><small>Who it is for</small>Teams shipping a real product</h2>
+    <ul class="pts">
+      <li><b>Founders and tech leads</b> who need the big picture of a codebase they no longer read every line of.</li>
+      <li><b>Engineers joining a team</b> who want to understand a system fast.</li>
+      <li><b>Reviewers</b> who want to know what a PR really affects before approving it.</li>
+      <li><b>Teams using AI coding agents</b> who want to check what the agent changed and what it touched.</li>
+      <li><b>Today it reads</b> Python (FastAPI, SQLAlchemy) back ends and TypeScript / React front ends. More languages are on the roadmap.</li>
+    </ul>
+  </section>
+
+  <section id="start">
+    <h2><small>Get started</small>Two minutes, on your machine</h2>
+<pre><i># needs Python 3.10+, Node 18+ and git</i>
+git clone https://github.com/saheersk/keel && cd keel
+npm install && pip install -e .
+
+keel analyze /path/to/your/repo --serve        <i># opens the map</i>
+keel analyze /path/to/your/repo --base main    <i># what your branch changes</i>
+keel status                                    <i># terminal view</i></pre>
+    <p class="note">Using an AI agent? Tell it: “Clone github.com/saheersk/keel, read AGENTS.md, and set it up for my project.”</p>
+  </section>
+
+  <footer><span>keel · MIT licence</span><a href="https://github.com/saheersk/keel">github.com/saheersk/keel</a></footer>
+</div>
+</body>
+</html>
