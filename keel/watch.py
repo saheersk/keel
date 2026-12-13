@@ -20,14 +20,33 @@ def _write(g: dict, out: Path, version: int, took: float) -> None:
     (out / "live.json").write_text(json.dumps({"v": version, "took": round(took, 2), "generated": g["meta"]["generated"]}))
 
 
-def run(repo: Path, out: Path, port: int, base: str | None = None, repos=(), open_browser: bool = True, interval: float = 1.0, rounds: int | None = None, telemetry: Path | None = None) -> None:
+def run(
+    repo: Path,
+    out: Path,
+    port: int,
+    base: str | None = None,
+    repos=(),
+    open_browser: bool = True,
+    interval: float = 1.0,
+    rounds: int | None = None,
+    telemetry: Path | None = None,
+    otlp_port=None,
+) -> None:
     """Map `repo`, serve the viewer, and rebuild on every save. `rounds` stops after that many rebuilds (for tests)."""
     repo = repo.resolve()
+    from .collector import Collector
+
+    receiver = Collector(otlp_port) if otlp_port is not None else None
+    if receiver:
+        print(f"OTLP JSON: http://127.0.0.1:{receiver.server.server_port}/v1/traces")
+
     def stamp():
         return cache.tree_key(repo), telemetry.stat().st_mtime_ns if telemetry and telemetry.exists() else None
 
     def build():
         graph = pipeline.build(repo, base, repos=repos)
+        if receiver:
+            graph["runtime"] = receiver.snapshot(graph)
         if telemetry:
             graph["runtime"] = runtime.summarize(graph, telemetry)
         return graph
@@ -47,6 +66,11 @@ def run(repo: Path, out: Path, port: int, base: str | None = None, repos=(), ope
         done = 0
         while rounds is None or done < rounds:
             time.sleep(interval)
+            if receiver:
+                live = receiver.snapshot(g)
+                tmp = out / "activity.tmp"
+                tmp.write_text(json.dumps(live))
+                tmp.replace(out / "activity.json")
             now = stamp()
             if now == seen:
                 continue
@@ -67,5 +91,8 @@ def run(repo: Path, out: Path, port: int, base: str | None = None, repos=(), ope
     finally:
         typescript.keep_running(False)
         pipeline.CACHE_TREE = True
+        if receiver:
+            receiver.close()
         if server:
             server.shutdown()
+            server.server_close()
