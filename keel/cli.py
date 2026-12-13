@@ -3,7 +3,8 @@
 keel analyze <repo> [--base REF] [--head REF] [--coverage FILE] [--out DIR] [--report FILE] [--serve]
 keel status  [repo] [--base REF | --commit REF | --all]
 keel compare <reference> <other>... [--repo DIR] [--out DIR] [--serve]
-keel install-skill <repo> [--hook]
+keel watch <repo> [--base REF] [--out DIR] [--port N]
+keel install-skill <repo> [--agent claude|codex|both] [--hook]
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, baseline, compare, git, pipeline, report, sarif, site, skill, terminal
+from . import __version__, baseline, compare, git, pipeline, report, sarif, site, skill, terminal, watch
 
 
 def cmd_analyze(args) -> None:
@@ -41,6 +42,10 @@ def cmd_analyze(args) -> None:
             sys.exit(1)
     if args.serve:
         site.serve(out, args.port)
+
+
+def cmd_watch(args) -> None:
+    watch.run(args.repo, args.out or (args.repo / ".keel"), args.port, base=args.base, repos=args.repos, open_browser=not args.no_open)
 
 
 def cmd_status(args) -> None:
@@ -88,7 +93,7 @@ def cmd_compare(args) -> None:
 
 
 def cmd_install_skill(args) -> None:
-    for line in skill.install(args.repo, hook=args.hook):
+    for line in skill.install(args.repo, hook=args.hook, agent=args.agent):
         print(line)
 
 
@@ -139,9 +144,20 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--port", type=int, default=7357)
     c.set_defaults(func=cmd_compare)
 
-    i = sub.add_parser("install-skill", help="add the Claude Code skill and a keel.json to a repository")
+    w = sub.add_parser("watch", help="serve the map and update it every time you save a file")
+    w.add_argument("repo", type=Path, nargs="?", default=Path("."))
+    w.add_argument("repos", type=Path, nargs="*", help="additional repositories to link")
+    w.add_argument("--base", help="also show what changed since this git ref")
+    w.add_argument("--out", type=Path, help="output folder (default: <repo>/.keel)")
+    w.add_argument("--port", type=int, default=7357)
+    w.add_argument("--no-open", action="store_true", help="do not open the browser")
+    w.set_defaults(func=cmd_watch)
+
+    i = sub.add_parser("install-skill", help="add the Codex or Claude Code skill and a keel.json to a repository")
     i.add_argument("repo", type=Path)
     i.add_argument("--hook", action="store_true", help="also show the terminal view after every commit (git post-commit hook)")
+    i.add_argument("--agent", choices=("claude", "codex", "both"), default="claude",
+                   help="install for Claude Code (default), Codex, or both")
     i.set_defaults(func=cmd_install_skill)
     return ap
 

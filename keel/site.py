@@ -90,14 +90,31 @@ def _graph_js(g: dict, out: Path) -> str:
     )
 
 
-def serve(out: Path, port: int, open_browser: bool = True) -> None:
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(out))
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+class _Fresh(http.server.SimpleHTTPRequestHandler):
+    """Always the latest files (keel watch rewrites them), and no request log in the terminal."""
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def start(out: Path, port: int, open_browser: bool = True) -> http.server.ThreadingHTTPServer:
+    """Serve `out` on 127.0.0.1 in a background thread."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(_Fresh, directory=str(out)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{port}/"
     print(f"serving {url}  (ctrl-c to stop)")
     if open_browser:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    return server
+
+
+def serve(out: Path, port: int, open_browser: bool = True) -> None:
+    server = start(out, port, open_browser)
     try:
-        server.serve_forever()
+        threading.Event().wait()
     except KeyboardInterrupt:
-        pass
+        server.shutdown()

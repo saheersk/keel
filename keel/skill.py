@@ -1,4 +1,4 @@
-"""Set keel up inside a repository: the Claude Code skill, a starter keel.json, and an optional git hook."""
+"""Set keel up inside a repository: Codex and Claude Code skills, a starter keel.json, and an optional git hook."""
 
 from __future__ import annotations
 
@@ -18,19 +18,24 @@ def _command() -> str:
     return f'PYTHONPATH="{HOME}" "{sys.executable}" -m keel'
 
 
-def install(repo: Path, hook: bool = False) -> list[str]:
+def install(repo: Path, hook: bool = False, agent: str = "claude") -> list[str]:
     """Install into `repo`. Never overwrites an existing keel.json. Returns what was done, one line each."""
     done = []
-    dest = repo / ".claude" / "skills" / "keel" / "SKILL.md"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(TEMPLATE.read_text().replace("{{KEEL}}", _command()))
-    done.append(f"installed skill: {dest}")
+    targets = {"claude": ".claude", "codex": ".agents"}
+    template = TEMPLATE.read_text()
+    for name in targets if agent == "both" else (agent,):
+        dest = repo / targets[name] / "skills" / "keel" / "SKILL.md"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        # Codex skills can be shared across a team without embedding local installation paths.
+        command = "keel" if name == "codex" else _command()
+        dest.write_text(template.replace("{{KEEL}}", command))
+        done.append(f"installed {name} skill: {dest}")
     cfg = repo / config.FILENAME
     if not cfg.exists():
         cfg.write_text(json.dumps(config.STARTER, indent=2) + "\n")
         done.append(f"wrote {cfg}")
     ignore = repo / ".gitignore"
-    if ignore.exists() and ".keel/" not in ignore.read_text():
+    if not ignore.exists() or ".keel/" not in ignore.read_text().splitlines():
         with ignore.open("a") as f:
             f.write("\n# keel output\n.keel/\n")
         done.append(f"added .keel/ to {ignore}")
