@@ -21,3 +21,10 @@ maps/
 # local
 .DS_Store
 .claude/settings.local.json
+
+# hosting tool state
+.vercel
+
+# landing page live maps, rebuilt by site/build.sh
+site/demo/
+site/keel-map/

@@ -1,0 +1,82 @@
+"""Test coverage from the graph: which units each test runs through, and what is left untested.
+
+Static reach says a test *runs through* a unit, not that every branch in it is checked. A coverage.py
+JSON report (`--coverage`) adds measured line coverage on top.
+"""
+
+from __future__ import annotations
+
+import collections
+import json
+from pathlib import Path
+
+from .graph import adjacency, reach
+
+BACKEND = ("endpoint", "handler", "function", "service", "job")
+FRONTEND = ("page", "component", "hook")
+MAX_TESTED_BY = 12
+
+
+def compute(nodes: dict, edges: list, measured: Path | None = None) -> dict:
+    """Annotate nodes with `tests`/`testedBy` (and `lineCoverage` when measured); return the summary."""
+    down, _ = adjacency(edges, skip=("tests",))
+    starts = collections.defaultdict(list)
+    for e in edges:
+        if e["kind"] == "tests":
+            starts[e["source"]].append(e["target"])
+    tested_by = collections.defaultdict(list)
+    tests = [n for n in nodes.values() if n["kind"] == "test"]
+    for t in tests:
+        hit = set(starts[t["id"]]) | reach(starts[t["id"]], down)
+        t["reach"] = len(hit)
+        for x in hit:
+            tested_by[x].append(t["id"])
+    for n in nodes.values():
+        if n["kind"] not in ("test", "external", "missing_endpoint"):
+            n["tests"] = len(tested_by[n["id"]])
+            n["testedBy"] = tested_by[n["id"]][:MAX_TESTED_BY]
+    if measured:
+        apply_measured(nodes, json.loads(Path(measured).read_text()))
+
+    def area(kinds):
+        units = [n for n in nodes.values() if n["kind"] in kinds and n.get("change") != "removed"]
+        return {"total": len(units), "covered": sum(1 for n in units if n["tests"])}
+
+    untested = sorted((risk(n, nodes, edges, down) for n in nodes.values() if n["kind"] == "endpoint" and not n["tests"]),
+                      key=lambda r: -r["score"])
+    return {
+        "tests": len(tests), "measured": bool(measured),
+        "backend": area(BACKEND), "endpoints": area(("endpoint",)), "frontend": area(FRONTEND), "tables": area(("table",)),
+        "untestedEndpoints": untested,
+        "thinEndpoints": sorted(n["id"] for n in nodes.values() if n["kind"] == "endpoint" and n["tests"] == 1),
+        "untestedFunctions": [n["id"] for n in sorted((n for n in nodes.values() if n["kind"] in ("function", "service", "handler", "job")
+                                                        and not n["tests"]), key=lambda n: -n.get("degree", 0))],
+        "frontendTests": any(n["kind"] == "test" and n.get("lang") == "ts" for n in nodes.values()),
+    }
+
+
+def risk(n: dict, nodes: dict, edges: list, down: dict) -> dict:
+    """What an untested endpoint can break: tables it writes, outside services and jobs it reaches, screens that call it."""
+    below = reach(n["id"], down)
+    writes = sorted({e["target"].removeprefix("table:") for e in edges if e["kind"] == "writes" and e["source"] in below})
+    external = sorted({nodes[x]["name"] for x in below if x in nodes and nodes[x]["kind"] in ("external", "job")})
+    screens = sorted({nodes[e["source"]]["name"] for e in edges if e["target"] == n["id"] and e["kind"] == "http"})
+    return {"id": n["id"], "writes": writes, "external": external, "screens": screens,
+            "score": 3 * len(writes) + 3 * len(external) + len(screens)}
+
+
+def apply_measured(nodes: dict, report: dict) -> None:
+    """Merge a coverage.py JSON report: per Python unit, the share of its lines that ran, and which did not."""
+    files = report.get("files", {})
+    for n in nodes.values():
+        if n.get("lang") != "py" or not n.get("file") or not n.get("line"):
+            continue
+        rec = next((v for k, v in files.items() if n["file"].endswith(k) or k.endswith(n["file"])), None)
+        if not rec:
+            continue
+        lo, hi = n["line"], n.get("endLine", n["line"])
+        ran = [x for x in rec.get("executed_lines", []) if lo <= x <= hi]
+        miss = [x for x in rec.get("missing_lines", []) if lo <= x <= hi]
+        if ran or miss:
+            n["lineCoverage"] = round(len(ran) / (len(ran) + len(miss)), 3)
+            n["missingLines"] = miss[:40]
