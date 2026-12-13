@@ -10,6 +10,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .. import config
+from .workspace import inventory
+
 SCRIPT = Path(__file__).with_name("typescript.mjs")
 EMPTY = {"nodes": [], "edges": [], "httpCalls": []}
 
@@ -31,7 +34,7 @@ def analyze(repo: Path) -> dict:
     if not node:
         print("keel: Node.js not found, skipping TypeScript/JavaScript (set KEEL_NODE)", file=sys.stderr)
         return dict(EMPTY)
-    out = subprocess.run([node, str(SCRIPT), str(repo)], capture_output=True, text=True)
+    out = subprocess.run([node, str(SCRIPT), str(repo)], input=json.dumps({"files": inventory(repo), "config": config.load(repo)}), capture_output=True, text=True)
     if out.returncode != 0:
         print(f"keel: TypeScript analysis failed:\n{out.stderr.strip()}", file=sys.stderr)
         return dict(EMPTY)

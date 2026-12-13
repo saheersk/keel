@@ -8,27 +8,94 @@ from __future__ import annotations
 import ast
 import collections
 import hashlib
-import os
 import re
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .workspace import walk as source_walk
 
 SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".git", "migrations", "tests", "test", "legacy", "dist", "build", ".tox", "site-packages"}
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 WRITE_CALLS = {"insert", "update", "delete", "add", "add_all", "merge"}
 EXTERNAL_MODULES = {
-    "boto3": "AWS S3", "botocore": "AWS S3",
-    "smtplib": "SMTP email", "sendgrid": "Email (SendGrid)", "resend": "Email (Resend)",
-    "googleapiclient": "Google / YouTube API", "google_auth_oauthlib": "Google OAuth", "google": "Google / YouTube API",
-    "stripe": "Stripe", "razorpay": "Razorpay", "openai": "OpenAI", "anthropic": "Anthropic",
-    "redis": "Redis", "httpx": "HTTP", "requests": "HTTP",
+    "boto3": "AWS S3",
+    "botocore": "AWS S3",
+    "smtplib": "SMTP email",
+    "sendgrid": "Email (SendGrid)",
+    "resend": "Email (Resend)",
+    "googleapiclient": "Google / YouTube API",
+    "google_auth_oauthlib": "Google OAuth",
+    "google": "Google / YouTube API",
+    "stripe": "Stripe",
+    "razorpay": "Razorpay",
+    "openai": "OpenAI",
+    "anthropic": "Anthropic",
+    "redis": "Redis",
+    "httpx": "HTTP",
+    "requests": "HTTP",
 }
 # method names too generic to guess the class from
-COMMON_METHODS = {"get", "add", "all", "first", "one", "execute", "commit", "rollback", "flush", "refresh", "scalar", "scalars",
-                  "scalar_one", "update", "delete", "items", "keys", "values", "append", "extend", "join", "split", "format",
-                  "query", "filter", "where", "close", "read", "write", "send", "json", "copy", "pop", "run", "start", "stop",
-                  "save", "load", "set", "put", "post", "patch", "replace", "strip", "lower", "upper", "encode", "decode",
-                  "isoformat", "model_dump", "model_validate", "dict", "count", "index", "sort", "remove", "clear", "open"}
+COMMON_METHODS = {
+    "get",
+    "add",
+    "all",
+    "first",
+    "one",
+    "execute",
+    "commit",
+    "rollback",
+    "flush",
+    "refresh",
+    "scalar",
+    "scalars",
+    "scalar_one",
+    "update",
+    "delete",
+    "items",
+    "keys",
+    "values",
+    "append",
+    "extend",
+    "join",
+    "split",
+    "format",
+    "query",
+    "filter",
+    "where",
+    "close",
+    "read",
+    "write",
+    "send",
+    "json",
+    "copy",
+    "pop",
+    "run",
+    "start",
+    "stop",
+    "save",
+    "load",
+    "set",
+    "put",
+    "post",
+    "patch",
+    "replace",
+    "strip",
+    "lower",
+    "upper",
+    "encode",
+    "decode",
+    "isoformat",
+    "model_dump",
+    "model_validate",
+    "dict",
+    "count",
+    "index",
+    "sort",
+    "remove",
+    "clear",
+    "open",
+}
 URL_RE = re.compile(r"https?://([a-zA-Z0-9.-]+)")
 SQL_TABLE_RE = re.compile(r"\b(?:FROM|JOIN|UPDATE|INTO)\s+([a-z_][a-z0-9_]*)", re.I)
 
@@ -60,10 +127,10 @@ class Module:
     file: str
     tree: ast.Module
     lines: list = field(default_factory=list)
-    imports: dict = field(default_factory=dict)      # local name -> fully qualified (module or module.symbol)
+    imports: dict = field(default_factory=dict)  # local name -> fully qualified (module or module.symbol)
     ext_imports: dict = field(default_factory=dict)  # local name -> external label
-    routers: dict = field(default_factory=dict)      # var -> prefix
-    funcs: dict = field(default_factory=dict)        # qualname -> Func
+    routers: dict = field(default_factory=dict)  # var -> prefix
+    funcs: dict = field(default_factory=dict)  # qualname -> Func
 
 
 def _module_name(path: Path, root: Path) -> str:
@@ -108,7 +175,7 @@ def _str_const(n: ast.AST | None) -> str | None:
 
 def find_python_files(repo: Path) -> list[Path]:
     out = []
-    for dirpath, dirnames, filenames in os.walk(repo):
+    for dirpath, dirnames, filenames in source_walk(repo):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for f in filenames:
             if f.endswith(".py") and not f.startswith("test_") and f != "conftest.py":
@@ -118,7 +185,7 @@ def find_python_files(repo: Path) -> list[Path]:
 
 def find_test_files(repo: Path) -> list[Path]:
     out = []
-    for dirpath, dirnames, filenames in os.walk(repo):
+    for dirpath, dirnames, filenames in source_walk(repo):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS - {"tests", "test"} and not d.startswith(".")]
         in_tests = any(part in ("tests", "test") for part in Path(dirpath).relative_to(repo).parts)
         for f in filenames:
@@ -133,7 +200,9 @@ def _analyze_tests(repo: Path, modules: dict, by_qual: dict) -> list:
     for path in find_test_files(repo):
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
-            tree = ast.parse(text)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                tree = ast.parse(text, filename=str(path))
         except SyntaxError:
             continue
         name = _module_name(path, repo)
@@ -199,14 +268,52 @@ def _analyze_tests(repo: Path, modules: dict, by_qual: dict) -> list:
                 if h not in seen:
                     seen.add(h)
                     stack.append(h)
-        tests.append({
-            "id": f"test:{q}", "name": fn.name, "kind": "test", "lang": "py", "file": m.file, "line": fn.lineno,
-            "endLine": getattr(fn, "end_lineno", fn.lineno), "group": m.name, "hash": _hash(fn),
-            "doc": ast.get_docstring(fn) or _leading_comment(m.lines, fn.lineno), "code": _code(m.lines, fn),
-            "codeStart": min([fn.lineno, *[d.lineno for d in fn.decorator_list]]),
-            "http": http, "calls": sorted(calls), "helpers": sorted(h.split(".")[-1] for h in seen - {q}),
-        })
+        tests.append(
+            {
+                "id": f"test:{q}",
+                "name": fn.name,
+                "kind": "test",
+                "lang": "py",
+                "file": m.file,
+                "line": fn.lineno,
+                "endLine": getattr(fn, "end_lineno", fn.lineno),
+                "group": m.name,
+                "hash": _hash(fn),
+                "doc": ast.get_docstring(fn) or _leading_comment(m.lines, fn.lineno),
+                "code": _code(m.lines, fn),
+                "codeStart": min([fn.lineno, *[d.lineno for d in fn.decorator_list]]),
+                "http": http,
+                "calls": sorted(calls),
+                "helpers": sorted(h.split(".")[-1] for h in seen - {q}),
+            }
+        )
     return tests
+
+
+def dependencies(*roots):
+    for root in roots:
+        if root is None:
+            continue
+        for n in ast.walk(root):
+            if isinstance(n, ast.Call) and ast.unparse(n.func).split(".")[-1] in {"Depends", "Security"} and n.args:
+                arg = n.args[0]
+                yield ast.unparse(arg.func if isinstance(arg, ast.Call) else arg)
+
+
+def mongo_queries(f):
+    reads = {"find", "find_one", "count_documents", "aggregate", "distinct"}
+    writes = {"insert_one", "insert_many", "delete_one", "delete_many", "update_one", "update_many", "bulk_write", "replace_one", "find_one_and_update"}
+    for n in ast.walk(f.node):
+        if not isinstance(n, ast.Call) or not isinstance(n.func, ast.Attribute) or n.func.attr not in reads | writes:
+            continue
+        ref = n.func.value
+        if isinstance(ref, ast.Subscript) and isinstance(ref.slice, ast.Constant) and isinstance(ref.slice.value, str):
+            name = ref.slice.value
+        elif isinstance(ref, ast.Attribute) and "db" in ast.unparse(ref.value).lower():
+            name = ref.attr
+        else:
+            continue
+        yield {"source": f.id, "target": "table:" + name, "line": n.lineno, "kind": "reads" if n.func.attr in reads else "writes", "connection": ast.unparse(ref.value)}
 
 
 def analyze(repo: Path) -> dict:
@@ -217,7 +324,9 @@ def analyze(repo: Path) -> dict:
     for path in find_python_files(repo):
         text = path.read_text(encoding="utf-8", errors="replace")
         try:
-            tree = ast.parse(text)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                tree = ast.parse(text, filename=str(path))
         except SyntaxError as e:
             parse_errors.append({"file": str(path.relative_to(repo)), "line": e.lineno, "message": e.msg})
             continue
@@ -245,7 +354,9 @@ def analyze(repo: Path) -> dict:
 
     # ---- routes: router prefix + mount prefix(es)
     mount_prefixes: dict[tuple, list[str]] = {}
-    for mod, var, prefix in mounts:
+    mount_guards = {}
+    for mod, var, prefix, guards in mounts:
+        mount_guards[mod, var, prefix] = guards
         mount_prefixes.setdefault((mod, var), []).append(prefix)
 
     referenced: set[str] = set()
@@ -258,18 +369,38 @@ def analyze(repo: Path) -> dict:
                 if q and f"{q}.{n.attr}" in by_qual:
                     referenced.add(by_qual[f"{q}.{n.attr}"].id)
 
+    router_guards = {
+        (m.name, t.id): list(dependencies(*a.value.keywords))
+        for m in modules.values()
+        for a in m.tree.body
+        if isinstance(a, ast.Assign) and isinstance(a.value, ast.Call) and ast.unparse(a.value.func).split(".")[-1] in ("APIRouter", "FastAPI")
+        for t in a.targets
+        if isinstance(t, ast.Name)
+    }
     nodes, edges = [], []
     for f in by_qual.values():
         m = modules[f.module]
         entry = bool(getattr(f.node, "decorator_list", None)) or f.id in referenced
         kind = "handler" if f.routes else ("service" if ".services." in f".{f.module}." else "function")
-        nodes.append({
-            "id": f.id, "name": f.qualname, "kind": kind, "lang": "py", "file": m.file,
-            "line": f.line, "endLine": f.end_line, "group": f.module, "hash": f.hash, "referenced": entry,
-            "doc": ast.get_docstring(f.node) or _leading_comment(m.lines, f.line), "code": _code(m.lines, f.node),
-            "codeStart": min([f.node.lineno, *[d.lineno for d in getattr(f.node, "decorator_list", [])]]),
-            "moduleDoc": ast.get_docstring(m.tree),
-        })
+        nodes.append(
+            {
+                "id": f.id,
+                "name": f.qualname,
+                "kind": kind,
+                "lang": "py",
+                "file": m.file,
+                "line": f.line,
+                "endLine": f.end_line,
+                "group": f.module,
+                "hash": f.hash,
+                "referenced": entry,
+                "doc": ast.get_docstring(f.node) or _leading_comment(m.lines, f.line),
+                "code": _code(m.lines, f.node),
+                "codeStart": min([f.node.lineno, *[d.lineno for d in getattr(f.node, "decorator_list", [])]]),
+                "moduleDoc": ast.get_docstring(m.tree),
+            }
+        )
+        edges.extend(mongo_queries(f))
         for method, path, var in f.routes:
             if var == "app" or var not in m.routers:
                 prefixes = [""]
@@ -280,9 +411,21 @@ def analyze(repo: Path) -> dict:
             for p in prefixes:
                 full = _join(p, router_prefix, path)
                 eid = f"ep:{method.upper()} {full}"
-                nodes.append({"id": eid, "name": f"{method.upper()} {full}", "kind": "endpoint", "lang": "http",
-                              "method": method.upper(), "path": full, "file": m.file, "line": f.line,
-                              "group": m.name, "hash": f.hash})
+                nodes.append(
+                    {
+                        "id": eid,
+                        "name": f"{method.upper()} {full}",
+                        "kind": "endpoint",
+                        "lang": "http",
+                        "method": method.upper(),
+                        "path": full,
+                        "file": m.file,
+                        "line": f.line,
+                        "group": m.name,
+                        "hash": f.hash,
+                        "guards": router_guards.get((m.name, var), []) + mount_guards.get((m.name, var, p), []) + list(dependencies(f.node.args, *f.node.decorator_list)),
+                    }
+                )
                 edges.append({"source": eid, "target": f.id, "kind": "handles"})
         for c, ln in f.deps.items():
             edges.append({"source": f.id, "target": c, "kind": "depends", "line": ln})
@@ -306,8 +449,22 @@ def analyze(repo: Path) -> dict:
     tables = {e["target"][6:] for e in edges if e["target"].startswith("table:")} | set(models.values())
     for t in tables:
         file, line, cls, h, doc, code = model_file.get(t, (None, None, None, "", None, None))
-        nodes.append({"id": f"table:{t}", "name": t, "kind": "table", "lang": "sql", "file": file, "line": line,
-                      "model": cls, "group": "database", "hash": h, "doc": doc, "code": code, "codeStart": line})
+        nodes.append(
+            {
+                "id": f"table:{t}",
+                "name": t,
+                "kind": "table",
+                "lang": "sql",
+                "file": file,
+                "line": line,
+                "model": cls,
+                "group": "database",
+                "hash": h,
+                "doc": doc,
+                "code": code,
+                "codeStart": line,
+            }
+        )
     for k in {e["target"][4:] for e in edges if e["target"].startswith("job:")} | set(job_handlers):
         nodes.append({"id": f"job:{k}", "name": f"job: {k}", "kind": "job", "lang": "queue", "group": "jobs"})
         if k in job_handlers:
@@ -324,7 +481,7 @@ MAX_CODE_LINES = 90
 def _code(lines: list, node: ast.AST) -> str:
     start = min([node.lineno, *[d.lineno for d in getattr(node, "decorator_list", [])]])
     end = getattr(node, "end_lineno", node.lineno)
-    out = lines[start - 1:min(end, start - 1 + MAX_CODE_LINES)]
+    out = lines[start - 1 : min(end, start - 1 + MAX_CODE_LINES)]
     if end - start + 1 > MAX_CODE_LINES:
         out.append(f"    # … {end - start + 1 - MAX_CODE_LINES} more lines")
     return "\n".join(out)
@@ -371,8 +528,18 @@ def _collect_imports(m: Module, modules: dict[str, Module]) -> None:
 def _collect_defs(m: Module, models: dict[str, str]) -> None:
     def add(fn, cls=None):
         q = f"{cls}.{fn.name}" if cls else fn.name
-        m.funcs[q] = Func(id=f"py:{m.name}.{q}", name=fn.name, qualname=q, module=m.name, file=m.file,
-                          line=fn.lineno, end_line=getattr(fn, "end_lineno", fn.lineno), node=fn, cls=cls, hash=_hash(fn))
+        m.funcs[q] = Func(
+            id=f"py:{m.name}.{q}",
+            name=fn.name,
+            qualname=q,
+            module=m.name,
+            file=m.file,
+            line=fn.lineno,
+            end_line=getattr(fn, "end_lineno", fn.lineno),
+            node=fn,
+            cls=cls,
+            hash=_hash(fn),
+        )
 
     for n in m.tree.body:
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -445,16 +612,23 @@ def _collect_module_level(m: Module, modules, by_qual, job_handlers, mounts) -> 
                 if q:
                     mod, _, var = q.rpartition(".")
                     targets = [(mod, var)]
+                elif arg.id in m.routers:
+                    targets = [(m.name, arg.id)]
             for mod, var in targets:
-                mounts.append((mod, var, prefix))
+                mounts.append((mod, var, prefix, list(dependencies(*n.keywords))))
 
 
 def _analyze_body(f: Func, m: Module, modules, by_qual, models, unique_methods=None) -> None:
     fn = f.node
     # routes from decorators
     for d in fn.decorator_list:
-        if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr in HTTP_METHODS \
-                and isinstance(d.func.value, ast.Name) and (d.func.value.id in m.routers or d.func.value.id == "app"):
+        if (
+            isinstance(d, ast.Call)
+            and isinstance(d.func, ast.Attribute)
+            and d.func.attr in HTTP_METHODS
+            and isinstance(d.func.value, ast.Name)
+            and (d.func.value.id in m.routers or d.func.value.id == "app")
+        ):
             path = _str_const(d.args[0]) if d.args else ""
             f.routes.append((d.func.attr, path or "", d.func.value.id))
         if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "api_route":
@@ -462,13 +636,13 @@ def _analyze_body(f: Func, m: Module, modules, by_qual, models, unique_methods=N
             for k in d.keywords:
                 if k.arg == "methods" and isinstance(k.value, (ast.List, ast.Tuple)):
                     for e in k.value.elts:
-                        if (s := _str_const(e)):
+                        if s := _str_const(e):
                             f.routes.append((s.lower(), path or "", d.func.value.id if isinstance(d.func.value, ast.Name) else "app"))
     # Depends(x) in parameters
-    for default in [*fn.args.defaults, *fn.args.kw_defaults]:
+    for default in [*fn.args.defaults, *fn.args.kw_defaults, *fn.decorator_list]:
         for n in ast.walk(default) if default else []:
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("Depends", "Security") and n.args:
-                a = n.args[0]
+                a = n.args[0].func if isinstance(n.args[0], ast.Call) else n.args[0]
                 if isinstance(a, ast.Name) and (fid := _resolve_name(a.id, m, by_qual)):
                     f.deps.setdefault(fid, fn.lineno)
     for n in ast.walk(fn):
@@ -479,11 +653,11 @@ def _analyze_body(f: Func, m: Module, modules, by_qual, models, unique_methods=N
                 target = _resolve_name(func.id, m, by_qual)
                 tbl = _model_of(func.id, m, models)
                 if tbl:
-                    f.writes.setdefault(tbl, getattr(n, 'lineno', fn.lineno))  # Model(...) builds a row to insert
+                    f.writes.setdefault(tbl, getattr(n, "lineno", fn.lineno))  # Model(...) builds a row to insert
                 if func.id in WRITE_CALLS:
                     for a in n.args:
                         if isinstance(a, ast.Name) and (t := _model_of(a.id, m, models)):
-                            f.writes.setdefault(t, getattr(n, 'lineno', fn.lineno))
+                            f.writes.setdefault(t, getattr(n, "lineno", fn.lineno))
                 if func.id == "enqueue" or (target and target.endswith(".enqueue")):
                     k = next((s for a in n.args if (s := _str_const(a))), None)
                     if k:
@@ -509,22 +683,22 @@ def _analyze_body(f: Func, m: Module, modules, by_qual, models, unique_methods=N
                 if func.attr in WRITE_CALLS:
                     for a in n.args:
                         if isinstance(a, ast.Name) and (t := _model_of(a.id, m, models)):
-                            f.writes.setdefault(t, getattr(n, 'lineno', fn.lineno))
+                            f.writes.setdefault(t, getattr(n, "lineno", fn.lineno))
             if target and target != f.id:
                 f.calls.setdefault(target, n.lineno)
         elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
-            if (t := _model_of(n.id, m, models)):
-                f.reads.setdefault(t, getattr(n, 'lineno', fn.lineno))
+            if t := _model_of(n.id, m, models):
+                f.reads.setdefault(t, getattr(n, "lineno", fn.lineno))
             if n.id in m.ext_imports:
                 f.externals.setdefault(m.ext_imports[n.id], getattr(n, "lineno", fn.lineno))
         elif isinstance(n, ast.Constant) and isinstance(n.value, str):
             s = n.value
             for host in URL_RE.findall(s):
                 if "googleapis" in host or "youtube" in host or "google.com" in host:
-                    f.externals.setdefault('Google / YouTube API', getattr(n, 'lineno', fn.lineno))
+                    f.externals.setdefault("Google / YouTube API", getattr(n, "lineno", fn.lineno))
             if re.search(r"\b(SELECT|UPDATE|INSERT|DELETE)\b", s):
                 for t in SQL_TABLE_RE.findall(s):
-                    (f.writes if re.search(r"\b(UPDATE|INSERT|DELETE)\b", s) else f.reads).setdefault(t, getattr(n, 'lineno', fn.lineno))
+                    (f.writes if re.search(r"\b(UPDATE|INSERT|DELETE)\b", s) else f.reads).setdefault(t, getattr(n, "lineno", fn.lineno))
     # module-level SQL constants used by name (e.g. CLAIM_SQL)
     for n in ast.walk(fn):
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
@@ -533,7 +707,7 @@ def _analyze_body(f: Func, m: Module, modules, by_qual, models, unique_methods=N
                     for c in ast.walk(top.value):
                         if isinstance(c, ast.Constant) and isinstance(c.value, str) and re.search(r"\b(SELECT|UPDATE|INSERT|DELETE)\b", c.value):
                             for t in SQL_TABLE_RE.findall(c.value):
-                                (f.writes if re.search(r"\b(UPDATE|INSERT|DELETE)\b", c.value) else f.reads).setdefault(t, getattr(n, 'lineno', fn.lineno))
+                                (f.writes if re.search(r"\b(UPDATE|INSERT|DELETE)\b", c.value) else f.reads).setdefault(t, getattr(n, "lineno", fn.lineno))
     if set(f.externals) - {"HTTP"}:
         f.externals.pop("HTTP", None)
 
@@ -541,4 +715,5 @@ def _analyze_body(f: Func, m: Module, modules, by_qual, models, unique_methods=N
 if __name__ == "__main__":
     import json
     import sys
+
     print(json.dumps(analyze(Path(sys.argv[1])), indent=1))
