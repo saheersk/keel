@@ -1,5 +1,15 @@
 # Keel releases
 
+## v2.2.2
+
+- Clicking an issue frames its path. In 3D the camera centres on the issue's units at a distance that fits them between the panels, instead of zooming into empty space when the path has one or two units.
+- An issue whose unit has no endpoint above it shows the unit's direct callers and callees, not one lone box.
+- On the Map, an issue's flow opens from the current view, so Esc goes back to where you were.
+
+```bash
+pipx install https://github.com/saheersk/keel/releases/download/v2.2.2/keel_code_map-2.2.2-py3-none-any.whl
+```
+
 ## v2.2.1
 
 - Link front-end URLs joined as `ApiUrls.X + '/' + id` (and longer joins such as `+ '/lines/' + n`): the registry value is the leftmost part of the `+` chain (I29).

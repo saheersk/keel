@@ -538,6 +538,24 @@
     graph.cameraPosition({ x: target.x, y: target.y + dist * 0.32, z: target.z + dist }, target, 650);
   }
 
+  // frame a set of units: centred on them, never closer than a few units' width. zoomToFit cannot do this for a path of
+  // one or two units (an empty box puts the camera inside the scene), which is what many issue paths are.
+  function frameIds(ids, ms = 800) {
+    clearTimeout(state.fitTimer);
+    state.fitPending = false;
+    const ns = graph.graphData().nodes.filter((n) => ids.has(n.id) && Number.isFinite(n.x) && Number.isFinite(n.y));
+    if (!ns.length) return fit();
+    controls.autoRotate = false;
+    const lo = { x: Infinity, y: Infinity, z: Infinity }, hi = { x: -Infinity, y: -Infinity, z: -Infinity };
+    for (const n of ns) for (const a of ["x", "y", "z"]) { const v = n[a] || 0; lo[a] = Math.min(lo[a], v); hi[a] = Math.max(hi[a], v); }
+    const c = { x: (lo.x + hi.x) / 2, y: (lo.y + hi.y) / 2, z: (lo.z + hi.z) / 2 };
+    const r = Math.max(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z) / 2;
+    const half = Math.tan(((graph.camera().fov || 40) * Math.PI) / 360);  // visible half-height per unit of distance
+    const dist = Math.max(320, (r / half) * 1.45);  // room for the top bar and the bottom bar
+    if (state.view === "2d") return graph.cameraPosition({ x: c.x, y: c.y, z: dist * 1.5 }, c, ms);
+    graph.cameraPosition({ x: c.x, y: c.y + dist * 0.3, z: c.z + dist }, c, ms);
+  }
+
   // ================================================================ floor labels, pinned to the floors on screen
   function renderFloors() {
     $("#floors").innerHTML = LAYERS.map((l, i) => perFloor[i] ? `<div class="fl ${state.hiddenFloors.has(i) ? "off" : ""} ${state.focusFloor === i ? "focus" : ""}" data-floor="${i}" style="--c:${floorColor(i)}" title="click: highlight this floor">
@@ -576,7 +594,7 @@
   };
 
   // ================================================================ selection
-  function select(id, { fly = false, keepTrail = false, dtab } = {}) {
+  function select(id, { fly = false, keepTrail = false, dtab, reveal = true } = {}) {
     clearTimeout(state.deepLinkTimer);
     if (state.tour) stopTour();
     if (id && !keepTrail && state.sel && state.sel !== id) state.trail = [...state.trail.filter((x) => x !== state.sel), state.sel].slice(-8);
@@ -589,7 +607,7 @@
     state.dtab = dtab || "overview";
     refresh(); renderDetail(); renderList();
     history.replaceState(null, "", id ? "#" + encodeURIComponent(id) : location.pathname);
-    if (id && state.view === "map") window.keelAtlas?.reveal(id);
+    if (id && state.view === "map") { if (reveal) window.keelAtlas?.reveal(id); }
     else if (id && fly) flyTo(byId.get(id));
     if (!id && state.view !== "map") fit();
   }
@@ -991,6 +1009,12 @@
       keep.add(e);
       for (const l of inc.get(e) || []) if (l.kind === "http") { const c = idOf(l.source); keep.add(c); for (const l2 of inc.get(c)) if (byId.get(idOf(l2.source))?.k === "page") keep.add(idOf(l2.source)); }
     }
+    if (!found && !ends.size) {  // no endpoint above it: show what calls it and what it calls, not one lone box
+      let n = 0;
+      for (const l of inc.get(target) || []) if (l.kind !== "tests" && n++ < 6) keep.add(idOf(l.source));
+      n = 0;
+      for (const l of out.get(target) || []) if (l.kind === "calls" && n++ < 6) keep.add(idOf(l.target));
+    }
     for (const l of out.get(target) || []) { const t = byId.get(idOf(l.target)); if (t && ["table", "external", "job"].includes(t.k)) keep.add(t.id); }
     if (byId.get(target)?.k === "endpoint") for (const l of out.get(target)) if (l.kind === "handles") keep.add(idOf(l.target));
     const fl = new Set(links.filter((l) => keep.has(idOf(l.source)) && keep.has(idOf(l.target)) && l.kind !== "tests"));
@@ -1000,7 +1024,7 @@
     const id = f.cause || f.node;
     state.fid = f.id;
     if (state.view === "map") {  // the Map shows the problem unit's own flow
-      select(id, { dtab: "issues" });
+      select(id, { dtab: "issues", reveal: false });  // open the flow from where you are: Esc comes back here
       window.keelAtlas?.showFlow(id);
       state.fid = f.id; renderList();
       return;
@@ -1012,8 +1036,7 @@
     state.isolate = true;
     state.scope = null;  // the issue path may lie outside the part the Map was inside
     refresh(); renderDetail(); renderList();
-    const side = $("#left").getBoundingClientRect().right;
-    setTimeout(() => graph.zoomToFit(800, 80 + side / 3, (n) => state.flow?.all.has(n.id)), 60);
+    setTimeout(() => frameIds(state.flow?.all || new Set([id])), 60);
   }
   $("#q").oninput = (e) => { state.q = e.target.value.trim().toLowerCase(); renderList(); };
 
