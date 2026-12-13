@@ -2,6 +2,7 @@
 
 keel analyze <repo> [--base REF] [--head REF] [--coverage FILE] [--out DIR] [--report FILE] [--serve]
 keel status  [repo] [--base REF | --commit REF | --all]
+keel compare <reference> <other>... [--repo DIR] [--out DIR] [--serve]
 keel install-skill <repo> [--hook]
 """
 
@@ -11,7 +12,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import __version__, baseline, git, pipeline, report, site, skill, terminal
+from . import __version__, baseline, compare, git, pipeline, report, site, skill, terminal
 
 
 def cmd_analyze(args) -> None:
@@ -50,6 +51,28 @@ def cmd_status(args) -> None:
     print(terminal.render(g, full=base is None, color=False if args.no_color else None))
 
 
+def cmd_compare(args) -> None:
+    if len(args.maps) < 2:
+        raise RuntimeError("Give a reference and at least one map to compare with it, e.g. keel compare production=origin/main uat=origin/uat")
+    maps = []
+    for spec in args.maps:
+        name, g = compare.load(spec, args.repo)
+        if not args.quiet:
+            print(f"  read {name}: {len(g['nodes'])} units, {len(g.get('findings', []))} findings")
+        maps.append((name, g))
+    if len({n for n, _ in maps}) != len(maps):
+        raise RuntimeError("Give each map a distinct name, e.g. production=maps/prod uat=maps/uat")
+    result = compare.compare(maps)
+    ref_name, ref = maps[0]
+    ref["compare"] = result
+    out = args.out or Path(f"keel-compare-{ref_name}")
+    site.write(ref, out)
+    print(compare.render(ref_name, ref, result))
+    print(f"\n→ open {(out / 'index.html').resolve()}  (Compare tab)")
+    if args.serve:
+        site.serve(out, args.port)
+
+
 def cmd_install_skill(args) -> None:
     for line in skill.install(args.repo, hook=args.hook):
         print(line)
@@ -83,6 +106,21 @@ def parser() -> argparse.ArgumentParser:
     g.add_argument("--all", action="store_true", help="the whole system instead of a change")
     s.add_argument("--no-color", action="store_true")
     s.set_defaults(func=cmd_status)
+
+    c = sub.add_parser(
+        "compare",
+        help="compare maps of the same product across branches or environments (production, uat, demo, dev)",
+        description="The first map is the reference. For each of its problems, every other map says fixed or still open; "
+        "problems found only in another map are listed as new there. Each map is a map folder (with graph.json), a graph.json "
+        "file, or a git ref of --repo, mapped now. Name them with name=where, e.g. production=origin/main uat=origin/uat.",
+    )
+    c.add_argument("maps", nargs="+", help="reference first, then the maps to compare with it")
+    c.add_argument("--repo", type=Path, default=Path("."), help="repository for git refs (default: current folder)")
+    c.add_argument("--out", type=Path, help="output folder (default: keel-compare-<reference>)")
+    c.add_argument("--quiet", "-q", action="store_true")
+    c.add_argument("--serve", action="store_true")
+    c.add_argument("--port", type=int, default=7357)
+    c.set_defaults(func=cmd_compare)
 
     i = sub.add_parser("install-skill", help="add the Claude Code skill and a keel.json to a repository")
     i.add_argument("repo", type=Path)

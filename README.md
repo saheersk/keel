@@ -8,6 +8,7 @@ Click a screen or endpoint to follow the calls Keel can infer from its source. S
 keel analyze path/to/repo --serve          # map it and open the viewer
 keel analyze path/to/repo --base main      # + what your branch changes and what that affects
 keel status                                # terminal view of what you are working on right now
+keel compare production=origin/main uat=origin/uat   # is each production problem fixed in uat?
 keel install-skill path/to/repo --hook     # Claude Code skill, a starter keel.json, and a post-commit view
 ```
 
@@ -37,7 +38,9 @@ Give your agent (Claude Code or another) this prompt:
 
 **Understand a codebase.** `keel analyze <repo> --serve`, then read the **Brief** tab. Click a floor label to highlight it. Click any endpoint in **Explore → API flows**, press **Walk through**, and watch one request travel from the screen to the database.
 
-**Review a branch before merging.** `keel analyze <repo> --base main --serve` opens on the **Change** tab: what changed, every endpoint and screen it can affect, and the tests to re-run. Add `--report REPORT.md` and paste it into the PR.
+**Review a branch before merging.** `keel analyze <repo> --base main --serve` opens on the **Change** tab: what changed, every endpoint and screen it can affect, and the tests to re-run. The Map highlights the parts the branch changes and the parts that run that code (**Δ This PR**), and **Only this PR on the map** narrows 3D to them. Add `--report REPORT.md` and paste it into the PR.
+
+**Compare environments.** Many teams run dev, uat, demo and production from different branches. `keel compare production=origin/main uat=origin/uat demo=origin/demo` maps each one and opens the **Compare** tab: every problem in production, marked *fixed* or *open* in each other environment, plus what is *new* in each and which endpoints were added or removed. The first map is the reference. Each can be a git ref (mapped now), a map folder you built earlier (`keel analyze --out`), or its `graph.json`. Findings are matched by rule, code unit and expression, not line numbers, so moved code still counts as the same problem.
 
 **While you work.** `keel status` in your repo shows what your uncommitted work touches and any breaking points. With the hook (`install-skill --hook`) you see it after every commit.
 
@@ -88,8 +91,8 @@ The map is computed from code, so it can be wrong about dynamic calls or framewo
 
 ## Languages today
 
-- **Python**: FastAPI routes (router prefixes, `include_router`, `Depends`), SQLAlchemy models and raw SQL, job queues, boto3/httpx/smtplib/Google clients, pytest tests through fixtures and helpers.
-- **TypeScript / JavaScript**: Express routers, CommonJS, Angular routes and templates, injected clients, MongoDB models, BullMQ, Supertest, Jasmine, React and React Native screens, components and hooks, file-based routing, API calls through `api.get(...)`-style clients and `fetch`.
+- **Python**: FastAPI and Flask routes (router prefixes, `include_router`, `Depends`), SQLAlchemy models and raw SQL, job queues, boto3/httpx/smtplib/Google clients, pytest tests through fixtures and helpers.
+- **TypeScript / JavaScript**: Express routers, CommonJS, `tsconfig.json` paths, Angular routes and templates, injected clients, MongoDB models, Sequelize and raw SQL, BullMQ, Supertest, Jasmine, React and React Native screens, components and hooks, file-based routing, API calls through `api.get(...)`-style clients and `fetch`.
 
 [Map several repositories and configure review rules](docs/stack-review.md).
 
