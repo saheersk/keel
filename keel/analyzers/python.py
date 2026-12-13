@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .workspace import walk as source_walk
 
-SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".git", "migrations", "tests", "test", "legacy", "dist", "build", ".tox", "site-packages"}
+SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".git", "migrations", "tests", "test", "legacy", "dist", "build", ".tox", "site-packages", "fixtures", "__fixtures__", "__mocks__", "testdata", "codefixes", "snippets", "samples"}
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 WRITE_CALLS = {"insert", "update", "delete", "add", "add_all", "merge"}
 EXTERNAL_MODULES = {

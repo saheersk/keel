@@ -32,6 +32,7 @@ NOISE_WRITES = {"audit_log", "activity", "sessions"}  # bookkeeping that reads a
 DEFAULT_PUBLIC = re.compile(r"/(health|healthz|status|ping|ready|live|version|csrf|login|logout|signup|register|password|reset|forgot|verify|oauth|callback|webhooks?)(/|$)", re.I)
 DEV_PATH = re.compile(r"(^|/)(scripts?|seeds?|fixtures|tools|dev|examples?|benchmarks?|migrations)(/|$)|(^|/)(dev|seed)[-_][^/]*$", re.I)
 # the key word may end a longer name: accessToken, WHATSAPP_API_KEY, stripeSecret, "authToken":
+TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec|e2e|cypress|fixtures?)/|\.(test|spec|cy)\.[jt]sx?$|(^|/)test_\w+\.py$|_test\.py$")
 SECRET_RE = re.compile(r"""(?i)\b([\w$]*?(?:api[_-]?key|secret|password|passwd|token|private[_-]?key))["']?\s*[:=]\s*["']([^"'\s]{12,})["']""")
 SECRET_SHAPES = re.compile(r"(sk_live_[0-9a-zA-Z]{10,}|AKIA[0-9A-Z]{16}|ghp_[0-9A-Za-z]{30,}|xox[bp]-[0-9A-Za-z-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY)")
 
@@ -502,7 +503,7 @@ def _common_rules(n, code):
                 _f(
                     "security.hardcoded-secret",
                     "security",
-                    "high",
+                    "low" if TEST_FILE.search(n.get("file") or "") else "high",  # a fixture password for a test account
                     n,
                     f"A password or key is written into the code in `{n['name']}`",
                     "A secret (password or access key) is typed directly into the code. Everyone who can see the code (and anyone it ever leaks to) has it, "

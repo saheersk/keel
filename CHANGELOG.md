@@ -1,6 +1,23 @@
 # Keel releases
 
-## Unreleased
+## v1.4.0
+
+### CI
+- `keel analyze --fail-on high|medium|low` exits 1 when a finding at or above that level exists; with `--base`, only findings the change introduced count. Name-only guesses never fail a build.
+- `--sarif <file>` writes SARIF 2.1.0 (GitHub code scanning, GitLab, Azure DevOps), with `security-severity` on security rules.
+- **Cache.** Analyses are cached outside the repository (`~/.cache/keel` or `$KEEL_CACHE`): a git ref by its commit, the working tree by a fingerprint of the files keel reads. Unchanged code re-runs in a fraction of a second, and the `--base` branch is analyzed only once. `--no-cache` / `KEEL_NO_CACHE=1` turns it off. Git ownership is cached by commit too.
+- **Benchmark on real apps** (`bench/`): OWASP Juice Shop and Instana Robot Shop at pinned commits, scored against an answer key of real problems, past false alarms and map parts. Runs in CI.
+
+### Precision (1.3 retest and the benchmark)
+- **I24.** String-only methods (`trim`, `toLowerCase`, `split`, `replace`, ...) return strings, so the value can no longer carry `{"$ne": ...}`: no NoSQL or mass-assignment finding after them. Regex, SQL, shell and path findings still follow them.
+- A safe path into a function no longer hides an unsafe one into the same function. When several paths reach one line, the finding shows the traced one first and lists the others.
+- `eval` and shell commands on a payload-named parameter stay high; a regex from one is medium.
+- SSRF only when the caller controls where the request goes: `'http://' + host + '/product/' + sku`, `` `http://${host}/x/${id}` `` and `'http://{user}/check/{id}'.format(...)` keep the host fixed.
+- `['jpg', 'png'].includes(x) ? x : 'jpg'` is an allow-list, not request data.
+- Passwords in test files are low, not high.
+- Sample and fixture folders (`fixtures`, `__mocks__`, `testdata`, `samples`, `snippets`, `codefixes`) are skipped by default. On Juice Shop this removed 9 SQL-injection reports from code-fix snippets.
+- Legacy MongoDB `update(filter, doc)` and `remove(filter)` are checked (found Juice Shop's `noSqlReviewsChallenge`); Sequelize `update(values, { where })` and `instance.update(values)` are not filters.
+
 
 ### Map: microservices and more data stores (found on Robot Shop and Juice Shop)
 - Raw MongoDB driver collections (`db.collection('users')`) are tables, with reads and writes.

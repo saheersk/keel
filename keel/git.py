@@ -56,6 +56,7 @@ def annotate_owners(nodes: dict, owners: dict) -> None:
     for n in nodes.values():
         o = owners.get(n.get("file") or "")
         if o:
-            n["owners"] = [{"name": a, "commits": c, "last": o.get("authorLast", {}).get(a)} for a, c in o["authors"].most_common(5)]
+            top = sorted(o["authors"].items(), key=lambda x: -x[1])[:5]  # a Counter, or a plain dict from the cache
+            n["owners"] = [{"name": a, "commits": c, "last": o.get("authorLast", {}).get(a)} for a, c in top]
             n["churn"] = o["commits"]
             n["lastChange"] = o["last"]

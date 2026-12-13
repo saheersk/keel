@@ -501,3 +501,78 @@ def test_sequelize_models_and_export_aliases(tmp_path):
         )
     )
     assert {("find", "reads", "Users"), ("drop", "writes", "Users")} <= names(g)
+
+
+# ---------------------------------------------------------------- 1.3 retest (I24)
+def test_i24_string_methods_clear_operator_injection(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {
+                "r.js": """const router = express.Router(); const S = require('./s');
+router.get('/ids', verifyToken, async (req, res) => { const ids = req.query.ids.split(','); res.json(await Item.find({ _id: { $in: ids } }).limit(5)); });
+router.post('/a', verifyToken, async (req, res) => res.json(await S.byEmail(req.body.email.trim().toLowerCase())));
+router.post('/b', verifyToken, async (req, res) => res.json(await S.byEmail(req.body.email)));
+router.get('/re', verifyToken, async (req, res) => res.json(await Item.find({ name: new RegExp(req.query.q.trim()) }).limit(5)));
+module.exports = router;""",
+                "s.js": "module.exports = { byEmail(email) { return User.findOne({ email }); } };",
+            },
+        )
+    )
+    nosql = rules(g, "security.nosql-operator-injection")
+    assert [f["file"] for f in nosql] == ["s.js"]  # only the helper, reached from /b
+    assert "req.body.email" in nosql[0]["tech"] and ".trim()" not in nosql[0]["tech"]
+    assert rules(g, "security.regex-injection")  # trim() does not make a pattern safe
+
+
+def test_legacy_mongo_update_is_a_filter_but_sequelize_update_is_not(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {
+                "r.js": """const router = express.Router();
+router.patch('/rev', verifyToken, (req, res) => db.reviews.update({ _id: req.body.id }, { $set: { message: req.body.message } }, { multi: true }).then((r) => res.json(r)));
+router.patch('/u', verifyToken, async (req, res) => res.json(await User.update({ name: req.body.name }, { where: { id: req.body.id } })));
+module.exports = router;""",
+            },
+        )
+    )
+    lines = [f["line"] for f in rules(g, "security.nosql-operator-injection")]
+    assert lines == [2]
+
+
+def test_fixed_host_is_not_ssrf_and_allow_list_and_test_secrets(tmp_path):
+    g = pipeline.build(
+        project(
+            tmp_path,
+            {
+                "cart.js": """const express = require('express'); const request = require('request'); const app = express();
+var host = process.env.CATALOGUE_HOST || 'catalogue';
+app.get('/p/:sku', (req, res) => request('http://' + host + ':8080/product/' + req.params.sku, (e, r, b) => res.send(b)));
+app.get('/t/:sku', (req, res) => request(`http://${host}/product/${req.params.sku}`, (e, r, b) => res.send(b)));
+app.post('/go', (req, res) => request(req.body.url, (e, r, b) => res.send(b)));
+app.post('/img', (req, res) => { const u = req.body.u; const ext = ['jpg', 'png'].includes(u.split('.').pop()) ? u.split('.').pop() : 'jpg'; fs.createWriteStream('up/x.' + ext); res.end(); });
+app.listen(1);""",
+                "pay.py": """import requests
+from flask import Flask
+app = Flask(__name__)
+USER = 'user'
+
+@app.route('/pay/<id>')
+def pay(id):
+    requests.get('http://{user}:8080/check/{id}'.format(user=USER, id=id), timeout=3)
+    requests.get(f'http://{USER}/x/{id}', timeout=3)
+    return 'ok'
+
+@app.route('/fetch/<path:u>')
+def fetch(u):
+    return requests.get(u, timeout=3).text
+""",
+                "test/api/login.test.js": "const ACCOUNT = { password: 'FeuLJY3w9zXsGas9HeDNK2aD' };",
+            },
+        )
+    )
+    ssrf = sorted((f["file"], f["line"]) for f in rules(g, "security.ssrf"))
+    assert ssrf == [("cart.js", 5), ("pay.py", 14)], ssrf
+    assert not rules(g, "security.path-traversal")
+    assert [f["severity"] for f in rules(g, "security.hardcoded-secret")] == ["low"]
