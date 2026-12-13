@@ -13,7 +13,7 @@ from pathlib import Path
 VIEWER = Path(__file__).resolve().parent.parent / "viewer"
 if Path(__file__).with_name("viewer").is_dir():
     VIEWER = Path(__file__).with_name("viewer")
-VIEWER_FILES = ("index.html", "app.js", "system.js", "failures.js", "atlas.js", "vendor.js")
+VIEWER_FILES = ("index.html", "app.js", "system.js", "failures.js", "atlas.js", "work.js", "vendor.js")
 
 
 def write(g: dict, out: Path) -> None:

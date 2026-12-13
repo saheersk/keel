@@ -462,7 +462,7 @@
     $("#system").innerHTML = `
       <div class="sys-main">
         <div class="sys-head">
-          <div><div class="sys-t">System design</div><div class="sys-s">${S.feature && S.feature !== "all" ? `Only <b>${esc(S.feature.replace(/^(area|ep):/, "").replace("ep:", ""))}</b>: its traffic and the parts of the backend it uses. ` : ""}Inferred services. Load is simulated across the selected endpoints. Dots are requests: green got an answer, red failed. Add an upgrade on the right to see what it changes.</div></div>
+          <div><div class="sys-t">System design</div><div class="sys-s">${S.feature && S.feature !== "all" ? `Only <b>${esc(S.feature.replace(/^(area|ep):/, "").replace("ep:", ""))}</b>: its traffic and the parts of the backend it uses. ` : ""}${p.replicas ? esc(p.replicas)+" replicas · "+esc(p.cores)+" total cores per group · memory limit "+esc(p.memoryLimit || "unknown")+" per replica. " : "Inferred services."} Load is simulated across the selected endpoints. Dots are requests: green got an answer, red failed. Add an upgrade on the right to see what it changes.</div></div>
           <div class="sys-ctl">
             <div class="feat"><select id="sysfeature" title="simulate one part of the product on its own">${(() => { const o = featureOptions(whole);
               const opt = (v, l) => `<option value="${esc(v)}" ${(S.feature || "all") === v ? "selected" : ""}>${esc(l)}</option>`;
@@ -471,8 +471,8 @@
                 + (o.watched.length ? `<optgroup label="Watched flows">${o.watched.map((w) => opt("ep:" + w.ep.id, `★ ${w.name}`)).join("")}</optgroup>` : "")
                 + `<optgroup label="All endpoints">${o.busiest.map((e) => opt("ep:" + e.id, e.name.replace(" /api/", " /"))).join("")}</optgroup>`; })()}</select>
               <button class="btn" data-trace="1" title="fly through the functions one request runs, in the 3D map">▶ Trace a request</button></div>
-            <div class="seg">${Object.keys(profiles).map((k) => `<button data-sprof="${k}" class="${S.profile === k ? "on" : ""}">${esc(k)} server</button>`).join("")}</div>
-            <label>Traffic <input type="range" id="sysrps" min="0" max="5" step="0.01" value="${Math.log10(S.rps)}"><b>${fmt(S.rps)} req/s</b></label>
+            <div class="seg">${Object.keys(profiles).map((k) => `<button data-sprof="${esc(k)}" class="${S.profile === k ? "on" : ""}">${esc(k)} server</button>`).join("")}</div>
+            <label>Traffic <input type="range" id="sysrps" min="0" max="6" step="0.01" value="${Math.log10(S.rps)}"><b>${fmt(S.rps)} req/s</b></label>
           </div>
         </div>
         <div class="sys-board">
