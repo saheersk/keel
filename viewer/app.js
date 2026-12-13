@@ -464,6 +464,7 @@
   const scene = graph.scene();
   const controls = graph.controls();
   const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.5, 0.2);
+  bloom.enabled = localStorage.getItem("keel.glow") === "1";  // glow is off unless you turned it on
   graph.postProcessingComposer().addPass(bloom);
 
   // per-view scenery, built once and shown only in its view
@@ -1472,7 +1473,7 @@
       <label>Show <select id="detail"><option value="key">key units</option><option value="all">everything</option></select></label>
       <label>Labels <select id="labels"><option value="key">key</option><option value="all">all</option><option value="none">none</option></select></label>
       <label><input type="checkbox" id="spin"> spin</label>
-      <label><input type="checkbox" id="glow" checked> glow</label>
+      <label><input type="checkbox" id="glow" ${localStorage.getItem("keel.glow") === "1" ? "checked" : ""}> glow</label>
     </div>`;
   function renderKey() {
     const dot = (c, l) => `<span><span class="dot" style="color:${c}"></span>${l}</span>`;
@@ -1490,7 +1491,7 @@
   $("#detail").onchange = (e) => { state.detail = e.target.value; localStorage.setItem("keel.detail", state.detail); if (state.view === "2d") layout2d(); refresh(); fit(); };
   $("#colorMode").onchange = (e) => { state.colorMode = e.target.value; state.author = null; if (state.colorMode === "coverage") state.hiddenFloors.delete(5); refresh(); renderList(); };
   $("#labels").onchange = (e) => { state.labels = e.target.value; refresh(); };
-  $("#glow").onchange = (e) => { bloom.enabled = e.target.checked && theme().bloom > 0; };
+  $("#glow").onchange = (e) => { localStorage.setItem("keel.glow", e.target.checked ? "1" : "0"); bloom.enabled = e.target.checked && theme().bloom > 0; };
   $("#spin").onchange = (e) => { controls.autoRotate = e.target.checked && state.view !== "2d"; };
 
   addEventListener("keydown", (e) => {
