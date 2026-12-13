@@ -1,0 +1,602 @@
+// Map view: a canvas you zoom, pan and click into, from the whole system down to one function's flow.
+// It never draws more than one level at a time (at most about 80 boxes), so it stays smooth on any size of codebase.
+(() => {
+  const G = window.KEEL;
+  if (!G) return;
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const FLOORS = ["Screens", "App logic", "API", "Server logic", "Data & outside", "Tests"];
+  const FC = ["#a9ead0", "#7fc8ae", "#c6f59a", "#5fc795", "#e1e8a8", "#c6ff8a"];
+  const SEV = ["", "#9fb8ad", "#ff8a1f", "#ff4545"];
+  const SEVR = { low: 1, medium: 2, high: 3 };
+  const EC = { http: "#7dffa8", calls: "#8fb8a8", renders: "#a9ead0", handles: "#7dffa8", depends: "#5c7a6e", reads: "#e1e8a8",
+    writes: "#ff8a1f", enqueues: "#ffc23d", runs: "#ffc23d", external: "#e8f0ea", tests: "#c6ff8a" };
+  const TAG = { page: "SCREEN", component: "PART", hook: "APP", endpoint: "API", missing_endpoint: "MISSING", handler: "HANDLER", service: "SERVICE",
+    function: "FN", method: "FN", class: "CLASS", table: "TABLE", external: "OUTSIDE", job: "JOB", test: "TEST", queue: "QUEUE" };
+  const MAX_ITEMS = 80;             // boxes drawn at one level; bigger folders are split into named ranges
+  const FLOW_DOWN = 160, FLOW_UP = 60;
+
+  // ------------------------------------------------------------ data
+  const units = new Map(G.nodes.map((n) => [n.id, n]));
+  const floorOf = (n) => Math.min(5, Math.max(0, n.layer ?? 3));
+  const worstOf = new Map(), issuesOf = new Map();
+  for (const f of G.findings || []) {
+    issuesOf.set(f.node, (issuesOf.get(f.node) || 0) + 1);
+    if ((SEVR[f.severity] || 0) > (worstOf.get(f.node) || 0)) worstOf.set(f.node, SEVR[f.severity] || 0);
+  }
+  const changed = new Set(G.diff?.changed || []);
+  const out = new Map(), inc = new Map();
+  for (const e of G.edges) {
+    if (!units.has(e.source) || !units.has(e.target) || e.source === e.target) continue;
+    (out.get(e.source) || out.set(e.source, []).get(e.source)).push(e);
+    (inc.get(e.target) || inc.set(e.target, []).get(e.target)).push(e);
+  }
+
+  // ------------------------------------------------------------ the two trees (lenses)
+  let gid = 0;
+  const group = (name, parent, kind = "folder") => {
+    const g = { gid: gid++, name, parent, kind, kids: [], units: [], count: 0, floors: [0, 0, 0, 0, 0, 0], issues: 0, worst: 0, changed: 0, eps: 0, untested: 0 };
+    if (parent) parent.kids.push(g);
+    return g;
+  };
+  function dirIn(base, parts, index) {
+    let g = base, key = String(base.gid);
+    for (const s of parts) {
+      key += "/" + s;
+      let d = index.get(key);
+      if (!d) { d = group(s, g); index.set(key, d); }
+      g = d;
+    }
+    return g;
+  }
+  // a folder holding one folder and nothing else reads as one: "web-server/modules"
+  function compress(g) {
+    for (const k of g.kids) compress(k);
+    if (g.kind !== "folder") return;
+    while (g.kids.length === 1 && !g.units.length && g.kids[0].kind === "folder") {
+      const k = g.kids[0];
+      g.name += "/" + k.name; g.kids = k.kids; g.units = k.units;
+      for (const c of g.kids) c.parent = g;
+    }
+  }
+  // too many boxes at one level: split them into ranges by name, like an index
+  function bucket(g) {
+    for (const k of g.kids) bucket(k);
+    const items = [...g.kids.map((k) => ({ g: k, name: k.name })), ...g.units.map((u) => ({ u, name: u.name }))];
+    if (items.length <= MAX_ITEMS) return;
+    items.sort((a, b) => a.name.localeCompare(b.name));
+    const size = Math.ceil(items.length / Math.min(MAX_ITEMS, Math.ceil(items.length / 40)));
+    g.kids = []; g.units = [];
+    for (let i = 0; i < items.length; i += size) {
+      const part = items.slice(i, i + size);
+      const b = group(`${short(part[0].name)} … ${short(part[part.length - 1].name)}`, g, "range");
+      for (const it of part) { if (it.g) { it.g.parent = b; b.kids.push(it.g); } else b.units.push(it.u); }
+    }
+    bucket(g);
+  }
+  const short = (s) => (s.length > 18 ? s.slice(0, 17) + "…" : s);
+  function total(g, home) {
+    g.count = 0; g.floors = [0, 0, 0, 0, 0, 0]; g.issues = 0; g.worst = 0; g.changed = 0; g.eps = 0; g.untested = 0;
+    for (const k of g.kids) {
+      k.depth = (g.depth || 0) + 1;
+      total(k, home);
+      g.count += k.count; g.issues += k.issues; g.changed += k.changed; g.eps += k.eps; g.untested += k.untested; g.worst = Math.max(g.worst, k.worst);
+      k.floors.forEach((c, i) => (g.floors[i] += c));
+    }
+    for (const u of g.units) {
+      home.set(u.id, g);
+      g.count++; g.floors[floorOf(u)]++;
+      g.issues += issuesOf.get(u.id) || 0; g.worst = Math.max(g.worst, worstOf.get(u.id) || 0);
+      if (changed.has(u.id)) g.changed++;
+      if (u.kind === "endpoint") { g.eps++; if (!u.tests) g.untested++; }
+    }
+    g.floor = g.kind === "tests" ? 5 : g.floors.slice(0, 5).indexOf(Math.max(...g.floors.slice(0, 5)));
+    if (g.count && g.floors[5] === g.count) g.floor = 5;
+  }
+  function finish(root) {
+    compress(root);
+    bucket(root);
+    root.depth = 0;
+    const home = new Map();
+    total(root, home);
+    return { root, home };
+  }
+  function buildFolders() {
+    const root = group(G.meta?.name || "system", null, "root");
+    const idx = new Map();
+    const data = group("Database", root, "data"), outside = group("Outside services", root, "outside");
+    const tests = group("Tests", root, "tests"), missing = group("Calls with no endpoint", root, "missing");
+    const files = new Map();
+    for (const n of G.nodes) {
+      const parts = (n.file || "").split("/").filter(Boolean);
+      if (n.kind === "external") outside.units.push(n);
+      else if (n.kind === "table") data.units.push(n);
+      else if (n.kind === "missing_endpoint") missing.units.push(n);
+      else {
+        const base = n.kind === "test" ? tests : root;
+        if (!parts.length) { base.units.push(n); continue; }
+        const key = base.gid + ":" + n.file;
+        let f = files.get(key);
+        if (!f) { f = group(parts[parts.length - 1], dirIn(base, parts.slice(0, -1), idx), "file"); f.path = n.file; files.set(key, f); }
+        f.units.push(n);
+      }
+    }
+    for (const g of [data, outside, tests, missing]) if (!g.units.length && !g.kids.length) root.kids.splice(root.kids.indexOf(g), 1);
+    return finish(root);
+  }
+  function buildApi() {
+    const root = group("API features", null, "root");
+    const idx = new Map();
+    const eps = G.nodes.filter((n) => n.kind === "endpoint" || n.kind === "missing_endpoint");
+    const servers = new Set(eps.map((n) => n.servers?.[0] || ""));
+    for (const n of eps) {
+      const segs = (n.path || n.name.split(" ").pop() || "").split("/")
+        .filter((s) => s && !/^(api|v\d+)$/i.test(s) && !s.startsWith(":") && !s.startsWith("{") && !s.startsWith("$"));
+      const base = servers.size > 1 ? dirIn(root, [n.servers?.[0] || "other"], idx) : root;
+      dirIn(base, segs.slice(0, 2), idx).units.push(n);
+    }
+    return finish(root);
+  }
+  const LENS = { folders: null, api: null };
+  const lens = (k) => (LENS[k] ??= k === "api" ? buildApi() : buildFolders());
+
+  // ------------------------------------------------------------ one level: items, links between them, links leaving it
+  function eachUnit(g, f) { for (const u of g.units) f(u); for (const k of g.kids) eachUnit(k, f); }
+  function flowOf(id) {
+    const keep = new Map([[id, 0]]);
+    const down = ["handles", "calls", "depends", "reads", "writes", "external", "enqueues", "runs", "http", "renders"];
+    let q = [id];
+    while (q.length && keep.size < FLOW_DOWN) {
+      const nx = [];
+      for (const s of q) for (const e of out.get(s) || []) {
+        if (!down.includes(e.kind) || keep.has(e.target) || keep.size >= FLOW_DOWN) continue;
+        keep.set(e.target, keep.get(s) + 1); nx.push(e.target);
+      }
+      q = nx;
+    }
+    let up = 0;
+    q = [id];
+    for (let d = 0; d < 4 && q.length; d++) {
+      const nx = [];
+      for (const t of q) for (const e of inc.get(t) || []) {
+        if (e.kind === "tests" || keep.has(e.source) || up >= FLOW_UP) continue;
+        keep.set(e.source, -(d + 1)); nx.push(e.source); up++;
+      }
+      q = nx;
+    }
+    return keep;
+  }
+  const cache = new Map();
+  function level(view) {
+    const key = view.flow ? "f:" + view.flow : view.lens + ":" + view.g.gid + ":" + S.tests;
+    if (cache.has(key)) return cache.get(key);
+    let items, index = new Map();
+    if (view.flow) {
+      const set = flowOf(view.flow);
+      items = [...set.keys()].map((id) => ({ u: units.get(id), step: set.get(id) }))
+        .filter((it) => S.tests || it.u.kind !== "test" || it.u.id === view.flow);
+      items.forEach((it, i) => index.set(it.u.id, i));
+    } else {
+      const g = view.g;
+      items = [...g.kids.filter((k) => S.tests || k.kind !== "tests").map((k) => ({ g: k })), ...g.units.map((u) => ({ u }))];
+      items.forEach((it, i) => (it.g ? eachUnit(it.g, (u) => index.set(u.id, i)) : index.set(it.u.id, i)));
+    }
+    // links between boxes, and links that leave this level
+    const pairs = new Map(), ghosts = new Map();
+    const anc = new Set();
+    if (!view.flow) for (let a = view.g; a; a = a.parent) anc.add(a);
+    const { home } = lens(view.lens);
+    const ghostOf = (id) => {
+      let h = home.get(id);
+      if (!h) return null;
+      while (h.parent && !anc.has(h.parent)) h = h.parent;
+      return anc.has(h) ? null : h;
+    };
+    for (const [id, i] of index) {
+      for (const e of out.get(id) || []) {
+        if (e.kind === "tests" && !S.tests) continue;
+        const j = index.get(e.target);
+        if (j === undefined) {
+          if (view.flow) continue;
+          const h = ghostOf(e.target);
+          if (!h) continue;
+          const gh = ghosts.get(h.gid) || ghosts.set(h.gid, { g: h, out: 0, in: 0 }).get(h.gid);
+          gh.out++;
+          continue;
+        }
+        if (i === j) continue;
+        const k = i * 100000 + j;
+        const p = pairs.get(k) || pairs.set(k, { a: i, b: j, n: 0, kinds: {} }).get(k);
+        p.n++; p.kinds[e.kind] = (p.kinds[e.kind] || 0) + 1;
+      }
+      if (!view.flow) for (const e of inc.get(id) || []) {
+        if (index.has(e.source) || (e.kind === "tests" && !S.tests)) continue;
+        const h = ghostOf(e.source);
+        if (!h) continue;
+        (ghosts.get(h.gid) || ghosts.set(h.gid, { g: h, out: 0, in: 0 }).get(h.gid)).in++;
+      }
+    }
+    const links = [...pairs.values()].sort((a, b) => b.n - a.n).slice(0, 700)
+      .map((p) => ({ ...p, kind: Object.entries(p.kinds).sort((a, b) => b[1] - a[1])[0][0] }));
+    const gh = [...ghosts.values()].sort((a, b) => b.out + b.in - a.out - a.in).slice(0, 10);
+    const L = { items, links, ghosts: gh, ...place(items, gh, view) };
+    cache.set(key, L);
+    return L;
+  }
+
+  // ------------------------------------------------------------ layout: boxes in floor rows, screens on top, data at the bottom
+  const LABEL_W = 150, GAP = 16, ROW_GAP = 46, W = 1500;  // W: where a row wraps
+  function place(items, ghosts, view) {
+    for (const it of items) {
+      if (it.g) {
+        const c = it.g.count;
+        it.w = Math.round(170 + Math.min(110, Math.sqrt(c) * 5)); it.h = 88;
+        it.floor = it.g.floor;
+      } else { it.w = 230; it.h = 54; it.floor = floorOf(it.u); }
+    }
+    const area = items.reduce((a, it) => a + (it.w + GAP) * (it.h + GAP), 0);
+    const aspect = cv ? Math.max(1, vw() / Math.max(1, vh())) : 1.5;
+    const wrapAt = LABEL_W + Math.max(520, Math.min(W, Math.sqrt(area * aspect) * 1.1));
+    const rows = [];
+    let y = 0, maxX = LABEL_W + 200;
+    for (let f = 0; f < 6; f++) {
+      const row = items.filter((it) => it.floor === f);
+      if (!row.length) continue;
+      if (view.flow) row.sort((a, b) => a.step - b.step || a.u.name.localeCompare(b.u.name));
+      else row.sort((a, b) => (b.g?.count || 0) - (a.g?.count || 0) || (a.g?.name || a.u.name).localeCompare(b.g?.name || b.u.name));
+      let x = LABEL_W, rowH = 0, top = y;
+      for (const it of row) {
+        if (x + it.w > wrapAt && x > LABEL_W) { x = LABEL_W; y += rowH + GAP; rowH = 0; }
+        it.x = x; it.y = y; x += it.w + GAP; rowH = Math.max(rowH, it.h);
+      }
+      y += rowH;
+      rows.push({ f, top: top - 14, bottom: y + 14, n: row.length });
+      maxX = Math.max(maxX, ...row.map((it) => it.x + it.w));
+      y += ROW_GAP;
+    }
+    const right = maxX + 16;
+    for (const r of rows) r.right = right;
+    let gy = 0;
+    for (const gh of ghosts) { gh.x = right + 60; gh.y = gy; gh.w = 240; gh.h = 56; gy += 68; }
+    return { rows, ghostX: right + 60, box: { x: 0, y: -40, w: ghosts.length ? right + 320 : right, h: Math.max(y, gy) + 40 } };
+  }
+
+  // ------------------------------------------------------------ state, camera, drawing
+  const S = {
+    lens: localStorage.getItem("keel.mapLens") || "folders", tests: false, stack: [], view: null, L: null,
+    cam: { x: 0, y: 0, k: 1 }, anim: null, alpha: 1, hover: null, pulse: null, dirty: true, mounted: false,
+  };
+  let cv, ctx, wrap, dpr = 1;
+  const vw = () => cv.clientWidth, vh = () => cv.clientHeight;
+  const toScreen = (x, y) => [(x - S.cam.x) * S.cam.k + vw() / 2, (y - S.cam.y) * S.cam.k + vh() / 2];
+  const toWorld = (sx, sy) => [(sx - vw() / 2) / S.cam.k + S.cam.x, (sy - vh() / 2) / S.cam.k + S.cam.y];
+  const fitCam = (b, pad = 1.08) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2, k: Math.min(vw() / (b.w * pad), vh() / (b.h * pad), 2.2) });
+  const draw = () => { S.dirty = true; };
+
+  function open(view, { from } = {}) {
+    S.view = view; S.L = level(view);
+    const fit = fitCam(S.L.box);
+    if (from) { S.cam = { ...from }; animate(fit, 320); } else S.cam = fit;
+    S.alpha = 0; S.fade = performance.now();
+    S.hover = null;
+    syncScope(); renderBar(); draw();
+  }
+  function enter(it) {
+    if (S.anim) return;
+    const r = { x: it.x, y: it.y, w: it.w, h: it.h };
+    const target = fitCam(r, 1.15);
+    const next = it.g ? { lens: S.lens, g: it.g } : { lens: S.lens, flow: it.u.id };
+    animate(target, 300, () => { S.stack.push(S.view); open(next); });
+  }
+  function up(to) {
+    if (!S.stack.length || S.anim) return;
+    const from = S.view;
+    const prev = to === undefined ? S.stack.pop() : S.stack.splice(to)[0];
+    S.view = prev; S.L = level(prev);
+    // start zoomed into the box we came out of, then pull back
+    const it = S.L.items.find((i) => (from.g && i.g === from.g) || (from.flow && i.u?.id === from.flow));
+    open(prev, { from: it ? fitCam(it, 1.15) : null });
+  }
+  function animate(to, ms, done) {
+    const from = { ...S.cam }, t0 = performance.now();
+    S.anim = { step(t) {
+      const p = Math.min(1, (t - t0) / ms), e = p < .5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2;
+      S.cam = { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e, k: from.k * (to.k / from.k) ** e };
+      if (p >= 1) { S.anim = null; done?.(); }
+    } };
+    draw();
+  }
+
+  function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
+  function text(s, x, y, px, color, weight = 400, maxW) {
+    if (px < 6.5) return;
+    ctx.font = `${weight} ${px}px "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace`;
+    ctx.fillStyle = color;
+    if (maxW && ctx.measureText(s).width > maxW) {
+      let lo = 0, hi = s.length;
+      while (lo < hi) { const m = (lo + hi + 1) >> 1; ctx.measureText(s.slice(0, m) + "…").width <= maxW ? (lo = m) : (hi = m - 1); }
+      s = s.slice(0, lo) + "…";
+    }
+    ctx.fillText(s, x, y);
+  }
+  function frame(t) {
+    requestAnimationFrame(frame);
+    if (!S.mounted || document.body.dataset.view !== "map") return;
+    if (S.anim) S.anim.step(t);
+    if (S.alpha < 1) { S.alpha = Math.min(1, (t - S.fade) / 220); S.dirty = true; }
+    if (S.pulse && t - S.pulse.t < 1600) S.dirty = true;
+    if (!S.dirty && !S.anim) return;
+    S.dirty = false;
+    const w = vw(), h = vh();
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const { items, links, ghosts, rows } = S.L;
+    const k = S.cam.k;
+    ctx.globalAlpha = S.alpha;
+    const visible = (x, y, ww, hh) => { const [a, b] = toScreen(x, y); return a < w && b < h && a + ww * k > 0 && b + hh * k > 0; };
+
+    // floor bands
+    for (const r of rows) {
+      const [x0, y0] = toScreen(0, r.top), [x1, y1] = toScreen(r.right, r.bottom);
+      ctx.fillStyle = FC[r.f] + "0b"; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.strokeStyle = FC[r.f] + "30"; ctx.lineWidth = 1; ctx.strokeRect(x0 + .5, y0 + .5, x1 - x0, y1 - y0);
+      text(`${r.f + 1} ${FLOORS[r.f].toUpperCase()}`, x0 + 12 * k, y0 + 30 * k, 13 * k, FC[r.f], 700, (LABEL_W - 16) * k);
+      text(`${r.n} here`, x0 + 12 * k, y0 + 50 * k, 12.5 * k, "#6f8d80");
+    }
+    // links: curved, thicker when more calls go that way; the hovered box keeps its links bright
+    const hi = S.hover;
+    for (const l of links) {
+      const a = items[l.a], b = items[l.b];
+      const on = hi && (hi === a || hi === b);
+      const [ax, ay] = toScreen(a.x + a.w / 2, a.y + (b.y > a.y ? a.h : b.y < a.y ? 0 : a.h / 2));
+      const [bx, by] = toScreen(b.x + b.w / 2, b.y + (b.y > a.y ? 0 : b.y < a.y ? b.h : b.h / 2));
+      if (Math.max(ax, bx) < 0 || Math.min(ax, bx) > w || Math.max(ay, by) < 0 || Math.min(ay, by) > h) continue;
+      ctx.strokeStyle = EC[l.kind] || "#8fb8a8";
+      ctx.globalAlpha = S.alpha * (hi ? (on ? .95 : .05) : links.length > 40 ? .16 : .38);
+      ctx.lineWidth = Math.max(.6, Math.min(6, (1 + Math.log2(l.n)) * Math.sqrt(k)));
+      const dy = (by - ay) * .5 || 40 * k;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.bezierCurveTo(ax, ay + dy, bx, by - dy, bx, by); ctx.stroke();
+      // arrowhead: which way the call goes
+      if (k > .35 && (on || !hi)) {
+        const ang = Math.atan2(by - (by - dy), bx - bx) || Math.PI / 2, s = Math.min(9, 6 * Math.sqrt(k) + ctx.lineWidth);
+        ctx.beginPath(); ctx.moveTo(bx, by);
+        ctx.lineTo(bx - s * Math.cos(ang - .45), by - s * Math.sin(ang - .45));
+        ctx.lineTo(bx - s * Math.cos(ang + .45), by - s * Math.sin(ang + .45));
+        ctx.closePath(); ctx.fillStyle = ctx.strokeStyle; ctx.fill();
+      }
+    }
+    ctx.globalAlpha = S.alpha;
+    // ghosts: places outside this level that it talks to
+    if (ghosts.length) {
+      const [gx, gy] = toScreen(S.L.ghostX, -16);
+      text("TALKS TO, OUTSIDE THIS LEVEL", gx, gy, 12 * k, "#6f8d80", 600);
+    }
+    for (const gh of ghosts) {
+      if (!visible(gh.x, gh.y, gh.w, gh.h)) continue;
+      const [x, y] = toScreen(gh.x, gh.y);
+      rr(x, y, gh.w * k, gh.h * k, 6 * k);
+      ctx.fillStyle = hi === gh ? "rgba(125,255,168,.10)" : "rgba(13,24,20,.55)"; ctx.fill();
+      ctx.setLineDash([4 * k, 3 * k]); ctx.strokeStyle = "rgba(125,255,168,.35)"; ctx.stroke(); ctx.setLineDash([]);
+      text("↗ " + gh.g.name, x + 12 * k, y + 22 * k, 13.5 * k, "#d3e9de", 600, (gh.w - 24) * k);
+      text(`${gh.out ? gh.out + " calls out" : ""}${gh.out && gh.in ? " · " : ""}${gh.in ? gh.in + " calls in" : ""}`, x + 12 * k, y + 41 * k, 11.5 * k, "#6f8d80");
+    }
+    // boxes
+    for (const it of items) {
+      if (!visible(it.x, it.y, it.w, it.h)) continue;
+      const [x, y] = toScreen(it.x, it.y), bw = it.w * k, bh = it.h * k;
+      const isHi = hi === it, focus = S.view.flow && it.u?.id === S.view.flow;
+      const pulse = S.pulse && it.u?.id === S.pulse.id ? Math.max(0, 1 - (performance.now() - S.pulse.t) / 1600) : 0;
+      const sev = it.g ? it.g.worst : worstOf.get(it.u.id) || 0;
+      rr(x, y, bw, bh, 7 * k);
+      ctx.fillStyle = focus ? "rgba(125,255,168,.16)" : isHi ? "rgba(125,255,168,.10)" : "rgba(10,20,17,.92)";
+      ctx.fill();
+      ctx.lineWidth = focus || isHi ? 2 : 1;
+      ctx.strokeStyle = pulse ? `rgba(125,255,168,${.4 + pulse * .6})` : focus ? "#7dffa8" : (FC[it.floor] + (isHi ? "ff" : "66"));
+      ctx.stroke();
+      if (pulse) { rr(x - 6 * pulse * k, y - 6 * pulse * k, bw + 12 * pulse * k, bh + 12 * pulse * k, 9 * k); ctx.strokeStyle = `rgba(125,255,168,${pulse * .5})`; ctx.stroke(); }
+      if (sev >= 2) { ctx.fillStyle = SEV[sev]; ctx.fillRect(x, y + 6 * k, 3 * k, bh - 12 * k); }
+      if (bw < 26) continue;
+      if (it.g) {
+        const g = it.g;
+        const icon = g.kind === "file" ? "▤ " : g.kind === "range" ? "⋯ " : g.kind === "data" ? "⛁ " : g.kind === "outside" ? "↗ " : "▸ ";
+        text(icon + g.name, x + 12 * k, y + 25 * k, 15 * k, "#e4f3ea", 600, bw - 24 * k);
+        const parts = [`${fmt(g.count)} units`, g.eps ? `${fmt(g.eps)} API` : "", g.issues ? `${fmt(g.issues)} issues` : "", g.changed ? `Δ ${g.changed}` : ""].filter(Boolean);
+        text(parts.join(" · "), x + 12 * k, y + 46 * k, 12.5 * k, "#8aa89a", 400, bw - 24 * k);
+        // floor mix: what this part of the code is made of
+        let fx = x + 12 * k; const fw = bw - 24 * k, fy = y + bh - 14 * k;
+        for (let f = 0; f < 6; f++) {
+          if (!g.floors[f]) continue;
+          const sw = fw * g.floors[f] / g.count;
+          ctx.fillStyle = FC[f]; ctx.fillRect(fx, fy, Math.max(1, sw - 1), 6 * k); fx += sw;
+        }
+        if (g.untested && g.eps) text(`${g.untested} untested API`, x + 12 * k, y + bh - 24 * k, 11.5 * k, "#ff8a1f");
+      } else {
+        const u = it.u;
+        text((u.method ? u.method + " " : (TAG[u.kind] || u.kind.toUpperCase()) + " "), x + 12 * k, y + 20 * k, 11 * k, FC[it.floor], 700);
+        text(u.kind === "endpoint" ? u.path || u.name : u.name, x + 12 * k, y + 40 * k, 13.5 * k, "#e4f3ea", 500, bw - 24 * k);
+        const n = issuesOf.get(u.id);
+        if (n) text(`⚠ ${n}`, x + bw - 42 * k, y + bh - 8 * k, 11 * k, SEV[sev] || "#9fb8ad", 600);
+        if (changed.has(u.id)) text("Δ", x + bw - 56 * k, y + 20 * k, 11 * k, "#ffc23d", 700);
+        if (S.view.flow && it.step && bw > 60) text(it.step > 0 ? `step ${it.step}` : "calls this", x + bw - (it.step > 0 ? 62 : 78) * k, y + 20 * k, 10.5 * k, it.step > 0 ? "#7dffa8" : "#6f8d80", 600);
+      }
+    }
+    ctx.globalAlpha = 1;
+    tip();
+  }
+  const fmt = (n) => (n >= 10000 ? Math.round(n / 1000) + "k" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n));
+
+  // ------------------------------------------------------------ hover card
+  function tip() {
+    const t = $("#atlas-tip"), it = S.hover;
+    if (!it || S.anim) { t.hidden = true; return; }
+    let html;
+    if (it.g && it.out !== undefined) html = `<b>${esc(it.g.name)}</b><br>${it.out} links out, ${it.in} in<br><i>click to go there</i>`;
+    else if (it.g) {
+      const g = it.g;
+      html = `<b>${esc(g.name)}</b><br>${g.floors.map((c, f) => (c ? `${FLOORS[f]}: ${c}` : "")).filter(Boolean).join(" · ")}`
+        + (g.eps ? `<br>${g.eps} API endpoints, ${g.untested} with no test` : "") + (g.issues ? `<br>${g.issues} issues` : "")
+        + `<br><i>click to go inside</i>`;
+    } else {
+      const u = it.u;
+      html = `<b>${esc(u.name)}</b><br>${esc(TAG[u.kind] || u.kind)} · ${esc(u.file || "")}${u.line ? ":" + u.line : ""}`
+        + (issuesOf.get(u.id) ? `<br>${issuesOf.get(u.id)} issues` : "") + `<br><i>click: details · double-click: its flow</i>`;
+    }
+    t.innerHTML = html; t.hidden = false;
+    const [x, y] = toScreen(it.x + it.w, it.y);
+    t.style.left = Math.min(vw() - 260, x + 10) + "px"; t.style.top = Math.max(8, y) + "px";
+  }
+  function hit(sx, sy) {
+    const [x, y] = toWorld(sx, sy);
+    const inside = (o) => x >= o.x && x <= o.x + o.w && y >= o.y && y <= o.y + o.h;
+    return S.L.items.find(inside) || S.L.ghosts.find(inside) || null;
+  }
+
+  // ------------------------------------------------------------ top bar: where you are, lens, tests, back to 3D
+  function crumbs() {
+    const views = [...S.stack, S.view];
+    return views.map((v, i) => {
+      const label = v.flow ? "flow of " + (units.get(v.flow)?.name || "?") : v.g.name;
+      return i === views.length - 1 ? `<b>${esc(label)}</b>` : `<a data-crumb="${i}">${esc(label)}</a>`;
+    }).join(" <span>›</span> ");
+  }
+  function renderBar() {
+    const n = S.L.items.length;
+    $("#atlas-bar").innerHTML = `
+      <div class="crumbs">${crumbs()}</div>
+      <div class="ctl">
+        <span class="seg"><button data-lens="folders" class="${S.lens === "folders" ? "on" : ""}">Folders</button><button data-lens="api" class="${S.lens === "api" ? "on" : ""}">API</button></span>
+        <label><input type="checkbox" id="atlas-tests" ${S.tests ? "checked" : ""}> tests</label>
+        <button data-fit>Fit</button>
+        <button data-3d title="show what is inside this level in 3D">3D of this ↗</button>
+      </div>`;
+    $("#atlas-hint").textContent = `${n} boxes here · scroll to zoom · drag to move · click a box to go inside · Esc or ⌫ to go back`;
+  }
+
+  // the 3D and Game views show only what is inside the level you are on
+  function scopeIds() {
+    if (!S.view || (!S.view.flow && !S.view.g.parent)) return null;
+    if (S.view.flow) return new Set(flowOf(S.view.flow).keys());
+    const ids = new Set(); eachUnit(S.view.g, (u) => ids.add(u.id));
+    return ids;
+  }
+  function syncScope() { if (window.keel?.state) window.keel.state.scope = scopeIds(); }
+
+  // ------------------------------------------------------------ input
+  function bind() {
+    let drag = null, moved = false, lastClick = 0;
+    cv.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, cam: { ...S.cam } }; moved = false; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener("pointermove", (e) => {
+      const r = cv.getBoundingClientRect();
+      if (drag) {
+        const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+        S.cam.x = drag.cam.x - dx / S.cam.k; S.cam.y = drag.cam.y - dy / S.cam.k; draw();
+        return;
+      }
+      const h = hit(e.clientX - r.left, e.clientY - r.top);
+      if (h !== S.hover) { S.hover = h; cv.style.cursor = h ? "pointer" : "grab"; draw(); }
+    });
+    cv.addEventListener("pointerup", (e) => {
+      const wasDrag = moved; drag = null;
+      if (wasDrag) return;
+      const r = cv.getBoundingClientRect();
+      const it = hit(e.clientX - r.left, e.clientY - r.top);
+      const now = performance.now(), dbl = now - lastClick < 320; lastClick = now;
+      if (!it) return;
+      if (it.out !== undefined) { goTo(it.g); return; }
+      if (it.g) { enter(it); return; }
+      if (dbl) enter(it);
+      else window.keel?.select(it.u.id, { keepTrail: false });
+    });
+    cv.addEventListener("pointerleave", () => { S.hover = null; draw(); });
+    cv.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
+      const [wx, wy] = toWorld(sx, sy);
+      const f = Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .0015));
+      S.cam.k = Math.min(12, Math.max(.05, S.cam.k * f));
+      S.cam.x = wx - (sx - vw() / 2) / S.cam.k; S.cam.y = wy - (sy - vh() / 2) / S.cam.k;
+      // zoomed far into one box: open it; zoomed far out: go back up
+      const it = hit(vw() / 2, vh() / 2);
+      if (f > 1 && it && !it.out && it.w * S.cam.k > vw() * .7 && (it.g || S.cam.k > 3)) { if (it.g) enter(it); }
+      else if (f < 1 && S.stack.length && S.cam.k < fitCam(S.L.box).k * .45) up();
+      draw();
+    }, { passive: false });
+    $("#atlas-bar").addEventListener("click", (e) => {
+      const c = e.target.closest("[data-crumb]");
+      if (c) { up(+c.dataset.crumb); return; }
+      const l = e.target.closest("[data-lens]");
+      if (l && l.dataset.lens !== S.lens) { S.lens = l.dataset.lens; localStorage.setItem("keel.mapLens", S.lens); S.stack = []; open({ lens: S.lens, g: lens(S.lens).root }); return; }
+      if (e.target.closest("[data-fit]")) { animate(fitCam(S.L.box), 260); return; }
+      if (e.target.closest("[data-3d]")) { syncScope(); window.keel?.applyView("3d"); }
+    });
+    $("#atlas-bar").addEventListener("change", (e) => {
+      if (e.target.id === "atlas-tests") { S.tests = e.target.checked; cache.clear(); open(S.view); }
+    });
+    addEventListener("keydown", (e) => {
+      if (document.body.dataset.view !== "map" || e.target.matches("input, textarea, select")) return;
+      if (e.key === "Escape" || e.key === "Backspace") { e.preventDefault(); up(); }
+      else if (e.key === "+" || e.key === "=") { S.cam.k *= 1.25; draw(); }
+      else if (e.key === "-") { S.cam.k /= 1.25; draw(); }
+      else if (e.key === "0") animate(fitCam(S.L.box), 260);
+    });
+    addEventListener("resize", draw);
+  }
+
+  // jump to a group from anywhere (a ghost box, a search result)
+  function goTo(g, highlight) {
+    const chain = [];
+    for (let a = g; a; a = a.parent) chain.unshift(a);
+    S.stack = chain.slice(0, -1).map((x) => ({ lens: S.lens, g: x }));
+    open({ lens: S.lens, g });
+    if (highlight) S.pulse = { id: highlight, t: performance.now() };
+  }
+  function reveal(id) {
+    if (!S.mounted || !units.has(id)) return;
+    if (S.view?.flow && S.L.items.some((it) => it.u?.id === id)) { S.pulse = { id, t: performance.now() }; draw(); return; }
+    let h = lens(S.lens).home.get(id);
+    if (!h && S.lens === "api") { S.lens = "folders"; h = lens("folders").home.get(id); }
+    if (!h) return;
+    if (S.view && !S.view.flow && S.view.g === h) { S.pulse = { id, t: performance.now() }; draw(); return; }
+    goTo(h, id);
+  }
+
+  function mount() {
+    if (!S.mounted) {
+      S.mounted = true;
+      wrap = $("#atlas");
+      wrap.innerHTML = `<div id="atlas-bar"></div><canvas id="atlas-cv"></canvas><div id="atlas-tip" hidden></div><div id="atlas-hint"></div>`;
+      cv = $("#atlas-cv"); ctx = cv.getContext("2d"); dpr = Math.min(2, devicePixelRatio || 1);
+      bind();
+      new ResizeObserver(draw).observe(cv);  // the details drawer opening or the window resizing
+      const t0 = performance.now();
+      open({ lens: S.lens, g: lens(S.lens).root });
+      window.keelAtlas.buildMs = Math.round(performance.now() - t0);
+      requestAnimationFrame(frame);
+    } else { syncScope(); draw(); }
+  }
+  // open the Map at the part a System-view box stands for
+  function openPart(id, proc) {
+    if (!S.mounted) mount();
+    if (S.lens !== "folders") { S.lens = "folders"; localStorage.setItem("keel.mapLens", "folders"); }
+    const root = lens("folders").root;
+    const find = (pred) => { const q = [root]; while (q.length) { const g = q.shift(); if (pred(g)) return g; q.push(...g.kids); } return null; };
+    let g = null;
+    if (id === "db" || id === "replica" || id === "cache") g = find((x) => x.kind === "data");
+    else if (id.startsWith("ext:")) {
+      const name = id.slice(4), u = G.nodes.find((n) => n.kind === "external" && n.name === name);
+      if (u) { reveal(u.id); return; }
+      g = find((x) => x.kind === "outside");
+    } else {
+      const want = (proc && proc !== "API" ? proc : id.startsWith("app:") ? id.slice(4) : "").toLowerCase();
+      if (want) g = find((x) => x.kind === "folder" && x.name.toLowerCase().split("/").includes(want))
+        || find((x) => x.kind === "folder" && x.name.toLowerCase().startsWith(want));
+    }
+    if (g) goTo(g); else { S.stack = []; open({ lens: "folders", g: root }); }
+  }
+  // open the i-th box of this level (keyboard and tests)
+  const enterItem = (i) => { const it = S.L.items[i]; if (it) enter(it); };
+  window.keelAtlas = { mount, reveal, openPart, scopeIds, enterItem, up: () => up(), state: S };
+  if (document.body.dataset.view === "map") mount();
+})();
