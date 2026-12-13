@@ -1,6 +1,14 @@
 # Keel releases
 
-## Unreleased
+## v1.2.0
+
+Large codebases open as a zoomable Map, and the map and findings are more accurate (all 17 issues from the 1.x field report).
+
+### Upgrading from 1.1.0
+
+Run `keel analyze` again to rebuild existing maps with the new viewer. Expect:
+- **Handler names change.** Unnamed route handlers are now named after their route, so a `keel status --base` comparison against a map built with 1.1.0 shows them as changed once.
+- **Findings change.** Some security findings change severity or disappear, and some new rules fire for the first time.
 
 ### Map accuracy (from the 1.x field report)
 
