@@ -1,0 +1,1145 @@
+/* keel viewer: the codebase as floors (screens → app logic → API → server logic → data), drawn in 2D, 3D or Game view.
+   Data comes from graph.js (window.KEEL), written by `keel analyze`. */
+(() => {
+  const { ForceGraph3D, THREE, UnrealBloomPass, SpriteText } = window.HV;
+  const G = window.KEEL;
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const md = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
+  const mdb = (s) => md(s).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const MONO = "JetBrains Mono, SF Mono, ui-monospace, Menlo, monospace";
+
+  // ================================================================ vocabulary
+  const LAYERS = (G.meta.layers || []).map((l) => (typeof l === "string" ? { name: l, about: "" } : l));
+  const KINDS = {
+    page:             { label: "Screen",           size: 5,   shape: "box" },
+    component:        { label: "Component",        size: 1.4, shape: "cube" },
+    hook:             { label: "Hook",             size: 1.6, shape: "sphere" },
+    function_ts:      { label: "App function",     size: 1.3, shape: "sphere" },
+    endpoint:         { label: "API endpoint",     size: 3,   shape: "gate" },
+    missing_endpoint: { label: "Missing endpoint", size: 4,   shape: "gate" },
+    handler:          { label: "Route handler",    size: 2,   shape: "cone" },
+    function:         { label: "Server function",  size: 1.3, shape: "gem" },
+    service:          { label: "Service",          size: 2.4, shape: "cyl" },
+    job:              { label: "Background job",   size: 4,   shape: "ring" },
+    table:            { label: "Database table",   size: 5,   shape: "barrel" },
+    external:         { label: "Outside service",  size: 5,   shape: "portal" },
+    test:             { label: "Test",             size: 1.4, shape: "tetra" },
+  };
+  const GREENS = ["#a9ead0", "#7fc8ae", "#c6f59a", "#5fc795", "#e1e8a8", "#c6ff8a"];
+  const VIEWS = {
+    "2d": { label: "2D", bg: "#070f0d", floor: GREENS, dim: "#1b2b26", bloom: 0 },
+    "3d": { label: "3D", bg: "#070f0d", floor: GREENS, dim: "#16241f", bloom: 0.5 },
+    game: { label: "Game", bg: "#141c3b", floor: ["#6ee7ff", "#b69cff", "#ff7ac8", "#5dffb0", "#ffc65c", "#d4ff6e"], dim: "#26305a", bloom: 0 },
+    system: { label: "System", bg: "#070f0d", floor: GREENS, dim: "#16241f", bloom: 0 },
+  };
+  const EDGE = {
+    http: "#7dffa8", calls: "#8fb8a8", renders: "#a9ead0", handles: "#7dffa8", depends: "#5c7a6e",
+    reads: "#e1e8a8", writes: "#ff8a1f", enqueues: "#ffc23d", runs: "#ffc23d", external: "#e8f0ea", tests: "#c6ff8a",
+  };
+  const VIA = { http: "calls API", calls: "calls", renders: "shows", handles: "runs", depends: "first checks", reads: "reads", writes: "writes",
+    enqueues: "queues", runs: "worker runs", external: "talks to", tests: "tests" };
+  const VIA_COLOR = Object.fromEntries(Object.entries(VIA).map(([k, v]) => [v, EDGE[k]]));
+  const STATE = { high: "#ff4545", medium: "#ff8a1f", low: "#8fb8a8", added: "#7dffa8", modified: "#ff8a1f", removed: "#ff4545", impacted: "#ffc23d", ok: "#7dffa8" };
+  const SEV = { high: STATE.high, medium: STATE.medium, low: STATE.low };
+  const CAT = { security: { label: "Security", icon: "⛨" }, performance: { label: "Performance", icon: "⚡" }, readability: { label: "Readability", icon: "✎" } };
+  for (const f of G.findings || []) CAT[f.category] ??= { label: f.category.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()), icon: "◆" };
+  const UI = G.config?.ui || {};
+  const COL = 520, CELL = 46, PER_ROW = 9;
+  const kindOf = (n) => (n.kind === "function" && n.lang === "ts" ? "function_ts" : n.kind);
+  const layerY = (l, view) => (2.5 - l) * ((view ?? state.view) === "game" ? 320 : 170);
+  const colX = (l) => (l - 2) * COL;
+
+  // pixel numerals (3×5 LED cells) for the big numbers
+  const GLYPHS = { 0: "111101101101111", 1: "010110010010111", 2: "111001111100111", 3: "111001111001111", 4: "101101111001001", 5: "111100111001111",
+    6: "111100111101111", 7: "111001001001001", 8: "111101111101111", 9: "111101111001111", "%": "101001010100101", ".": "000000000000010",
+    "+": "000010111010000", x: "000101010101000", "-": "000000111000000", "/": "001001010100100", " ": "000000000000000" };
+  function pixels(text, color) {
+    const chars = String(text).split("").filter((c) => GLYPHS[c] !== undefined);
+    const cell = 8, w = chars.length * 4 * cell - cell;
+    let rects = "";
+    chars.forEach((c, i) => [...GLYPHS[c]].forEach((b, j) => {
+      if (b === "1") rects += `<rect x="${i * 4 * cell + (j % 3) * cell}" y="${Math.floor(j / 3) * cell}" width="${cell - 1.5}" height="${cell - 1.5}" rx="1"/>`;
+    }));
+    return `<svg class="px" viewBox="0 0 ${Math.max(w, 1)} ${5 * cell}" preserveAspectRatio="xMinYMid meet" fill="${color}">${rects}</svg>`;
+  }
+
+  // ================================================================ data
+  const nodes = G.nodes.map((n) => ({ ...n, k: kindOf(n), layer: n.layer ?? 3 }));
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const links = G.edges.filter((e) => byId.has(e.source) && byId.has(e.target)).map((e) => ({ ...e }));
+  const out = new Map(), inc = new Map();
+  for (const n of nodes) { out.set(n.id, []); inc.set(n.id, []); }
+  for (const l of links) { out.get(l.source).push(l); inc.get(l.target).push(l); }
+  const idOf = (x) => (typeof x === "object" ? x.id : x);
+  const counts = nodes.reduce((m, n) => ((m[n.k] = (m[n.k] || 0) + 1), m), {});
+  const LIBRARY = !counts.endpoint && !counts.page;
+  // the headline test number: API endpoints for apps, all code for libraries
+  const headCov = () => (LIBRARY ? cov?.backend : cov?.endpoints);
+  const perFloor = nodes.reduce((m, n) => ((m[n.layer] = (m[n.layer] || 0) + 1), m), {});
+  const findings = G.findings || [];
+  const findingsOf = new Map();
+  for (const f of findings) { if (!findingsOf.has(f.node)) findingsOf.set(f.node, []); findingsOf.get(f.node).push(f); }
+  const cov = G.coverage;
+  const untestedRisk = new Map((cov?.untestedEndpoints || []).map((r) => [r.id, r]));
+  const authors = [...new Set(nodes.flatMap((n) => (n.owners || []).map((o) => o.name)))];
+  const AUTHOR_COLORS = ["#7dffa8", "#ff8a1f", "#6ee7ff", "#ffc23d", "#b69cff", "#ff7ac8", "#c6ff8a", "#e8f0ea"];
+  const authorColor = (a) => AUTHOR_COLORS[authors.indexOf(a) % AUTHOR_COLORS.length];
+  const churns = nodes.map((n) => n.churn || 0).sort((a, b) => a - b);
+  const pct = (v) => { let i = 0; while (i < churns.length && churns[i] < v) i++; return i / Math.max(1, churns.length - 1); };
+  const heat = (t) => { const s = [[30, 60, 50], [125, 255, 168], [255, 194, 61], [255, 69, 69]]; const x = t * 3, i = Math.min(2, Math.floor(x)), f = x - i;
+    return `rgb(${s[i].map((v, j) => Math.round(v + (s[i + 1][j] - v) * f)).join(",")})`; };
+  const shortName = (n) => (n.k === "endpoint" ? n.name.replace(" /api/", " /") : n.name);
+  const fmtPath = (p) => esc(p.replace(/^\/api(?=\/)/, "")).replace(/\{([a-z_]+?)(_id)?\}/gi, "<i>:$1</i>");
+
+  // 2D board: each floor is a column, units laid out in a tidy grid, grouped by area then name
+  const grid2d = new Map();
+  function layout2d() {
+    grid2d.clear();
+    for (let l = 0; l < 6; l++) {
+      const shown = nodes.filter((n) => n.layer === l && visible(n));
+      const inFloor = [...shown, ...nodes.filter((n) => n.layer === l && !visible(n))].sort((a, b) => visible(b) - visible(a) || (a.group || a.file || "").localeCompare(b.group || b.file || "") || a.name.localeCompare(b.name));
+      const rows = Math.ceil(shown.length / PER_ROW);
+      inFloor.forEach((n, i) => grid2d.set(n.id, { x: (l - 2) * COL + ((i % PER_ROW) - (PER_ROW - 1) / 2) * CELL, y: ((rows - 1) / 2 - Math.floor(i / PER_ROW)) * CELL }));
+    }
+    if (state.view === "2d") for (const n of nodes) { const p = grid2d.get(n.id); n.fx = n.x = p.x; n.fy = n.y = p.y; }
+  }
+
+  // ================================================================ state
+  const savedView = localStorage.getItem("keel.view");
+  const state = {
+    view: VIEWS[savedView] ? savedView : VIEWS[UI.defaultView] ? UI.defaultView : "3d",
+    sel: null, flow: null, trail: [], colorMode: G.diff ? "change" : "floor", hiddenFloors: new Set([5]), focusFloor: null,
+    labels: "key", detail: localStorage.getItem("keel.detail") || (LIBRARY ? "all" : "key"), isolate: false, tab: G.diff ? "impact" : UI.defaultTab || "brief", explore: "api", dtab: "overview",
+    q: "", author: null, catFilter: null, tour: null, focus: null, fitPending: false,
+  };
+  const theme = () => VIEWS[state.view];
+
+  // ================================================================ graph helpers
+  const outOf = (id, kind) => out.get(id).filter((l) => !kind || l.kind === kind).map((l) => byId.get(idOf(l.target))).filter(Boolean);
+  const inOf = (id, kind) => inc.get(id).filter((l) => !kind || l.kind === kind).map((l) => byId.get(idOf(l.source))).filter(Boolean);
+  const list = (arr, max = 4) => { const names = [...new Set(arr.map((x) => `\`${shortName(x)}\``))]; return names.length <= max ? names.join(", ") : names.slice(0, max).join(", ") + ` and ${names.length - max} more`; };
+
+  function flowOf(id) {
+    const up = new Set([id]), down = new Set([id]);
+    const walk = (set, dir) => {
+      const st = [id];
+      while (st.length) {
+        const x = st.pop();
+        for (const l of (dir === "down" ? out : inc).get(x)) {
+          if (l.kind === "tests") continue;
+          const y = idOf(dir === "down" ? l.target : l.source);
+          if (!set.has(y)) { set.add(y); if (!(dir === "up" && byId.get(y).k === "page")) st.push(y); }
+        }
+      }
+    };
+    walk(down, "down"); walk(up, "up");
+    const all = new Set([...up, ...down]);
+    const fl = new Set(links.filter((l) => { const s = idOf(l.source), t = idOf(l.target); return (up.has(s) && up.has(t)) || (down.has(s) && down.has(t)); }));
+    return { all, up, down, links: fl };
+  }
+
+  // ================================================================ plain-words explanation, generated from the graph
+  function explain(n) {
+    const f = flowOf(n.id);
+    const inFlow = (k, set = f.all) => [...set].map((x) => byId.get(x)).filter((x) => x && x.k === k && x.id !== n.id);
+    const writes = [...new Set([...f.links].filter((l) => l.kind === "writes" && f.down.has(idOf(l.source))).map((l) => byId.get(idOf(l.target))))].filter(Boolean);
+    const reads = inFlow("table", f.down).filter((t) => !writes.includes(t));
+    const ext = [...inFlow("external", f.down), ...inFlow("job", f.down)];
+    const screens = inFlow("page", f.up);
+    const tail = () => [
+      writes.length ? `Along the way it changes ${list(writes)}` + (reads.length ? ` and looks up ${list(reads, 3)}.` : ".") : reads.length ? `It only looks things up (${list(reads, 4)}); it does not change saved data.` : "",
+      ext.length ? `It also hands work to ${list(ext)}.` : "",
+    ].filter(Boolean).join(" ");
+    switch (n.k) {
+      case "endpoint": {
+        const h = outOf(n.id, "handles")[0];
+        const callers = inOf(n.id, "http");
+        return [`This is a door into the server: when an app sends a **${n.method}** request to \`${n.path}\`, the server runs \`${h?.name ?? "its handler"}\`` + (h?.file ? ` in \`${h.file.split("/").pop()}\`.` : "."),
+          callers.length ? `It is used by ${list(callers)}` + (screens.length ? `, so people reach it from the ${list(screens)} screen${screens.length > 1 ? "s" : ""}.` : ".") : "No screen in the apps calls it, so it is used by something else (a webhook, a link in an email, another service) or it is no longer used.",
+          tail()].join(" ");
+      }
+      case "missing_endpoint":
+        return `The app tries to call \`${n.method} ${n.path}\`, but the server has no such entry point. When someone triggers it they get an error. It was probably renamed or removed on the server without updating the app.`;
+      case "page":
+        return [`\`${n.name}\` is a screen in the ${n.app || ""} app.`, outOf(n.id, "renders").length ? `It is built from ${list(outOf(n.id, "renders"))}.` : "",
+          inFlow("endpoint", f.down).length ? `To show and save its information it talks to ${plural(inFlow("endpoint", f.down).length, "API endpoint")}: ${list(inFlow("endpoint", f.down), 3)}.` : "It does not talk to the server directly.", tail()].join(" ");
+      case "component": case "hook": case "function_ts": {
+        const users = inOf(n.id);
+        return [`\`${n.name}\` is a ${KINDS[n.k].label.toLowerCase()} in the ${n.app || ""} app` + (users.length ? `, used by ${list(users)}.` : ", and nothing else in the app uses it."),
+          inFlow("endpoint", f.down).length ? `It reaches the server through ${list(inFlow("endpoint", f.down), 3)}.` : "", screens.length ? `People see it on ${list(screens)}.` : ""].join(" ");
+      }
+      case "handler": case "function": case "service": {
+        const eps = inFlow("endpoint", f.up);
+        const callers = inOf(n.id).filter((x) => x.k !== "test" && x.k !== "endpoint");
+        return [`\`${n.name}\` is server code in \`${n.file}\`.`,
+          eps.length ? `It runs when someone uses ${plural(eps.length, "API endpoint")}` + (eps.length <= 3 ? ` (${list(eps)})` : "") + "." : callers.length ? "" : "No API endpoint leads here, so it runs from somewhere else (a worker, a command, startup).",
+          callers.length ? `Called by ${list(callers)}.` : "", tail()].join(" ");
+      }
+      case "table": {
+        const w = inOf(n.id, "writes"), r = inOf(n.id, "reads");
+        const eps = inFlow("endpoint", f.up);
+        return `\`${n.name}\` is a database table` + (n.model ? ` (the \`${n.model}\` model)` : "") + `: one of the filing cabinets where the product keeps information. ${plural(w.length, "piece")} of code change it and ${plural(r.length, "piece")} read it, reachable from ${plural(eps.length, "API endpoint")}.`;
+      }
+      case "job":
+        return `\`${n.name.replace("job: ", "")}\` is background work: instead of making the person wait, the server writes a to-do note and a separate worker picks it up. Queued by ${list(inOf(n.id, "enqueues"))}; done by ${list(outOf(n.id, "runs"))}. ` + tail();
+      case "external":
+        return `${n.name} is an outside company's service the product depends on. If it is slow or down, these parts are affected: ${list(inOf(n.id), 5)}.`;
+      case "test":
+        return `\`${n.name}\` is an automated test. It uses ${plural(outOf(n.id, "tests").filter((x) => x.k === "endpoint").length, "API endpoint")} and runs through ${plural(n.reach || 0, "unit")} of code; if any of them breaks, this test fails.`;
+    }
+    return "";
+  }
+
+  // walkthrough: who calls it (one path upward), then what it runs, in the order the code runs it
+  const inFlowUp = (n) => [...flowOf(n.id).up].map((x) => byId.get(x)).filter((x) => x && x.id !== n.id);
+  function walkthrough(id) {
+    const steps = [], up = [];
+    let cur = byId.get(id);
+    for (let i = 0; i < 4; i++) {
+      const p = inc.get(cur.id).map((l) => ({ l, x: byId.get(idOf(l.source)) })).filter((o) => o.x && o.x.k !== "test")
+        .sort((a, b) => a.x.layer - b.x.layer)[0];
+      if (!p || up.some((u) => u.x.id === p.x.id) || p.x.id === id) break;
+      up.unshift(p); cur = p.x;
+      if (cur.k === "page") break;
+    }
+    up.forEach((p, i) => steps.push({ id: p.x.id, depth: 0, via: i === 0 ? "starts at" : VIA[up[i - 1].l.kind] ?? up[i - 1].l.kind }));
+    steps.push({ id, depth: 0, via: up.length ? VIA[up[up.length - 1].l.kind] ?? "reaches" : "starts at", self: true });
+    const seen = new Set([id]);
+    const order = (l) => (l.kind === "depends" ? -1 : l.kind === "handles" ? 0 : l.line ?? 1e9);
+    (function down(x, depth) {
+      if (depth > 6 || steps.length > 80) return;
+      for (const l of [...out.get(x)].filter((l) => l.kind !== "tests").sort((a, b) => order(a) - order(b))) {
+        const y = idOf(l.target);
+        const again = seen.has(y);
+        steps.push({ id: y, depth, via: VIA[l.kind] ?? l.kind, line: l.line, again });
+        if (!again) { seen.add(y); down(y, depth + 1); }
+      }
+    })(id, 1);
+    return steps;
+  }
+  function stepWhy(s) {
+    const n = byId.get(s.id);
+    if (s.again) return "already shown above";
+    const first = (n.doc || "").split(/(?<=\.)\s/)[0];
+    if (first && first.length < 160) return first;
+    switch (n.k) {
+      case "table": return s.via === "writes" ? "saves or changes rows here" : "looks rows up here";
+      case "endpoint": return `${n.method} request to the server`;
+      case "external": return "calls an outside service";
+      case "job": return "puts work on the background queue";
+      case "page": return "the screen a person is using";
+      default: {
+        const words = n.name.split(".").pop().replace(/^_/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
+        return words + (n.file ? ` · ${n.file.split("/").pop()}` : "");
+      }
+    }
+  }
+
+  // ================================================================ colour: by floor by default, by a signal otherwise
+  const floorColor = (l) => theme().floor[l] ?? "#8fb8a8";
+  function baseColor(n) {
+    switch (state.colorMode) {
+      case "change": return n.change ? STATE[n.change] : n.impacted ? STATE.impacted : theme().dim;
+      case "owner": { const a = n.owners?.[0]?.name; if (!a || (state.author && a !== state.author)) return theme().dim; return authorColor(a); }
+      case "churn": return n.churn ? heat(pct(n.churn)) : theme().dim;
+      case "coverage":
+        if (n.k === "test") return floorColor(5);
+        if (n.tests === undefined || n.k === "external") return theme().dim;
+        if (n.lineCoverage !== undefined) return heat(1 - n.lineCoverage);
+        return n.tests ? STATE.ok : n.k === "endpoint" || n.k === "handler" ? STATE.high : "#7a3a30";
+      case "issues": return n.worst ? SEV[n.worst] : theme().dim;
+      default: return n.k === "missing_endpoint" ? STATE.high : floorColor(n.layer);
+    }
+  }
+  const inScope = (n) => (!state.flow || state.flow.all.has(n.id)) && (state.focusFloor === null || n.layer === state.focusFloor);
+  // "key" detail shows the units that explain the system; small helpers appear when they matter (in a flow, changed, with an issue)
+  const KEY_KINDS = new Set(["page", "endpoint", "missing_endpoint", "handler", "service", "job", "table", "external", "test"]);
+  const important = (n) => KEY_KINDS.has(n.k) || n.change || n.worst === "high" || n.worst === "medium" || (n.degree || 0) >= 8
+    || (state.flow && state.flow.all.has(n.id)) || n.id === state.sel;
+  const visible = (n) => !!n && !state.hiddenFloors.has(n.layer) && (state.listFocus ? state.listFocus.has(n.id) || (n.k === "test" && state.listFocusTests) : state.detail === "all" || important(n)) && (!state.isolate || !state.flow || state.flow.all.has(n.id));
+  const nodeColor = (n) => (n.id === state.focus ? "#ffffff" : inScope(n) ? baseColor(n) : theme().dim);
+  const nodeScale = (n) => (n.id === state.focus ? 2.2 : inScope(n) ? 1 : 0.45) * (KINDS[n.k]?.size ?? 1.5) * (1 + Math.sqrt(n.degree || 0) * 0.15);
+  const linkColor = (l) => {
+    if (state.flow) return state.flow.links.has(l) ? EDGE[l.kind] ?? "#8fb8a8" : "rgba(60,90,80,0.04)";
+    if (state.colorMode === "change") return l.change === "removed" ? STATE.removed : l.change === "added" ? STATE.added : "rgba(80,120,100,0.06)";
+    return state.view === "game" ? "rgba(170,190,255,0.10)" : "rgba(125,255,168,0.07)";
+  };
+
+  // ================================================================ problem chips: colour only where something matters
+  const ruleLabel = (f) => f.rule.split(".").pop().replace(/-/g, " ");
+  function chipFor(n) {
+    if (state.simChip?.id === n.id) return { text: state.simChip.text, color: STATE.high };
+    if (state.flow && !state.flow.all.has(n.id)) return null;
+    if (n.k === "missing_endpoint") return { text: "missing endpoint", color: STATE.high };
+    const sn = shortName(n).split(".").pop();
+    const nm = sn.length > 22 ? sn.slice(0, 21) + "…" : sn;
+    if (state.colorMode === "change" && n.change) return { text: `${n.change} · ${nm}`, color: STATE[n.change] };
+    if (state.colorMode === "coverage" && untestedRisk.has(n.id)) return { text: `untested · ${nm}`, color: STATE.high };
+    const fs = findingsOf.get(n.id);
+    const showMedium = state.colorMode === "issues" || (state.flow && state.flow.all.has(n.id));
+    if (fs && (n.worst === "high" || (n.worst === "medium" && showMedium))) {
+      const f = fs.find((x) => x.severity === n.worst) || fs[0];
+      return { text: `${ruleLabel(f)} · ${nm}`, color: SEV[f.severity] };
+    }
+    return null;
+  }
+
+  // ================================================================ 3D scene
+  const geo = {
+    box: new THREE.BoxGeometry(1.6, 1.1, 1.6), cube: new THREE.BoxGeometry(1, 1, 1), sphere: new THREE.SphereGeometry(0.62, 12, 10),
+    gate: new THREE.OctahedronGeometry(0.75), cone: new THREE.ConeGeometry(0.6, 1.3, 6), gem: new THREE.DodecahedronGeometry(0.6),
+    cyl: new THREE.CylinderGeometry(0.6, 0.6, 1, 10), ring: new THREE.TorusGeometry(0.6, 0.22, 8, 18), barrel: new THREE.CylinderGeometry(0.7, 0.7, 1.1, 14),
+    portal: new THREE.TorusKnotGeometry(0.45, 0.14, 48, 8), tetra: new THREE.TetrahedronGeometry(0.7), flat: new THREE.PlaneGeometry(1.15, 1.15),
+  };
+  const toonRamp = (() => { const t = new THREE.DataTexture(new Uint8Array([90, 90, 90, 255, 170, 170, 170, 255, 255, 255, 255, 255]), 3, 1); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
+  const matCache = new Map();
+  function material(color, dim) {
+    const key = `${state.view}|${color}|${dim}`;
+    if (!matCache.has(key)) {
+      matCache.set(key, state.view === "game"
+        ? new THREE.MeshToonMaterial({ color, gradientMap: toonRamp, transparent: dim, opacity: dim ? 0.35 : 1 })
+        : new THREE.MeshBasicMaterial({ color, transparent: true, opacity: dim ? 0.28 : 0.95, side: THREE.DoubleSide }));
+    }
+    return matCache.get(key);
+  }
+
+  function nodeObject(n) {
+    const g = new THREE.Group();
+    const dim = !inScope(n);
+    const s = Math.cbrt(nodeScale(n)) * (state.view === "game" ? 6.5 : 4.2);
+    const shape = state.view === "2d" ? "flat" : state.view === "3d" ? (["page", "table", "external"].includes(n.k) ? "box" : "cube") : KINDS[n.k]?.shape ?? "cube";
+    const mesh = new THREE.Mesh(geo[shape], material(nodeColor(n), dim));
+    mesh.scale.setScalar(s);
+    g.add(mesh);
+    if (state.view === "game" && !dim) {  // a halo under each unit so it reads like a game piece
+      const halo = new THREE.Mesh(geo.ring, new THREE.MeshBasicMaterial({ color: nodeColor(n), transparent: true, opacity: 0.35 }));
+      halo.rotation.x = Math.PI / 2; halo.scale.setScalar(s * 1.1); halo.position.y = -s * 0.7;
+      g.add(halo);
+    }
+    const labelled = !dim && (state.labels === "all" || (state.labels !== "none" && (["page", "table", "external", "job", "missing_endpoint"].includes(n.k) || (state.flow && state.flow.all.has(n.id)) || n.id === state.sel)));
+    if (labelled) {
+      const txt = shortName(n);
+      const t = new SpriteText(txt.length > 40 ? txt.slice(0, 39) + "…" : txt, n.k === "page" || n.k === "table" ? 3.4 : 2.6,
+        n.id === state.sel ? "#ffffff" : state.view === "game" ? "#eef2ff" : "#b9d6c8");
+      t.fontFace = MONO;
+      if (state.view === "game") { t.backgroundColor = "rgba(20,28,60,0.85)"; t.padding = 1.2; t.borderRadius = 2; }
+      t.material.depthWrite = false;
+      t.position.y = s * 0.9 + 4;
+      g.add(t);
+    }
+    const chip = chipFor(n);
+    if (chip) {
+      const c = new SpriteText(chip.text.toUpperCase(), 2.3, "#120606");
+      c.fontFace = MONO; c.fontWeight = "700";
+      c.backgroundColor = chip.color; c.padding = [1.6, 0.9]; c.borderRadius = 0.8;
+      c.material.depthTest = false; c.material.depthWrite = false; c.renderOrder = 10;
+      c.position.y = s * 0.9 + (labelled ? 9 : 5);
+      g.add(c);
+    }
+    return g;
+  }
+
+  const graph = ForceGraph3D({ controlType: "orbit" })($("#graph"))
+    .graphData({ nodes, links })
+    .nodeId("id")
+    .nodeThreeObject(nodeObject).nodeThreeObjectExtend(false)
+    .nodeLabel((n) => `<div style="font:11.5px ${MONO};padding:6px 8px;background:rgba(7,15,13,.95);border:1px solid rgba(125,255,168,.3);border-radius:4px">
+        <span style="color:${floorColor(n.layer)};letter-spacing:.1em;text-transform:uppercase;font-size:9.5px">${n.layer + 1} ${esc(LAYERS[n.layer]?.name ?? "")} · ${esc(KINDS[n.k]?.label)}</span>
+        ${n.worst ? `<span style="color:${SEV[n.worst]}"> · ${findingsOf.get(n.id)?.length} issue(s)</span>` : ""}<br><b>${esc(shortName(n))}</b><br>
+        <span style="opacity:.55">${esc(n.file ?? "")}${n.line ? ":" + n.line : ""}</span></div>`)
+    .nodeVisibility(visible)
+    .linkVisibility((l) => visible(byId.get(idOf(l.source))) && visible(byId.get(idOf(l.target))))
+    .linkColor(linkColor).linkOpacity(0.7)
+    .linkWidth((l) => (state.flow?.links.has(l) ? 1 : 0))
+    .linkDirectionalParticles((l) => (state.flow?.links.has(l) ? 2 : 0))
+    .linkDirectionalParticleWidth(2.2).linkDirectionalParticleSpeed(0.006)
+    .linkDirectionalParticleColor((l) => EDGE[l.kind] ?? "#fff")
+    .linkDirectionalArrowLength((l) => (state.flow?.links.has(l) ? 3.5 : 0)).linkDirectionalArrowRelPos(1)
+    .linkDirectionalArrowColor((l) => EDGE[l.kind] ?? "#fff")
+    .onNodeClick((n) => select(n.id, { fly: true }))
+    .onBackgroundClick(() => { if (!state.tour) select(null); })
+    .onEngineStop(() => { if (state.fitPending) { state.fitPending = false; fit(); } })
+    .cooldownTicks(240).warmupTicks(30);
+  graph.d3Force("charge").strength(-60).distanceMax(520);
+  const RADIUS = 620;  // keep every floor inside its disc, so loose units do not drift off and shrink the view
+  graph.d3Force("contain", () => {
+    if (state.view === "2d") return;
+    for (const n of nodes) {
+      const r = Math.hypot(n.x || 0, n.z || 0);
+      if (r > RADIUS) { n.x *= RADIUS / r; n.z *= RADIUS / r; n.vx *= 0.5; n.vz *= 0.5; }
+    }
+  });
+  graph.d3Force("link").distance((l) => (l.kind === "http" || l.kind === "handles" || l.kind === "tests" ? 60 : 24)).strength(0.25);
+
+  const scene = graph.scene();
+  const controls = graph.controls();
+  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.5, 0.2);
+  graph.postProcessingComposer().addPass(bloom);
+
+  // per-view scenery, built once and shown only in its view
+  const scenery = { "3d": new THREE.Group(), game: new THREE.Group(), "2d": new THREE.Group() };
+  Object.values(scenery).forEach((g) => scene.add(g));
+  LAYERS.forEach((_, i) => {
+    const y = layerY(i, "3d") - 8;
+    // 3D: square pixel-grid floors with a thin outline in the floor's colour
+    const grid = new THREE.GridHelper(1400, 36, 0x7dffa8, 0x1f3a30);
+    grid.position.y = y;
+    for (const m of [].concat(grid.material)) { m.transparent = true; m.opacity = 0.14; m.depthWrite = false; }
+    scenery["3d"].add(grid);
+    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(1400, 1400)), new THREE.LineBasicMaterial({ color: VIEWS["3d"].floor[i], transparent: true, opacity: 0.35 }));
+    edge.rotation.x = -Math.PI / 2; edge.position.y = y; scenery["3d"].add(edge);
+    // Game: chunky hexagonal islands, cel-shaded
+    const isle = new THREE.Mesh(new THREE.CylinderGeometry(700, 660, 16, 6), new THREE.MeshToonMaterial({ color: new THREE.Color(VIEWS.game.floor[i]).lerp(new THREE.Color("#1d2550"), 0.75), gradientMap: toonRamp, transparent: true, opacity: 0.16, depthWrite: false }));
+    isle.position.y = layerY(i, "game") - 18; scenery.game.add(isle);
+    const rim = new THREE.LineSegments(new THREE.EdgesGeometry(isle.geometry), new THREE.LineBasicMaterial({ color: VIEWS.game.floor[i], transparent: true, opacity: 0.45 }));
+    rim.position.copy(isle.position); scenery.game.add(rim);
+    // 2D: one column per floor, read left to right
+    const colm = new THREE.Mesh(new THREE.PlaneGeometry(PER_ROW * CELL + 30, 2400), new THREE.MeshBasicMaterial({ color: VIEWS["2d"].floor[i], transparent: true, opacity: 0.025, depthWrite: false }));
+    colm.position.set(colX(i), 0, -30); scenery["2d"].add(colm);
+    const colEdge = new THREE.LineSegments(new THREE.EdgesGeometry(colm.geometry), new THREE.LineBasicMaterial({ color: VIEWS["2d"].floor[i], transparent: true, opacity: 0.18 }));
+    colEdge.position.copy(colm.position); scenery["2d"].add(colEdge);
+  });
+  scenery.game.add(new THREE.HemisphereLight(0xbfd4ff, 0x302050, 1.4));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(400, 900, 600); scenery.game.add(sun);
+
+  function applyView(view) {
+    localStorage.setItem("keel.view", view);
+    document.body.dataset.view = view;
+    if (view === "system") {  // the system-design board lives in system.js; the 3D scene pauses behind it
+      state.view = view; graph.pauseAnimation(); renderViews(); window.keelSystem?.mount(); return;
+    }
+    graph.resumeAnimation();
+    state.view = view;
+    matCache.forEach((m) => m.dispose()); matCache.clear();
+    for (const [k, g] of Object.entries(scenery)) g.visible = k === view;
+    graph.backgroundColor(theme().bg);
+    bloom.enabled = theme().bloom > 0 && $("#glow").checked;
+    bloom.strength = theme().bloom;
+    for (const n of nodes) {
+      if (view === "2d") { if (!grid2d.size) layout2d(); const p = grid2d.get(n.id); n.fx = n.x = p.x; n.fy = n.y = p.y; n.z = 0; n.fz = 0; }
+      else { n.fx = undefined; n.fz = undefined; n.fy = layerY(n.layer, view); }
+    }
+    if (view === "2d") layout2d();
+    graph.numDimensions(view === "2d" ? 2 : 3);
+    controls.enableRotate = view !== "2d";
+    controls.mouseButtons.LEFT = view === "2d" ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+    controls.autoRotate = view !== "2d" && $("#spin").checked;
+    if (view === "2d") graph.cameraPosition({ x: 0, y: 0, z: 2600 }, { x: 0, y: 0, z: 0 }, 0);
+    else graph.cameraPosition({ x: 0, y: 900, z: 2400 }, { x: 0, y: -60, z: 0 }, 0);
+    state.fitPending = true;
+    graph.d3ReheatSimulation();
+    clearTimeout(state.fitTimer);
+    state.fitTimer = setTimeout(() => { state.fitPending = false; fit(); }, view === "2d" ? 300 : 2200);
+    renderViews(); refresh();
+  }
+
+  // fit the visible units into the space between the side panels
+  function fit() {
+    const side = $("#left").getBoundingClientRect().right;
+    graph.zoomToFit(700, state.view === "2d" ? 60 + side / 2 : 60 + side / 3, (n) => visible(n));
+  }
+  function refresh() {
+    graph.nodeThreeObject(nodeObject).linkColor(linkColor).linkWidth(graph.linkWidth()).linkDirectionalParticles(graph.linkDirectionalParticles())
+      .linkDirectionalArrowLength(graph.linkDirectionalArrowLength()).nodeVisibility(visible).linkVisibility(graph.linkVisibility());
+    renderFloors(); renderKey();
+  }
+  function flyTo(n, dist = state.view === "game" ? 150 : 110) {
+    if (n?.x === undefined) return;
+    controls.autoRotate = false;
+    if (state.view === "2d") return graph.cameraPosition({ x: n.x, y: n.y, z: dist * 3.2 }, { x: n.x, y: n.y, z: 0 }, 900);
+    const r = Math.hypot(n.x, n.z) || 1;
+    graph.cameraPosition({ x: n.x + (n.x / r) * dist, y: n.y + dist * 0.55, z: n.z + (n.z / r) * dist + dist * 0.6 }, n, 1000);
+  }
+
+  // ================================================================ floor labels, pinned to the floors on screen
+  function renderFloors() {
+    $("#floors").innerHTML = LAYERS.map((l, i) => perFloor[i] ? `<div class="fl ${state.hiddenFloors.has(i) ? "off" : ""} ${state.focusFloor === i ? "focus" : ""}" data-floor="${i}" style="--c:${floorColor(i)}" title="click: highlight this floor">
+        <span class="no">${i + 1}</span><div><span class="nm">${esc(l.name)}</span><span class="ct">${perFloor[i]}</span><span class="ab">${esc(l.about)}</span></div>
+        <span class="eye" data-eye="${i}" title="${state.hiddenFloors.has(i) ? "show" : "hide"} this floor">${state.hiddenFloors.has(i) ? "◌" : "◉"}</span></div>` : "").join("");
+  }
+  const tmp = new THREE.Vector3();
+  function placeFloorLabels() {
+    const cam = graph.camera();
+    const left = $("#left").getBoundingClientRect().right + 16;
+    const right = state.sel ? $("#right").getBoundingClientRect().left - 16 : innerWidth - 16;
+    const top = $("#top").getBoundingClientRect().bottom + 10, bottom = $("#bar").getBoundingClientRect().top - 30;
+    document.querySelectorAll(".fl").forEach((el) => {
+      const i = +el.dataset.floor;
+      if (state.view === "2d") tmp.set(colX(i), 0, 0); else tmp.set(0, layerY(i), 0);
+      tmp.project(cam);
+      const sx = ((tmp.x + 1) / 2) * innerWidth, sy = ((1 - tmp.y) / 2) * innerHeight;
+      if (state.view === "2d") {  // clamp the label to its column's width on screen
+        tmp.set(colX(i) + (PER_ROW * CELL) / 2, 0, 0).project(cam);
+        el.style.maxWidth = Math.max(60, 2 * (((tmp.x + 1) / 2) * innerWidth - sx)) + "px";
+      } else el.style.maxWidth = "";
+      const x = state.view === "2d" ? sx - el.offsetWidth / 2 : left;
+      const y = state.view === "2d" ? top : sy - el.offsetHeight / 2;
+      const off = tmp.z > 1 || (state.view === "2d" ? x < left - 20 || x + el.offsetWidth > right + 20 : y < top || y > bottom);
+      el.style.visibility = off ? "hidden" : "visible";
+      el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    });
+    requestAnimationFrame(placeFloorLabels);
+  }
+  $("#floors").onclick = (e) => {
+    const eye = e.target.closest("[data-eye]");
+    const fl = e.target.closest("[data-floor]");
+    if (eye) { const i = +eye.dataset.eye; state.hiddenFloors.has(i) ? state.hiddenFloors.delete(i) : state.hiddenFloors.add(i); refresh(); return; }
+    if (fl) { const i = +fl.dataset.floor; state.focusFloor = state.focusFloor === i ? null : i; state.hiddenFloors.delete(i); refresh(); }
+  };
+
+  // ================================================================ selection
+  function select(id, { fly = false, keepTrail = false, dtab } = {}) {
+    if (id && !keepTrail && state.sel && state.sel !== id) state.trail = [...state.trail.filter((x) => x !== state.sel), state.sel].slice(-8);
+    if (!id) { state.trail = []; state.isolate = false; stopTour(); }
+    if (id !== state.sel) { clearInterval(sim.run?.timer); sim.run = null; state.simChip = null; }
+    state.sel = id;
+    state.flow = id ? flowOf(id) : null;
+    if (id) state.focusFloor = null;
+    if (dtab) state.dtab = dtab;
+    refresh(); renderDetail(); renderList();
+    history.replaceState(null, "", id ? "#" + encodeURIComponent(id) : location.pathname);
+    if (id && fly) flyTo(byId.get(id));
+  }
+
+  // ================================================================ top bar
+  const fmtPct = (a) => (a && a.total ? Math.round((100 * a.covered) / a.total) : 0);
+  $("#meta").textContent = `${G.meta.name} · ${G.meta.branch || "-"}@${G.meta.head || "-"}${G.meta.dirty ? "*" : ""} · ${nodes.length} units · ${new Date(G.meta.generated).toLocaleString()}`;
+  function renderViews() {
+    $("#views").innerHTML = Object.entries(VIEWS).map(([k, v], i) => `<button data-view="${k}" class="${state.view === k ? "on" : ""}" title="${v.label} view (key ${i + 1})">${v.label}</button>`).join("");
+  }
+  $("#views").onclick = (e) => { const b = e.target.closest("[data-view]"); if (b && b.dataset.view !== state.view) applyView(b.dataset.view); };
+  const liveFindings = findings.filter((f) => f.scope !== "dev");
+  const issueCount = (c, sev) => liveFindings.filter((f) => f.category === c && (!sev || f.severity === sev)).length;
+  const sevColor = (c) => (issueCount(c, "high") ? SEV.high : issueCount(c, "medium") ? SEV.medium : STATE.ok);
+  const gaugeRing = (label, v, color, tab, title) => {
+    const C = 2 * Math.PI * 15;
+    return `<div class="gauge" data-goto="${tab}" title="${esc(title)}"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" fill="none" stroke="rgba(125,255,168,.12)" stroke-width="3"/>
+      <circle cx="18" cy="18" r="15" fill="none" stroke="${color}" stroke-width="3" stroke-dasharray="${(C * v) / 100} ${C}"/></svg>
+      <div class="t">${label}<b>${v}%</b></div></div>`;
+  };
+  $("#gauges").innerHTML = (cov ? gaugeRing(LIBRARY ? "Code tested" : "API tested", fmtPct(headCov()), fmtPct(headCov()) >= 80 ? STATE.ok : STATE.medium, "tests", "API endpoints reached by at least one test") : "")
+    + Object.entries(CAT).slice(0, 4).map(([c, v]) => `<div class="gauge" data-goto="issues" data-cat="${c}" title="${v.label} issues in the live product">
+        <div class="t">${v.icon} ${v.label}<b style="color:${sevColor(c)}">${issueCount(c)}</b></div></div>`).join("");
+  $("#gauges").onclick = (e) => { const g = e.target.closest("[data-goto]"); if (g) goTab(g.dataset.goto, g.dataset.cat || null); };
+
+  // ================================================================ left panel: one tab per question
+  const TABS = [
+    ["brief", "Brief", (G.brief || []).length],
+    ...(G.diff ? [["impact", "Change", G.diff.changed.length, true]] : []),
+    ["explore", "Explore", nodes.length],
+    ["tests", "Tests", cov ? `${fmtPct(headCov())}%` : "–", cov && fmtPct(headCov()) < 60],
+    ["issues", "Issues", liveFindings.length, liveFindings.some((f) => f.severity === "high")],
+    ["people", "People", authors.length],
+  ].filter(([k]) => !(UI.hideTabs || []).includes(k))
+   .sort((a, b) => (UI.tabOrder ? (UI.tabOrder.indexOf(a[0]) + 1 || 99) - (UI.tabOrder.indexOf(b[0]) + 1 || 99) : 0));
+  // a list filter also filters the map, so the 3D view shows just those units and what they call
+  function setListFocus(list, tests = false) {
+    const key = list ? list.map((n) => n.id).join("|") : "";
+    if (key === (state.listFocusKey || "")) return;
+    state.listFocusKey = key;
+    if (!list) { state.listFocus = null; state.listFocusTests = false; }
+    else {
+      const ids = new Set(list.map((n) => n.id));
+      for (const n of list) for (const l of out.get(n.id) || []) ids.add(idOf(l.target));
+      state.listFocus = ids; state.listFocusTests = tests;
+    }
+    if (state.view === "2d") layout2d();
+    refresh(); fit();
+  }
+  function goTab(tab, cat = null) {
+    state.tab = tab; state.catFilter = cat;
+    if (tab !== "tests" && state.listFocus) setListFocus(null);
+    if (tab === "tests") { state.colorMode = "coverage"; state.hiddenFloors.delete(5); }
+    else if (tab === "issues") state.colorMode = "issues";
+    else if (tab === "impact") state.colorMode = "change";
+    else if (["coverage", "issues", "change"].includes(state.colorMode)) { state.colorMode = "floor"; state.hiddenFloors.add(5); }
+    syncControls(); renderTabs(); renderList(); refresh();
+  }
+  function renderTabs() {
+    $("#tabs").innerHTML = TABS.map(([k, l, n, alert]) => `<button data-tab="${k}" class="${state.tab === k ? "on" : ""} ${alert ? "alert" : ""}"><span class="l">${l}</span><span class="n">${n}</span></button>`).join("");
+  }
+  $("#tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) goTab(b.dataset.tab); };
+
+  const mainIds = (() => {
+    const calls = (id) => inc.get(id).filter((l) => l.kind === "http").length;
+    const eps = nodes.filter((n) => n.k === "endpoint" && calls(n.id) > 0).sort((a, b) => calls(b.id) - calls(a.id)).slice(0, 8);
+    const watched = (G.config?.watch || []).map((w) => nodes.find((e) => e.k === "endpoint" && (e.name === w.endpoint || e.path === w.endpoint || e.id === w.endpoint))).filter(Boolean);
+    return new Set([...eps, ...watched].map((n) => n.id));
+  })();
+  const issueDot = (n) => (n.worst && n.worst !== "low" ? `<span class="dot" style="color:${SEV[n.worst]};width:6px;height:6px;margin:0" title="has a ${n.worst} issue"></span>` : "");
+  const changeTag = (n) => (n.change ? `<span class="tag ${n.change}">${n.change}</span>` : n.impacted ? `<span class="tag impacted">impact</span>` : "");
+  const row = (n, aside = "", extra = "", sub = "") => {
+    const ep = n.k === "endpoint" || n.k === "missing_endpoint";
+    const lead = ep ? `<span class="m ${n.method}">${n.method}</span>` : `<span class="dot" style="color:${floorColor(n.layer)}"></span>`;
+    const name = ep ? fmtPath(n.path) : esc(n.name);
+    return `<div class="row ${ep ? "" : "k"} ${state.sel === n.id ? "sel" : ""}" data-id="${esc(n.id)}" ${extra} title="${esc(n.name)}${n.file ? " · " + esc(n.file) : ""}">${lead}
+      <span class="nm">${sub ? `${esc(sub)}<span class="sub">${name}</span>` : name}</span><span class="aside">${mainIds.has(n.id) ? '<span class="tag main" title="one of the most-used flows">main</span>' : ""}${issueDot(n)}${changeTag(n)}${aside}</span></div>`;
+  };
+  const group = (title, arr, fn = (n) => row(n)) => (arr.length ? `<div class="grp">${esc(title)}</div>` + arr.map(fn).join("") : "");
+  const matches = (n) => !state.q || (n.name + " " + (n.file || "") + " " + (n.path || "")).toLowerCase().includes(state.q);
+  const meter = (label, a) => `<div class="meter"><span>${label}</span><div class="bar"><i style="width:${fmtPct(a)}%"></i></div><span class="v">${a.covered}/${a.total}</span></div>`;
+  const TONE = { good: "green", warn: "", bad: "red", info: "" };
+  const BRIEF_GOTO = { overview: "explore", flows: "explore", tests: "tests", people: "people", change: "impact" };
+  const card = (label, value, sub, goto, { mint = false, cat = "", color } = {}) =>
+    `<div class="card ${mint ? "mint" : ""}" data-goto="${goto}" data-cat="${cat}"><div class="cl">${label}</div><div>${pixels(value, color || (mint ? "#0b1a14" : "#7dffa8"))}<div class="cs">${sub}</div></div></div>`;
+
+  function libraryCards() {
+    const fns = nodes.filter((n) => n.layer === 3 || n.layer === 1);
+    const reached = fns.filter((n) => (n.tests || 0) > 0).length;
+    const pct = cov ? fmtPct(cov.backend) : 0;
+    const high = liveFindings.filter((f) => f.severity !== "low").length;
+    const files = new Set(fns.map((n) => n.file)).size;
+    return `<div class="bento">
+          ${card("Functions and classes", fns.length, `across ${files} files`, "explore", { mint: true })}
+          ${cov ? card("Code a test reaches", `${pct}%`, `${cov.tests} tests · ${fns.length - reached} untested`, "tests", { color: pct >= 80 ? STATE.ok : STATE.medium }) : ""}
+          ${card("Problems worth a look", high, `${liveFindings.length} found in total`, "issues", { color: high ? STATE.medium : STATE.ok })}
+          ${(() => { const top = [...fns].sort((a, b) => b.degree - a.degree)[0]; return card("Most connected unit", top?.degree || 0, `links · ${esc(top?.name || "-")}`, "explore"); })()}
+        </div>`;
+  }
+  function renderList() {
+    let html = "";
+    if (state.q && !["people", "brief"].includes(state.tab)) {
+      const hits = nodes.filter(matches).sort((a, b) => a.name.toLowerCase().indexOf(state.q) - b.name.toLowerCase().indexOf(state.q) || b.degree - a.degree).slice(0, 80);
+      html = group(`${hits.length >= 80 ? "first 80" : hits.length} matches`, hits, (n) => row(n, `<span>${n.layer + 1} ${esc(LAYERS[n.layer]?.name ?? "")}</span>`));
+    } else if (state.tab === "brief") {
+      const high = liveFindings.filter((f) => f.severity !== "low").length;
+      html = (LIBRARY ? libraryCards() : `<div class="bento">
+          ${card("Front doors into the server (API endpoints)", counts.endpoint || 0, `${counts.page || 0} screens use them`, "explore", { mint: true })}
+          ${cov ? card("API endpoints a test reaches", `${fmtPct(cov.endpoints)}%`, `${cov.tests} tests`, "tests", { color: fmtPct(cov.endpoints) >= 80 ? STATE.ok : STATE.medium }) : ""}
+          ${card("Problems worth a look", high, `${liveFindings.length} found in total`, "issues", { color: high ? STATE.medium : STATE.ok })}
+          ${card("Database tables", counts.table || 0, `${counts.external || 0} outside services`, "explore")}
+        </div>`) + `
+        <div class="note">The whole system in plain words, section by section. Click a section to open it. Each floor of the map is labelled: hover a label to see what it means.</div>`
+        + (G.brief || []).map((b) => `<div class="brief ${TONE[b.tone]}" data-goto="${BRIEF_GOTO[b.key] || (CAT[b.key] ? "issues" : "explore")}" data-cat="${CAT[b.key] ? b.key : ""}">
+            <h4>${esc(b.title)}</h4><p>${mdb(b.summary ?? b.text ?? "")}</p>${(b.points || []).length ? `<ul>${b.points.map((x) => `<li>${mdb(x)}</li>`).join("")}</ul>` : ""}</div>`).join("");
+    } else if (state.tab === "explore") {
+      html = `<div class="seg">${[["api", "API flows"], ["screens", "Screens"], ["data", "Data"]].map(([k, l]) => `<button data-explore="${k}" class="${state.explore === k ? "on" : ""}">${l}</button>`).join("")}</div>`;
+      if (state.explore === "api") {
+        const eps = nodes.filter((n) => n.k === "endpoint" || n.k === "missing_endpoint");
+        const watch = (G.config?.watch || []).map((w) => ({ w, n: eps.find((e) => e.name === w.endpoint || e.path === w.endpoint || e.id === w.endpoint) })).filter((x) => x.n);
+        const groups = {};
+        for (const e of eps) (groups[e.k === "missing_endpoint" ? "⚠ missing on the server" : (e.group || "").split(".").pop()] ??= []).push(e);
+        html += `<div class="note">Click an endpoint to trace it from <b>screen → API → server → data</b>. <b>Walk through</b> then steps through every function in order.</div>`
+          + (watch.length ? group("★ watched flows", watch.map((x) => x.n), (n) => row(n, "", "", watch.find((x) => x.n === n).w.name)) : "")
+          + Object.keys(groups).sort().map((g) => group(g, groups[g].sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method)))).join("");
+      } else if (state.explore === "screens") {
+        const pages = nodes.filter((n) => n.k === "page");
+        html += [...new Set(pages.map((p) => p.app || "app"))].sort().map((a) => group(`${a} app`, pages.filter((p) => (p.app || "app") === a).sort((x, y) => x.name.localeCompare(y.name)),
+          (n) => row(n, `<span>${esc(n.file.split("/").slice(-2, -1)[0] || "")}</span>`))).join("");
+      } else {
+        const rw = (n) => `<span>${inOf(n.id, "reads").length}r · ${inOf(n.id, "writes").length}w</span>`;
+        html += group("Database tables", nodes.filter((n) => n.k === "table").sort((a, b) => a.name.localeCompare(b.name)), (n) => row(n, rw(n)))
+          + group("Background jobs", nodes.filter((n) => n.k === "job")) + group("Outside services", nodes.filter((n) => n.k === "external"), (n) => row(n, `<span>${inc.get(n.id).length} callers</span>`));
+      }
+    } else if (state.tab === "tests") {
+      if (!cov) html = `<div class="note">No tests found.</div>`;
+      else {
+        // filters: the cards and chips narrow the lists so a team can find what to test next
+        const risk = (n) => untestedRisk.get(n.id) || { writes: [], external: [] };
+        const untested = cov.untestedEndpoints.map((r) => byId.get(r.id)).filter(Boolean);
+        const thin = cov.thinEndpoints.map((x) => byId.get(x)).filter(Boolean);
+        const testsList = nodes.filter((n) => n.k === "test").sort((a, b) => (b.reach || 0) - (a.reach || 0));
+        const F = {
+          all: ["All", null],
+          untested: ["Untested", untested.length],
+          writes: ["Untested · changes data", untested.filter((n) => risk(n).writes.length).length],
+          external: ["Untested · calls outside", untested.filter((n) => risk(n).external.length).length],
+          thin: ["Only one test", thin.length],
+          tests: ["The tests", testsList.length],
+        };
+        const tf = state.testFilter || "all";
+        const show = (k) => tf === "all" || tf === k || (k === "untested" && (tf === "writes" || tf === "external"));
+        // red only where it matters most: changes several tables, or changes data and calls an outside service
+        const urgent = (n) => risk(n).writes.length >= 3 || (risk(n).writes.length && risk(n).external.length);
+        const tagRisk = (n) => (risk(n).writes.length ? `<span class="tag ${urgent(n) ? "bad" : ""}">writes ${risk(n).writes.length}</span>` : "") + (risk(n).external.length ? `<span class="tag ${urgent(n) ? "bad" : ""}">ext</span>` : "");
+        const focusIds = tf === "all" ? null : tf === "thin" ? thin : tf === "tests" ? testsList : untested.filter((n) => tf !== "writes" || risk(n).writes.length).filter((n) => tf !== "external" || risk(n).external.length);
+        queueMicrotask(() => setListFocus(focusIds, tf === "tests"));
+        const shownUntested = untested.filter((n) => tf !== "writes" || risk(n).writes.length).filter((n) => tf !== "external" || risk(n).external.length);
+        const fcard = (label, value, sub, key, opts) => card(label, value, sub, "tests", opts).replace('data-goto="tests"', `data-tfilter="${key}"`).replace('class="card', `class="card ${tf === key ? "picked" : ""}`);
+        html = `<div class="bento">${fcard(LIBRARY ? "Code a test reaches" : "API endpoints a test reaches", `${fmtPct(headCov())}%`, `${headCov().covered} of ${headCov().total} · show all`, "all", { mint: true })}
+            ${fcard("Untested entry points", untested.length, "click to list them", "untested", { color: untested.length ? STATE.high : STATE.ok })}</div>
+          <div class="filters">${Object.entries(F).map(([k, [l, n]]) => `<button class="btn ${tf === k ? "on" : ""}" data-tfilter="${k}">${l}${n === null ? "" : " " + n}</button>`).join("")}</div>`
+          + (tf === "all" ? `<div class="note">${cov.measured ? "Measured line coverage plus static reach" : "Static reach"}: which code each test runs through. <span class="chipx" style="background:${STATE.high}">untested</span> chips on the map mark entry points no test reaches. Click one for a ready-made test prompt.</div>`
+            + `<div style="padding:8px 0 4px">${meter("API endpoints", cov.endpoints)}${meter("Server code", cov.backend)}${meter("DB tables", cov.tables)}${meter("App screens", cov.frontend)}</div>`
+            + (!cov.frontendTests && cov.frontend.total ? `<div class="callout">No tests for the web or mobile screens: a broken button is only caught by a person.</div>` : "") : "")
+          + (show("untested") ? group(tf === "writes" ? "Untested · changes saved data" : tf === "external" ? "Untested · calls an outside service" : "Untested · riskiest first", shownUntested, (n) => row(n, tagRisk(n), 'data-dtab="tests"')) : "")
+          + (show("thin") ? group("Only one test", thin, (n) => row(n, "", 'data-dtab="tests"')) : "")
+          + (show("tests") ? group("Tests · by how much they cover", testsList, (n) => row(n, `<span>${n.reach || 0} units</span>`)) : "");
+      }
+    } else if (state.tab === "issues") {
+      const cats = Object.keys(CAT);
+      const shown = findings.filter((f) => !state.catFilter || f.category === state.catFilter);
+      html = `<div class="note">Grouped by kind of problem. Each has a plain-English explanation, the technical detail, a fix and a Claude Code prompt. Not a real problem? Hide it with <code>ignore</code> in keel.json.</div>
+        <div class="filters">${[["", "All", findings.length], ...cats.map((c) => [c, CAT[c].label, findings.filter((f) => f.category === c).length])]
+          .map(([c, l, n]) => `<button class="btn ${(state.catFilter || "") === c ? "on" : ""}" data-filter="${c}">${l} ${n}</button>`).join("")}</div>`
+        + cats.filter((c) => !state.catFilter || c === state.catFilter).map((c) => {
+          const fs = shown.filter((f) => f.category === c);
+          if (!fs.length) return `<div class="grp">${CAT[c].icon} ${CAT[c].label}</div><div class="note" style="color:${STATE.ok}">✓ nothing found</div>`;
+          return `<div class="grp">${CAT[c].icon} ${CAT[c].label} · ${fs.length}</div>` + fs.map((f) =>
+            `<div class="row k ${state.sel === f.node ? "sel" : ""}" data-id="${esc(f.node)}" data-dtab="issues" title="${esc(f.title.replace(/`/g, ""))}"><span class="dot" style="color:${SEV[f.severity]}"></span><span class="nm">${esc(f.title.replace(/`/g, ""))}</span>
+              <span class="aside">${f.scope === "dev" ? '<span class="tag">dev</span>' : ""}<span class="chipx" style="background:${SEV[f.severity]}">${f.severity}</span></span></div>`).join("");
+        }).join("");
+    } else if (state.tab === "people") {
+      const stats = authors.map((a) => {
+        const own = nodes.filter((n) => n.owners?.[0]?.name === a);
+        return { a, own: own.length, solo: own.filter((n) => n.owners.length === 1).length };
+      }).sort((x, y) => y.own - x.own);
+      html = `<div class="note">Who knows which code (from git history). <b>Solo</b> = only one person has ever changed it. Click a person to light up their area.</div>`
+        + stats.map((s) => `<div class="row k ${state.author === s.a ? "sel" : ""}" data-author="${esc(s.a)}"><span class="dot" style="color:${authorColor(s.a)}"></span><span class="nm">${esc(s.a)}</span><span class="aside">${s.own} owned · ${s.solo} solo</span></div>`).join("")
+        + (authors.length <= 1 ? `<div class="callout">Only one author in the history, so every part has a single owner. This view comes alive with a team.</div>` : "");
+    } else if (state.tab === "impact") {
+      const d = G.diff;
+      const ch = d.changed.map((x) => byId.get(x)).filter(Boolean);
+      const all = [...ch, ...d.impacted.map((x) => byId.get(x)).filter(Boolean)];
+      const eps = all.filter((n) => n.k === "endpoint"), pages = all.filter((n) => n.k === "page");
+      html = `<div class="bento">${card("Units changed", ch.length, `${esc(d.base)} → ${esc(d.head || "working tree")}`, "impact", { mint: true })}
+          ${card("Endpoints affected", eps.length, `${pages.length} screens`, "impact", { color: STATE.impacted })}</div>`
+        + group("Changed · endpoints that depend on each", ch.sort((a, b) => (d.radius?.[b.id]?.endpoints || 0) - (d.radius?.[a.id]?.endpoints || 0)), (n) => row(n, `<span>${d.radius?.[n.id]?.endpoints ?? 0} ep</span>`))
+        + group("Endpoints affected", eps) + group("Screens affected", pages);
+    }
+    $("#list").innerHTML = html || `<div class="note">Nothing here.</div>`;
+  }
+  $("#list").onclick = (e) => {
+    const ex = e.target.closest("[data-explore]");
+    if (ex) { state.explore = ex.dataset.explore; renderList(); return; }
+    const tfl = e.target.closest("[data-tfilter]");
+    if (tfl) { state.testFilter = tfl.dataset.tfilter; renderList(); $("#list").scrollTop = 0; return; }
+    const flt = e.target.closest("[data-filter]");
+    if (flt) { state.catFilter = flt.dataset.filter || null; renderList(); return; }
+    const go = e.target.closest("[data-goto]");
+    if (go) return goTab(go.dataset.goto, go.dataset.cat || null);
+    const a = e.target.closest("[data-author]");
+    if (a) { state.author = state.author === a.dataset.author ? null : a.dataset.author; state.colorMode = state.author ? "owner" : "floor"; syncControls(); refresh(); renderList(); return; }
+    const it = e.target.closest("[data-id]");
+    if (it) select(it.dataset.id, { fly: true, dtab: it.dataset.dtab || "overview" });
+  };
+  $("#q").oninput = (e) => { state.q = e.target.value.trim().toLowerCase(); renderList(); };
+
+  // ================================================================ right drawer: drill into one unit
+  const repo = G.meta.repo;
+  const vsc = (n, line) => (repo ? `vscode://file/${encodeURI(repo + "/" + n.file)}:${line || n.line || 1}` : null);
+  function highlight(code, lang) {
+    const kw = lang === "py" ? /\b(def|class|return|if|elif|else|for|while|in|not|and|or|is|None|True|False|import|from|as|with|try|except|raise|async|await|yield|lambda|pass)\b/g
+      : /\b(const|let|var|function|return|if|else|for|while|of|in|new|await|async|import|from|export|default|type|interface|null|undefined|true|false|try|catch|throw)\b/g;
+    const keep = [];
+    const hold = (cls) => (m) => { keep.push(`<span class="${cls}">${m}</span>`); return `\u0000${keep.length - 1}\u0000`; };
+    let s = esc(code).replace(/(&quot;.*?&quot;|'[^'\n]*'|`[^`\n]*`)/g, hold("str")).replace(lang === "py" ? /#.*$/gm : /\/\/.*$/gm, hold("com"));
+    s = s.replace(kw, '<span class="kw">$1</span>').replace(/\b(\d+)\b/g, '<span class="num">$1</span>');
+    return s.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[+i]);
+  }
+  const claudePrompt = (f) => {
+    const n = byId.get(f.node);
+    return `In this repo, ${f.file}:${f.line} (\`${n?.name}\`) has a ${f.category} issue flagged by keel: ${f.title.replace(/`/g, "")}.\n\nDetail: ${f.tech}\nSuggested fix: ${f.fix}\n\nPlease fix it with the smallest safe change, keep behaviour the same, and add or update a test that proves it.`;
+  };
+  const testPrompt = (n) => {
+    const r = untestedRisk.get(n.id);
+    const h = outOf(n.id, "handles")[0];
+    return `Write a test for \`${n.name}\` (handler \`${h?.name}\` in ${h?.file}). Nothing tests it today.` +
+      (r?.writes.length ? ` It writes ${r.writes.join(", ")}: assert those rows change correctly.` : "") +
+      (r?.external.length ? ` It calls ${r.external.join(", ")}: fake those in the test.` : "") +
+      " Cover the happy path and one permission failure (a user who should not be allowed). Follow the patterns in the existing test suite.";
+  };
+
+  // what a good set of tests for this flow checks, and whether the flow gives a reason to doubt it is checked
+  function testIdeas(n) {
+    const f = state.flow || flowOf(n.id);
+    const down = [...f.down].map((x) => byId.get(x)).filter(Boolean);
+    const writes = [...new Set([...f.links].filter((l) => l.kind === "writes").map((l) => byId.get(idOf(l.target))?.name))].filter(Boolean);
+    const ext = down.filter((x) => x.k === "external").map((x) => x.name);
+    const jobs = down.filter((x) => x.k === "job").map((x) => x.name.replace("job: ", ""));
+    const guarded = down.some((x) => /auth|current_user|identity|require|permission|ctx/i.test(x.name));
+    const untested = down.filter((x) => x.tests === 0 && ["handler", "function", "service"].includes(x.k) && x.id !== n.id);
+    const issues = down.flatMap((x) => (findingsOf.get(x.id) || []).filter((i) => i.severity !== "low"));
+    const count = n.tests || 0;
+    return [
+      { ok: count > 0, text: count ? `The normal case works (${plural(count, "test")})` : "The normal case: call it the way a screen does and check the answer" },
+      guarded && { ok: count >= 2, text: "Someone without access is turned away (wrong user, signed out)" },
+      writes.length && { ok: count >= 2, text: `The saved data is right afterwards: ${writes.slice(0, 3).map((w) => "`" + w + "`").join(", ")}` },
+      ext.length && { ok: false, text: `${ext.join(", ")} is slow or down: the person gets a clear error, nothing half-saved` },
+      jobs.length && { ok: false, text: `The background job ${jobs.map((j) => "`" + j + "`").join(", ")} is queued with the right data` },
+      { ok: count >= 3, text: "Bad input is rejected with a clear message (missing field, wrong type)" },
+      untested.length && { ok: false, text: `Code in this flow no test reaches: ${untested.slice(0, 3).map((x) => "`" + x.name.split(".").pop() + "`").join(", ")}${untested.length > 3 ? ` and ${untested.length - 3} more` : ""}` },
+      issues.length && { ok: false, text: `A test that proves the fix for: ${issues[0].title.replace(/`/g, "")}` },
+    ].filter(Boolean);
+  }
+  const ideasPrompt = (n, ideas) => `Strengthen the tests for \`${n.name}\`${n.file ? ` (${n.file})` : ""}. ${n.tests ? `It has ${plural(n.tests, "test")} today.` : "Nothing tests it today."} Add tests for:\n`
+    + ideas.filter((i) => !i.ok).map((i) => "- " + i.text.replace(/`/g, "")).join("\n") + "\nFollow the patterns in the existing test suite. Fake outside services.";
+  function renderDetail() {
+    const n = state.sel && byId.get(state.sel);
+    const box = $("#right");
+    box.classList.toggle("open", !!n);
+    if (!n) return;
+    const issues = findingsOf.get(n.id) || [];
+    const tabs = [["overview", "Overview"], ["walk", "Walk through"], ...(n.k === "endpoint" ? [["load", "Load"]] : []), ["code", "Code"],
+      ["issues", `Issues${issues.length ? " " + issues.length : ""}`], ["tests", "Tests"], ["links", "Links"]];
+    if (!tabs.some(([k]) => k === state.dtab)) state.dtab = "overview";
+    const crumbs = state.trail.map((id) => byId.get(id)).filter(Boolean);
+    const href = n.file && vsc(n);
+    box.innerHTML = `
+      <button class="x" data-act="close" title="close (esc)">×</button>
+      <div class="dhead">
+        <div class="crumbs">${crumbs.length ? `<button class="back" data-act="back">← back</button>` + crumbs.slice(-3).map((c) => `<span>/</span><button data-id="${esc(c.id)}">${esc(shortName(c))}</button>`).join("") : "&nbsp;"}</div>
+        <div class="kindline"><span style="color:${floorColor(n.layer)}">${n.layer + 1} ${esc(LAYERS[n.layer]?.name ?? "")} · ${esc(KINDS[n.k]?.label)}</span>
+          ${changeTag(n)}
+          ${n.tests !== undefined && n.k !== "test" ? `<span class="tag ${n.tests ? "ok" : "bad"}">${n.tests ? plural(n.tests, "test") : "untested"}</span>` : ""}
+          ${issues.length ? `<span class="chipx" style="background:${SEV[n.worst]}">${plural(issues.length, "issue")}</span>` : ""}</div>
+        <h2>${esc(n.name)}</h2>
+        ${n.file ? (href ? `<a href="${href}" title="open in VS Code">${esc(n.file)}${n.line ? ":" + n.line : ""} ↗</a>` : `<a>${esc(n.file)}${n.line ? ":" + n.line : ""}</a>`) : ""}
+        <div class="actions">
+          <button class="btn ${state.isolate ? "on" : ""}" data-act="isolate" title="hide everything that is not part of this flow">◎ Isolate</button>
+          <button class="btn" data-act="tour" title="fly the camera through each step">▶ Walk through</button>
+          <button class="btn" data-act="frame" title="center the camera on it">⌖ Focus</button>
+        </div>
+      </div>
+      <div class="dtabs">${tabs.map(([k, l]) => `<button data-dtab="${k}" class="${state.dtab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      <div class="dbody">${detailBody(n, issues)}</div>`;
+  }
+
+  function detailBody(n, issues) {
+    const f = state.flow;
+    if (state.dtab === "load") return loadBody(n);
+    if (state.dtab === "overview") {
+      const inFlow = (k, set) => [...set].map((x) => byId.get(x)).filter((x) => x && x.k === k && x.id !== n.id);
+      const writes = new Set([...f.links].filter((l) => l.kind === "writes").map((l) => idOf(l.target)));
+      const chips = (arr, max = 8) => arr.slice(0, max).map((x) => `<span class="c" data-id="${esc(x.id)}" style="color:${x.k === "table" && writes.has(x.id) ? STATE.medium : floorColor(x.layer)}" title="${esc(x.name)}">${esc(shortName(x))}${x.k === "table" && writes.has(x.id) ? " ✎" : ""}</span>`).join("") + (arr.length > max ? `<span class="tag">+${arr.length - max}</span>` : "");
+      const lanes = [[0, inFlow("page", f.up)], [2, [...inFlow("endpoint", f.all), ...inFlow("missing_endpoint", f.all)]], [3, [...inFlow("handler", f.down), ...inFlow("service", f.down), ...inFlow("job", f.down)]],
+        [4, [...inFlow("table", f.down), ...inFlow("external", f.down)]]].filter(([, a]) => a.length);
+      return `
+        <h3>In plain words</h3><div class="plain">${mdb(explain(n))}</div>
+        ${n.note ? `<h3>Team note</h3><div class="doc" style="border-color:var(--lime)">${md(n.note)}</div>` : ""}
+        ${n.doc ? `<h3>What the code says about itself</h3><div class="doc">${esc(n.doc)}</div>` : ""}
+        ${issues.length ? `<h3>Needs attention</h3>${issues.map((x) => `<div class="callout ${x.severity === "high" ? "red" : ""}" style="margin:6px 0;cursor:pointer" data-dtab-go="issues">${CAT[x.category].icon} ${md(x.title)}</div>`).join("")}` : ""}
+        <h3>Flow through this, floor by floor · ${f.all.size} units</h3>
+        ${lanes.map(([l, a]) => `<div class="lane"><span style="color:${floorColor(l)}">${l + 1} ${esc(LAYERS[l]?.name ?? "")}</span><div class="chips">${chips(a)}</div></div>`).join("") || `<div class="note" style="padding:0">Stands alone: nothing connects to it.</div>`}
+        <h3>Facts</h3>
+        <div class="facts">
+          <div><b>${inc.get(n.id).filter((l) => l.kind !== "tests").length}</b><span>used by</span></div>
+          <div><b>${out.get(n.id).length}</b><span>uses</span></div>
+          <div><b style="color:${n.tests ? STATE.ok : n.tests === 0 ? STATE.high : "inherit"}">${n.tests ?? "–"}</b><span>tests</span></div>
+          <div><b>${n.endLine && n.line ? n.endLine - n.line + 1 : "–"}</b><span>lines</span></div>
+          <div><b>${n.churn ?? "–"}</b><span>commits</span></div>
+          <div><b style="font-size:12px">${esc(n.owners?.[0]?.name ?? "–")}</b><span>knows it</span></div>
+        </div>`;
+    }
+    if (state.dtab === "walk") {
+      const steps = state.tour?.root === n.id ? state.tour.all : walkthrough(n.id);
+      return `<div class="note" style="padding:0 0 10px">How a request travels through <b>${esc(shortName(n))}</b>: first who calls it, then each function it runs, <b>in the order the code runs them</b>. Press <b>▶ Walk through</b> to fly through it (← → keys).</div>`
+        + steps.map((s, i) => {
+          const x = byId.get(s.id);
+          return `<div class="step ${state.tour && state.tour.cur === s ? "cur" : ""}" data-step="${i}" data-id="${esc(s.id)}" style="padding-left:${6 + Math.min(s.depth, 6) * 14}px;${s.again ? "opacity:.45" : ""}">
+            <span class="no">${i + 1}</span>
+            <div><div class="t"><span class="via" style="color:${VIA_COLOR[s.via] ?? "var(--dim)"}">${esc(s.via)}</span>
+              <span style="color:${floorColor(x.layer)}">${esc(shortName(x))}</span>${x.worst && x.worst !== "low" ? `<span class="dot" style="color:${SEV[x.worst]};width:6px;height:6px;margin:0"></span>` : ""}${s.line ? `<span class="tag">L${s.line}</span>` : ""}</div>
+              <div class="why">${md(stepWhy(s))}</div></div></div>`;
+        }).join("");
+    }
+    if (state.dtab === "code") {
+      if (!n.code) {
+        const h = n.k === "endpoint" ? outOf(n.id, "handles")[0] : null;
+        return h ? `<div class="note" style="padding:0 0 8px">An endpoint's code is its handler, <code>${esc(h.name)}</code>:</div>` + codeBlock(h) : `<div class="note" style="padding:0">No source for this unit (${esc(KINDS[n.k].label)}).</div>`;
+      }
+      return `<div class="note" style="padding:0 0 8px">Highlighted lines call another unit: click to jump there.${n.lineCoverage !== undefined ? ` Measured coverage <b>${Math.round(n.lineCoverage * 100)}%</b>; red lines never ran in tests.` : ""}</div>` + codeBlock(n);
+    }
+    if (state.dtab === "issues") {
+      if (!issues.length) return `<div class="callout green" style="margin:0">No security, performance or readability issues found here.</div>`;
+      return issues.map((x, i) => `
+        <div class="issue">
+          <div class="kindline" style="margin:0 0 6px"><span class="chipx" style="background:${SEV[x.severity]}">${x.severity}</span><span>${CAT[x.category].icon} ${CAT[x.category].label}</span>${x.scope === "dev" ? '<span class="tag">dev only</span>' : ""}</div>
+          <div class="ititle">${md(x.title)}</div>
+          <h3>For everyone</h3><div class="plain">${md(x.plain)}</div>
+          <h3>For the engineer</h3><div class="doc" style="border-color:var(--cyan)">${md(x.tech)}${x.line && n.file && vsc(n, x.line) ? ` <a href="${vsc(n, x.line)}">line ${x.line} ↗</a>` : ""}</div>
+          <h3>Suggested fix</h3><div class="plain">${md(x.fix)}</div>
+          <div class="actions"><button class="btn" data-copy="${i}">⧉ Copy prompt for Claude Code</button><button class="btn" data-ignore="${esc(x.id)}" title="copy the keel.json entry that hides this">⊘ Not a problem</button></div>
+        </div>`).join("");
+    }
+    if (state.dtab === "tests") {
+      if (n.k === "test") {
+        const hits = outOf(n.id, "tests");
+        return `<div class="plain">${mdb(explain(n))}</div><h3>Exercises</h3>${hits.map((x) => linkRow({ kind: "tests" }, x)).join("") || '<div class="note" style="padding:0">nothing mapped</div>'}`
+          + (n.helpers?.length ? `<h3>Uses helpers</h3><div class="chips">${n.helpers.map((h) => `<span class="tag">${esc(h)}</span>`).join("")}</div>` : "");
+      }
+      const by = (n.testedBy || []).map((x) => byId.get(x)).filter(Boolean);
+      const target = n.k === "endpoint" || n.k === "missing_endpoint" ? n : null;
+      const via = target ? [] : inFlowUp(n).filter((x) => x.k === "endpoint");
+      const ideas = testIdeas(n);
+      const todo = ideas.filter((i) => !i.ok).length;
+      const head = !by.length
+        ? `<div class="callout red" style="margin:0 0 12px"><b>Nothing tests this.</b> If it broke after a change, no automated check would notice; a customer would.`
+          + (via.length ? ` The easiest way in is through ${list(via, 2)}.` : "") + `</div>`
+        : `<div class="callout ${todo ? "" : "green"}" style="margin:0 0 12px"><b>${plural(n.tests, "test")} run through this.</b> `
+          + (todo ? `${plural(todo, "case")} below ${todo === 1 ? "is" : "are"} probably not checked yet.` : "The usual cases look covered.")
+          + (n.lineCoverage !== undefined ? ` Measured: ${Math.round(n.lineCoverage * 100)}% of its lines ran.` : "") + `</div>`;
+      return head + `<h3>What good tests check here</h3>`
+        + ideas.map((i) => `<div class="check ${i.ok ? "ok" : ""}"><span>${i.ok ? "✓" : "○"}</span><span>${md(i.text)}</span></div>`).join("")
+        + (todo ? `<div class="actions"><button class="btn" data-copy-ideas="1">⧉ Copy test prompt for Claude Code</button></div>` : "")
+        + (by.length ? `<h3>Tests that reach it · ${by.length}</h3>` + by.map((t) => `<div class="link" data-id="${esc(t.id)}"><span class="via" style="color:${floorColor(5)}">test</span><span class="nm">${esc(t.name)}</span><span class="ln">${esc(t.file.split("/").pop())}</span></div>`).join("") : "");
+    }
+    const ins = inc.get(n.id), outs = [...out.get(n.id)].sort((a, b) => (a.line || 0) - (b.line || 0));
+    return `<h3>Uses · ${outs.length}</h3>${outs.map((l) => linkRow(l, byId.get(idOf(l.target)))).join("") || '<div class="note" style="padding:0">nothing</div>'}
+      <h3>Used by · ${ins.length}</h3>${ins.map((l) => linkRow(l, byId.get(idOf(l.source)))).join("") || '<div class="note" style="padding:0">nothing</div>'}`;
+  }
+  function codeBlock(n) {
+    const start = n.codeStart || n.line || 1;
+    const callAt = new Map(out.get(n.id).filter((l) => l.line).map((l) => [l.line, l]));
+    const miss = new Set(n.missingLines || []);
+    return `<div class="code">${n.code.split("\n").map((ln, i) => {
+      const no = start + i, l = callAt.get(no), t = l && byId.get(idOf(l.target));
+      return `<div class="ln ${t ? "call" : ""} ${miss.has(no) ? "miss" : ""}" ${t ? `data-id="${esc(t.id)}"` : ""}><span>${no}</span><span>${highlight(ln, n.lang)}${t ? `<span class="to">→ ${esc(shortName(t))}</span>` : ""}</span></div>`;
+    }).join("")}</div>`;
+  }
+  const linkRow = (l, x) => (x ? `<div class="link" data-id="${esc(x.id)}"><span class="via" style="color:${EDGE[l.kind]}">${esc(VIA[l.kind] ?? l.kind)}</span><span class="nm" style="color:${floorColor(x.layer)}">${esc(shortName(x))}</span><span class="ln">${l.line ? "L" + l.line : ""}</span></div>` : "");
+
+  $("#right").onclick = async (e) => {
+    const t = e.target;
+    const n = byId.get(state.sel);
+    const act = t.closest("[data-act]")?.dataset.act;
+    if (act === "close") return select(null);
+    if (act === "back") { const prev = state.trail.pop(); return select(prev, { fly: true, keepTrail: true }); }
+    if (act === "isolate") { state.isolate = !state.isolate; refresh(); renderDetail(); return; }
+    if (act === "frame") return flyTo(n);
+    if (act === "tour") return startTour();
+    const dt = t.closest(".dtabs [data-dtab]")?.dataset.dtab || t.closest("[data-dtab-go]")?.dataset.dtabGo;
+    if (dt) { state.dtab = dt; renderDetail(); return; }
+    const pr = t.closest("[data-profile]");
+    if (pr) { stopSim(); sim.profile = pr.dataset.profile; renderDetail(); return; }
+    const sa = t.closest("[data-sim]")?.dataset.sim;
+    if (sa === "run") { if (sim.run) { stopSim(); renderDetail(); } else runSim(n); return; }
+    if (sa === "find") { stopSim(); sim.rps = Math.max(1, model(costOf(n.id), PROFILES[sim.profile]).cap * 1.15); renderDetail(); return; }
+    const copy = t.closest("[data-copy]");
+    if (copy) { await copyText(claudePrompt((findingsOf.get(n.id) || [])[+copy.dataset.copy])); copy.textContent = "✓ Copied: paste into Claude Code"; return; }
+    const ci = t.closest("[data-copy-ideas]");
+    if (ci) { await copyText(ideasPrompt(n, testIdeas(n))); ci.textContent = "✓ Copied: paste into Claude Code"; return; }
+    const ct = t.closest("[data-copy-test]");
+    if (ct) { await copyText(testPrompt(n)); ct.textContent = "✓ Copied: paste into Claude Code"; return; }
+    const ign = t.closest("[data-ignore]");
+    if (ign) { await copyText(`"${ign.dataset.ignore}"`); ign.textContent = "✓ Copied: add it to \"ignore\" in keel.json"; return; }
+    const step = t.closest("[data-step]");
+    if (step && state.tour) { const s = (state.tour.root === state.sel ? state.tour.all : [])[+step.dataset.step]; const j = state.tour.steps.indexOf(s); if (j >= 0) { state.tour.i = j; state.tour.playing = false; return showStep(); } }
+    const it = t.closest("[data-id]");
+    if (it) select(it.dataset.id, { fly: true });
+  };
+  $("#right").addEventListener("input", (e) => {
+    if (e.target.id === "rps") { sim.rps = Math.round(10 ** +e.target.value * 10) / 10; if (!sim.run) renderDetail(); return; }
+    const k = e.target.dataset.param;
+    if (k && e.target.value !== "" && +e.target.value > 0) { PROFILES[sim.profile][k] = +e.target.value; clearTimeout(sim.typing); sim.typing = setTimeout(() => { const el = document.activeElement?.dataset?.param; renderDetail(); if (el) $(`[data-param="${el}"]`)?.focus(); }, 500); }
+  });
+  async function copyText(s) { try { await navigator.clipboard.writeText(s); } catch { const ta = document.createElement("textarea"); ta.value = s; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); } }
+
+
+  // ================================================================ load simulator: what this flow does under traffic (an estimate from the code's shape)
+  const DEFAULT_PROFILES = {
+    dev:  { cores: 2, workers: 1, threads: 40, dbPool: 5,  dbMs: 2,   externalMs: 300, itemsPerList: 20, timeoutMs: 30000 },
+    prod: { cores: 4, workers: 4, threads: 40, dbPool: 20, dbMs: 1.5, externalMs: 250, itemsPerList: 50, timeoutMs: 30000 },
+  };
+  const PROFILES = Object.fromEntries([...new Set([...Object.keys(DEFAULT_PROFILES), ...Object.keys(G.config?.capacity?.profiles || {})])]
+    .map((k) => [k, { ...DEFAULT_PROFILES.prod, ...DEFAULT_PROFILES[k], ...(G.config?.capacity?.profiles?.[k] || {}) }]));
+  const PARAMS = [["cores", "CPU cores"], ["workers", "worker processes"], ["threads", "threads / worker"], ["dbPool", "DB connections"],
+    ["dbMs", "ms per DB query"], ["externalMs", "ms per outside call"], ["itemsPerList", "items per list"], ["timeoutMs", "timeout ms"]];
+  const sim = { profile: PROFILES.prod ? "prod" : Object.keys(PROFILES)[0], rps: 50, run: null };
+
+  // what one request through `id` costs: DB queries, loops, outside calls made while the person waits (work behind a job runs later)
+  function costOf(id) {
+    const seen = new Set([id]), st = [id];
+    while (st.length) {
+      const x = st.pop();
+      for (const l of out.get(x)) {
+        if (l.kind === "tests" || l.kind === "enqueues" || l.kind === "runs") continue;
+        const y = idOf(l.target);
+        if (!seen.has(y)) { seen.add(y); st.push(y); }
+      }
+    }
+    let db = 0;
+    for (const x of seen) for (const l of out.get(x)) if (l.kind === "reads" || l.kind === "writes") db++;
+    const units = [...seen].map((x) => byId.get(x));
+    const tables = units.filter((n) => n.k === "table");
+    return {
+      units: units.length, db, tables,
+      loops: findings.filter((f) => f.rule === "performance.query-in-loop" && seen.has(f.node)),
+      unbounded: findings.filter((f) => f.rule === "performance.unbounded-list" && seen.has(f.node)),
+      ext: units.filter((n) => n.k === "external"),
+      handler: units.find((n) => n.k === "handler"),
+      jobs: [...seen].flatMap((x) => out.get(x).filter((l) => l.kind === "enqueues")).length,
+    };
+  }
+  function model(c, p, { fixLoops = false, asyncExt = false } = {}) {
+    const q = c.db + (fixLoops ? c.loops.length : c.loops.length * p.itemsPerList);
+    const cpu = 1.2 + 0.12 * c.units + 0.08 * q + 0.02 * p.itemsPerList * c.unbounded.length;  // ms of CPU per request (rough)
+    const lat = cpu + q * p.dbMs + (asyncExt ? 0 : c.ext.length * p.externalMs);
+    const caps = { cpu: (p.cores * 1000) / cpu, database: q ? (p.dbPool * 1000) / (q * p.dbMs) : Infinity, workers: (p.workers * p.threads * 1000) / lat };
+    const [bottleneck, cap] = Object.entries(caps).sort((a, b) => a[1] - b[1])[0];
+    return { q, cpu, lat, caps, bottleneck, cap };
+  }
+  function at(m, p, rps) {
+    const u = rps / m.cap;
+    const p95 = u < 0.97 ? m.lat * (1 + (2.3 * u) / (1 - u)) : p.timeoutMs;
+    return {
+      u, cpuPct: Math.min(100, (rps * m.cpu) / (p.cores * 10)), dbPct: m.q ? Math.min(100, (rps * m.q * p.dbMs) / (p.dbPool * 10)) : 0,
+      p95: Math.min(p95, p.timeoutMs), fail: u > 1 ? 1 - 1 / u : p95 >= p.timeoutMs ? 0.05 : 0,
+    };
+  }
+  const fmtN = (x) => (x >= 1e6 ? (x / 1e6).toFixed(1) + "M" : x >= 1e4 ? Math.round(x / 1e3) + "k" : x >= 1000 ? (x / 1e3).toFixed(1) + "k" : x >= 10 ? Math.round(x) : x.toFixed(1));
+  const fmtMs = (x) => (x >= 1000 ? (x / 1000).toFixed(1) + " s" : Math.round(x) + " ms");
+  const WHY = {
+    database: (c, m, p) => `the database runs out of connections: each request asks it ${m.q} time${m.q === 1 ? "" : "s"}` + (c.loops.length ? ` (${c.loops.map((f) => "`" + byId.get(f.node).name.split(".").pop() + "`").join(", ")} asks once per item)` : "") + `, and only ${p.dbPool} questions can be open at once`,
+    workers: (c, m, p) => `every worker thread is busy waiting: a request takes ${fmtMs(m.lat)}` + (c.ext.length ? `, mostly waiting on ${c.ext.map((x) => x.name).join(", ")}` : "") + `, and there are only ${p.workers * p.threads} threads`,
+    cpu: (c, m, p) => `the server's ${p.cores} CPU core${p.cores === 1 ? " is" : "s are"} fully busy: each request needs about ${m.cpu.toFixed(1)} ms of computing`,
+  };
+  function bottleneckNode(c, m) {
+    if (m.bottleneck === "database") return c.tables.sort((a, b) => inc.get(b.id).length - inc.get(a.id).length)[0] || c.handler;
+    if (m.bottleneck === "workers" && c.ext.length) return c.ext[0];
+    return c.handler;
+  }
+  function htop(p, m, rps, live) {
+    const s = at(m, p, rps);
+    const jitter = (v) => Math.max(0, Math.min(100, v + (live ? (Math.random() - 0.5) * 10 : 0)));
+    const bar = (label, v, color) => { const w = 28, f = Math.round((w * v) / 100);
+      return `<div class="hb"><span>${label}</span><span class="tr">[<b style="color:${color}">${"|".repeat(f)}</b>${" ".repeat(w - f)}]</span><span>${v.toFixed(0).padStart(3)}%</span></div>`; };
+    const col = (v) => (v > 90 ? STATE.high : v > 65 ? STATE.medium : STATE.ok);
+    const cores = Array.from({ length: Math.min(p.cores, 8) }, (_, i) => { const v = jitter(s.cpuPct); return bar(`CPU${i}`, v, col(v)); }).join("");
+    const r = sim.run;
+    return `<div class="htop">${cores}${bar("DB  ", jitter(s.dbPct), col(s.dbPct))}
+      <div class="hs"><span>req/s <b>${fmtN(rps)}</b></span><span>load <b style="color:${col(s.u * 100)}">${(s.u * 100).toFixed(0)}%</b></span><span>p95 <b style="color:${s.p95 > 1000 ? STATE.high : "inherit"}">${fmtMs(s.p95)}</b></span><span>errors <b style="color:${s.fail ? STATE.high : STATE.ok}">${(s.fail * 100).toFixed(s.fail && s.fail < 0.1 ? 1 : 0)}%</b></span></div>
+      ${r ? `<div class="hs"><span>sent <b>${r.sent.toLocaleString()}</b></span><span>ok <b style="color:${STATE.ok}">${r.ok.toLocaleString()}</b></span><span>500 / timeout <b style="color:${r.failed ? STATE.high : "inherit"}">${r.failed.toLocaleString()}</b></span><span>${r.t.toFixed(0)}s / 10s</span></div>` : ""}</div>`;
+  }
+  function loadBody(n) {
+    const p = PROFILES[sim.profile], c = costOf(n.id), m = model(c, p), s = at(m, p, sim.rps);
+    const fixes = [
+      c.loops.length && { what: `Fetch the list in one query instead of once per item (${c.loops.length} place${c.loops.length > 1 ? "s" : ""})`, cap: model(c, p, { fixLoops: true }).cap },
+      c.ext.length && { what: `Move the call to ${c.ext.map((x) => x.name).join(", ")} into a background job`, cap: model(c, p, { asyncExt: true }).cap },
+      { what: `Double the server: ${p.cores * 2} cores, ${p.workers * 2} workers, ${p.dbPool * 2} DB connections`, cap: model(c, { ...p, cores: p.cores * 2, workers: p.workers * 2, dbPool: p.dbPool * 2 }).cap },
+      (c.loops.length || c.ext.length) && { what: "Both code fixes together", cap: model(c, p, { fixLoops: true, asyncExt: true }).cap },
+    ].filter(Boolean).sort((a, b) => b.cap - a.cap);
+    const verdict = s.fail > 0 ? `<b style="color:${STATE.high}">${Math.round(s.fail * 100)}% of requests fail</b> with a 500 or a timeout, because ${WHY[m.bottleneck](c, m, p)}.`
+      : s.u > 0.7 ? `<b style="color:${STATE.medium}">It still works but slows down</b> (p95 ${fmtMs(s.p95)}): ${WHY[m.bottleneck](c, m, p)}.`
+      : `<b style="color:${STATE.ok}">It copes comfortably.</b> One request takes about ${fmtMs(m.lat)}.`;
+    return `<div class="bento" style="padding:0 0 10px">
+        <div class="card mint"><div class="cl">Breaks at about (requests / second)</div><div>${pixels(fmtN(m.cap), "#0b1a14")}<div class="cs">≈ ${fmtN(m.cap * 5)} people active at once*</div></div></div>
+        <div class="card"><div class="cl">First thing to give out</div><div><div style="font:600 18px var(--mono);color:${STATE.medium};margin-top:10px">${m.bottleneck === "database" ? "Database" : m.bottleneck === "cpu" ? "CPU" : "Worker threads"}</div><div class="cs">${m.q} DB queries · ${c.ext.length} outside call${c.ext.length === 1 ? "" : "s"} per request</div></div></div>
+      </div>
+      <div class="seg" style="margin:0 0 10px">${Object.keys(PROFILES).map((k) => `<button data-profile="${k}" class="${sim.profile === k ? "on" : ""}">${esc(k)} server</button>`).join("")}</div>
+      <div class="simrow"><span>Traffic</span><input type="range" id="rps" min="0" max="5" step="0.01" value="${Math.log10(sim.rps)}"><b>${fmtN(sim.rps)} req/s</b></div>
+      <div class="plain" style="margin:8px 0 10px">At <b>${fmtN(sim.rps)} requests a second</b> on the ${esc(sim.profile)} server: ${verdict}</div>
+      <div id="simlive">${htop(p, m, sim.rps, !!sim.run)}</div>
+      <div class="actions"><button class="btn ${sim.run ? "on" : ""}" data-sim="run">${sim.run ? "❚❚ Stop" : "▶ Send traffic for 10 s"}</button><button class="btn" data-sim="find">⌖ Find breaking point</button></div>
+      <h3>What raises the ceiling</h3>
+      ${fixes.map((f) => `<div class="lane" style="grid-template-columns:minmax(0,1fr) auto"><span style="text-transform:none;letter-spacing:0;font:12.5px/1.45 -apple-system,system-ui,sans-serif;color:var(--text)">${md(f.what)}</span><b style="font:600 12px var(--mono);color:${f.cap > m.cap * 1.5 ? STATE.ok : "var(--dim)"}">${fmtN(m.cap)} → ${fmtN(f.cap)} req/s</b></div>`).join("")}
+      <h3>Server profile · ${esc(sim.profile)}</h3>
+      <div class="params">${PARAMS.map(([k, l]) => `<label>${l}<input data-param="${k}" type="number" min="0" step="any" value="${p[k]}"></label>`).join("")}</div>
+      <div class="note" style="padding:10px 0 0">*An estimate from the shape of the code (queries, loops, outside calls) and the server sizes above, not a measurement. Put your real dev and production sizes in <code>keel.json → capacity.profiles</code>, and confirm with a load test (k6, Locust) before you plan around it. People-at-once assumes each person triggers this flow every 5 seconds.</div>`;
+  }
+  function stopSim() { if (sim.run) { clearInterval(sim.run.timer); sim.run = null; state.simChip = null; refresh(); } }
+  function runSim(n) {
+    stopSim();
+    const p = PROFILES[sim.profile], c = costOf(n.id), m = model(c, p), s = at(m, p, sim.rps);
+    const target = bottleneckNode(c, m);
+    const flowLinks = [...(state.flow?.links || [])];
+    sim.run = { sent: 0, ok: 0, failed: 0, t: 0 };
+    sim.run.timer = setInterval(() => {
+      const r = sim.run; if (!r) return;
+      r.t += 0.25;
+      const sent = Math.round((sim.rps / 4) * (0.9 + Math.random() * 0.2));
+      const failed = Math.round(sent * s.fail);
+      r.sent += sent; r.failed += failed; r.ok += sent - failed;
+      for (let i = 0; i < Math.min(6, Math.ceil(sim.rps / 20)); i++) { const l = flowLinks[Math.floor(Math.random() * flowLinks.length)]; if (l) graph.emitParticle(l); }
+      if (r.failed && target && Math.round(r.t * 4) % 4 === 0) { state.simChip = { id: target.id, text: `500 × ${fmtN(r.failed)} · ${m.bottleneck}` }; graph.nodeThreeObject(nodeObject); }
+      const live = $("#simlive"); if (live) live.innerHTML = htop(p, m, sim.rps, true);
+      if (r.t >= 10) { clearInterval(r.timer); r.timer = null; const done = sim.run; sim.run = null; renderDetail(); sim.lastRun = done; }
+    }, 250);
+    renderDetail();
+  }
+
+  // ================================================================ walkthrough: fly through each step of a flow
+  function startTour() {
+    const all = walkthrough(state.sel);
+    state.tour = { root: state.sel, all, steps: all.filter((s) => !s.again), i: 0, playing: true };
+    state.dtab = "walk"; state.isolate = true;
+    refresh(); showStep(); schedule();
+  }
+  function schedule() {
+    clearTimeout(state.tour?.timer);
+    if (!state.tour?.playing) return;
+    state.tour.timer = setTimeout(() => {
+      const t = state.tour; if (!t) return;
+      if (t.i < t.steps.length - 1) { t.i++; showStep(); schedule(); } else { t.playing = false; showStep(); }
+    }, 3400);
+  }
+  function stopTour() {
+    if (!state.tour) return;
+    clearTimeout(state.tour.timer); state.tour = null; state.focus = null;
+    $("#tour").classList.remove("open");
+    refresh();
+  }
+  function showStep() {
+    const t = state.tour; if (!t) return;
+    const s = t.steps[t.i], n = byId.get(s.id);
+    t.cur = s; state.focus = n.id;
+    graph.nodeThreeObject(nodeObject);
+    flyTo(n, 120);
+    renderDetail();
+    $("#right .step.cur")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    $("#tour").classList.add("open");
+    $("#tour").innerHTML = `<div class="hd"><span>Step ${t.i + 1} / ${t.steps.length} · ${esc(s.via)} · floor ${n.layer + 1} ${esc(LAYERS[n.layer]?.name ?? "")}</span>
+      <div class="ctl"><button class="btn" data-t="prev" title="previous (←)">◀</button><button class="btn" data-t="play">${t.playing ? "❚❚" : "▶"}</button><button class="btn" data-t="next" title="next (→)">▶▶</button><button class="btn" data-t="stop" title="stop (esc)">✕</button></div></div>
+      <div class="ttl" style="color:${floorColor(n.layer)}">${esc(shortName(n))} <span class="tag">${esc(KINDS[n.k].label)}</span></div>
+      <div class="why">${mdb(explain(n).split(/(?<=\.)\s/).slice(0, 2).join(" "))}</div>
+      <div class="prog"><i style="width:${((t.i + 1) / t.steps.length) * 100}%"></i></div>`;
+  }
+  const tourMove = (d) => { const t = state.tour; t.i = Math.max(0, Math.min(t.steps.length - 1, t.i + d)); t.playing = false; showStep(); schedule(); };
+  $("#tour").onclick = (e) => {
+    const b = e.target.closest("[data-t]"); const t = state.tour; if (!b || !t) return;
+    if (b.dataset.t === "prev") return tourMove(-1);
+    if (b.dataset.t === "next") return tourMove(1);
+    if (b.dataset.t === "play") { t.playing = !t.playing; showStep(); schedule(); }
+    if (b.dataset.t === "stop") { stopTour(); renderDetail(); }
+  };
+
+  // ================================================================ bottom bar: a key for the current colours, and a few switches
+  $("#bar").innerHTML = `<div class="key" id="key"></div>
+    <div class="ctrl">
+      <label>Colour <select id="colorMode"><option value="floor">by floor</option>${G.diff ? `<option value="change">change</option>` : ""}
+        <option value="issues">issues</option>${cov ? `<option value="coverage">test coverage</option>` : ""}<option value="owner">owner</option><option value="churn">hot spots</option></select></label>
+      <label>Show <select id="detail"><option value="key">key units</option><option value="all">everything</option></select></label>
+      <label>Labels <select id="labels"><option value="key">key</option><option value="all">all</option><option value="none">none</option></select></label>
+      <label><input type="checkbox" id="spin"> spin</label>
+      <label><input type="checkbox" id="glow" checked> glow</label>
+    </div>`;
+  function renderKey() {
+    const dot = (c, l) => `<span><span class="dot" style="color:${c}"></span>${l}</span>`;
+    const keys = {
+      floor: LAYERS.slice(0, 5).map((l, i) => dot(floorColor(i), `${i + 1} ${esc(l.name)}`)),
+      issues: [dot(SEV.high, "high"), dot(SEV.medium, "medium"), dot(SEV.low, "low"), dot(theme().dim, "no issue")],
+      coverage: [dot(STATE.ok, "tested"), dot(STATE.high, "untested entry point"), dot("#7a3a30", "untested code")],
+      change: [dot(STATE.added, "added"), dot(STATE.modified, "modified"), dot(STATE.removed, "removed"), dot(STATE.impacted, "affected")],
+      owner: authors.slice(0, 6).map((a) => dot(authorColor(a), esc(a))),
+      churn: [dot(heat(0.1), "rarely changed"), dot(heat(0.6), "often"), dot(heat(1), "constantly")],
+    };
+    $("#key").innerHTML = (keys[state.colorMode] || []).join("");
+  }
+  function syncControls() { $("#colorMode").value = state.colorMode; $("#labels").value = state.labels; $("#detail").value = state.detail; }
+  $("#detail").onchange = (e) => { state.detail = e.target.value; localStorage.setItem("keel.detail", state.detail); if (state.view === "2d") layout2d(); refresh(); fit(); };
+  $("#colorMode").onchange = (e) => { state.colorMode = e.target.value; state.author = null; if (state.colorMode === "coverage") state.hiddenFloors.delete(5); refresh(); renderList(); };
+  $("#labels").onchange = (e) => { state.labels = e.target.value; refresh(); };
+  $("#glow").onchange = (e) => { bloom.enabled = e.target.checked && theme().bloom > 0; };
+  $("#spin").onchange = (e) => { controls.autoRotate = e.target.checked && state.view !== "2d"; };
+
+  addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT" && e.key !== "Escape") return;
+    if (e.key === "/") { e.preventDefault(); $("#q").focus(); }
+    if (e.key === "Escape") { if (document.activeElement === $("#q")) $("#q").blur(); else if (state.tour) { stopTour(); renderDetail(); } else select(null); }
+    if (state.tour && e.key === "ArrowRight") tourMove(1);
+    if (state.tour && e.key === "ArrowLeft") tourMove(-1);
+    if (!state.tour && ["1", "2", "3", "4"].includes(e.key) && !e.metaKey && !e.ctrlKey) applyView(["2d", "3d", "game", "system"][+e.key - 1]);
+  });
+  addEventListener("resize", () => { graph.width(innerWidth).height(innerHeight); bloom.setSize(innerWidth, innerHeight); });
+
+  renderTabs(); renderList(); syncControls();
+  window.keel = { graph, select, state, byId, startTour, goTab, applyView, costOf, PROFILES };
+  applyView(state.view);
+  requestAnimationFrame(placeFloorLabels);
+  setTimeout(() => $("#boot").classList.add("gone"), 700);
+  const fromHash = decodeURIComponent(location.hash.slice(1));
+  if (fromHash && byId.has(fromHash)) setTimeout(() => select(fromHash, { fly: true }), 2400);
+  window.keel = { graph, select, state, byId, startTour, goTab, applyView, costOf, PROFILES };
+})();
