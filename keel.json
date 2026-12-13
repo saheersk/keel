@@ -1,0 +1,11 @@
+{
+  "exclude": ["tests/fixtures/", "viewer/vendor.js", "node_modules/"],
+  "entrypoints": [],
+  "publicEndpoints": [],
+  "ignore": [],
+  "rules": {},
+  "customRules": [],
+  "notes": {},
+  "watch": [],
+  "ui": {"defaultTab": "brief"}
+}
