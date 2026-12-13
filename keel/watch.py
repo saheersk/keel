@@ -15,6 +15,7 @@ from .analyzers import typescript
 
 
 def _write(g: dict, out: Path, version: int, took: float) -> None:
+    g["meta"]["live"] = True  # the viewer asks for live.json only on maps keel watch serves
     site.write(g, out)
     # written last: the viewer reloads when this changes, so graph.js is complete by then
     (out / "live.json").write_text(json.dumps({"v": version, "took": round(took, 2), "generated": g["meta"]["generated"]}))

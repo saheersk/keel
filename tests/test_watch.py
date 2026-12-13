@@ -74,5 +74,6 @@ def test_watch_updates_the_map_on_save(tmp_path):
     t.join(60)
     assert not t.is_alive()
     assert json.loads(live.read_text())["v"] == 2
-    assert "count" in names(json.loads((out / "graph.json").read_text()))
+    g = json.loads((out / "graph.json").read_text())
+    assert "count" in names(g) and g["meta"]["live"] is True  # the viewer polls only maps keel watch serves
     assert pipeline.CACHE_TREE and typescript._server is None  # watch cleans up after itself
