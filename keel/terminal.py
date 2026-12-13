@@ -110,6 +110,8 @@ def render(g: dict, full: bool = False, color: bool | None = None, width: int | 
                         max(10, width - label_w - bar_w - 32))
         lines.append(f"  {st(corner, 'grid')} {st(label, 'cyan')} {_bar(units, state, bar_w, st)}  {summary:<22} {st(detail, 'dim')}")
     lines.append("")
+    if d and not changed:
+        lines.append("  No mapped units changed. Try keel status --commit HEAD or keel status --all.")
     lines += _breaking(g, nodes, d, st) if d else _overview(g, nodes, st)
     lines += ["", "  " + st("→ full map: keel analyze . --serve" + ("" if full else "   ·   whole system: keel status --all"), "dim"), ""]
     return "\n".join(lines)
@@ -135,7 +137,7 @@ def breaking_points(g: dict, nodes: dict, d: dict) -> list[tuple[str, str, str]]
         f = by_id[fid]
         if f["severity"] != "low":
             out.append(("break" if f["severity"] == "high" else "warn", f"new {f['category']} issue: {f['title'].replace('`', '')}", f"{f['file']}:{f['line']}"))
-    return out
+    return sorted(out, key=lambda point: (point[0] != "break", point[1].startswith("changed with no test")))
 
 
 def _breaking(g: dict, nodes: dict, d: dict, st: Style) -> list:
@@ -159,8 +161,9 @@ def _overview(g: dict, nodes: dict, st: Style) -> list:
     lines = []
     c = g.get("coverage")
     if c:
-        pct = round(100 * c["endpoints"]["covered"] / c["endpoints"]["total"]) if c["endpoints"]["total"] else 0
-        lines.append(f"  {st('TESTS', 'bold')}  {c['tests']} tests reach {pct}% of API endpoints" +
+        area, label = (c["endpoints"], "API endpoints") if c["endpoints"]["total"] else (c["backend"], "code units")
+        pct = round(100 * area["covered"] / area["total"]) if area["total"] else 0
+        lines.append(f"  {st('TESTS', 'bold')}  {c['tests']} tests reach {pct}% of {label}" +
                      (f"; riskiest untested: {nodes[c['untestedEndpoints'][0]['id']]['name']}" if c["untestedEndpoints"] else ""))
     fs = [f for f in g.get("findings", []) if f.get("scope") != "dev"]
     counts = collections.Counter(f["category"] for f in fs)
