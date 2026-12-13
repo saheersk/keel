@@ -1,0 +1,23 @@
+# dependencies and build output
+node_modules
+viewer/vendor.js
+*.egg-info/
+build/
+dist/
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+.coverage
+coverage.json
+
+# keel output: maps contain your code, never commit them
+.keel/
+maps/
+
+# local
+.DS_Store
+.claude/settings.local.json
