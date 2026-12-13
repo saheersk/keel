@@ -3,15 +3,25 @@
 import ast
 import re
 
+ARROW = re.compile(r"^\s*(?:async\s+)?(?:function\s*\w*\s*)?(?:\([^)]*\)|\w+)\s*(?:=>)?\s*\{?\s*(?:return\s+)?(?:await\s+)?")
+
+
+def guard_name(g: str) -> str:
+    """The middleware a guard calls: `verifyToken`, `Auth.verifyToken(req,res,next)` and
+    `(req, res, next) => Auth.verifyToken(req, res, next)` all give `verifyToken`."""
+    if "=>" in g or g.lstrip().startswith(("function", "async")):
+        g = ARROW.sub("", g, count=1)
+    return g.split("(")[0].split(".")[-1].strip()
+
 
 def access(n, auth, implicit):
     guards = n.get("guards", [])
     names = auth.get("roleMiddleware", ["requireRole", "checkRole", "hasPermission", "require_admin"])
     roles = []
     for g in guards:
-        if g.split("(")[0].split(".")[-1] in names:
+        if guard_name(g) in names:
             roles.extend(re.findall(r"""['"]([\w:.-]+)['"]""", g) or [g])
-    signed = implicit or any(g.split("(")[0].split(".")[-1] in auth.get("middleware", ["verifyToken"]) for g in guards)
+    signed = implicit or any(guard_name(g) in auth.get("middleware", ["verifyToken"]) for g in guards)
     n["roles"] = roles
     n["access"] = ", ".join(roles) + " only" if roles else "Signed in" if signed else "No sign-in detected"
     return bool(roles or signed)
@@ -44,12 +54,7 @@ def flow_checks(n, nodes, out, flow, writes, cfg, custom, make):
                     "Pass the request-scoped connection through the call chain.",
                 )
                 break
-        if (
-            tenancy.get("checkOwner")
-            and re.search(r":\w+|\{\w+\}", n["path"])
-            and re.search(r"findById\(|findOne\(\s*\{\s*_id", code)
-            and not re.search(r"owner|account|tenant", code, re.I)
-        ):
+        if tenancy.get("checkOwner") and re.search(r":\w+|\{\w+\}", n["path"]) and _unscoped_lookup(strip_comments(code, unit.get("lang")), tenancy):
             note(
                 "security.owner-check",
                 "medium",
@@ -75,6 +80,29 @@ def flow_checks(n, nodes, out, flow, writes, cfg, custom, make):
                 )
             )
     return result
+
+
+OWNER_FIELDS = r"owner\w*|user_?id|account_?id|tenant_?id|org\w*_?id|company_?id|created_?by|customer_?id|member_?id"
+
+
+def strip_comments(code: str, lang: str | None = None) -> str:
+    """Drop comments so a word in a comment, or a commented-out check, does not count."""
+    if lang == "py":
+        return re.sub(r"(?m)^\s*#.*$|\s+#[^'\"\n]*$", "", code)
+    code = re.sub(r"/\*[\s\S]*?\*/", "", code)
+    return re.sub(r"(?m)(^|[^:'\"\\])//.*$", r"\1", code)
+
+
+def _unscoped_lookup(code: str, tenancy: dict) -> bool:
+    """A record loaded by id, with no owner field in the filter and no owner comparison after it."""
+    if not re.search(r"findById\(|findOne\(\s*\{\s*_id", code):
+        return False
+    fields = tenancy.get("ownerFields") or OWNER_FIELDS
+    filters = re.findall(r"\.(?:find\w*|update\w*|delete\w*)\(\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}", code)
+    if any(re.search(rf"\b(?:{fields})\b\s*[:,}}]|\b(?:{fields})\s*$", f, re.I) for f in filters):
+        return False
+    # loaded first, then compared with the caller: `if (order.ownerId !== req.user.id)`
+    return not re.search(rf"\.(?:{fields})\b[^\n;]*(?:!==?|===?)|(?:!==?|===?)[^\n;]*\.(?:{fields})\b", code, re.I)
 
 
 def from_args(fn, expr):
@@ -137,16 +165,9 @@ JS_CHECKS = [
     (
         "performance.query-in-loop",
         "medium",
-        r"\b(?:for|while)\s*\([^)]*\)[^}]*?await\s+[\w.]+\.(?:find\w*|aggregate|updateOne)\(",
+        r"\b(?:for|while)\s*\([^)]*\)[^}]*?await\s+[\w.]+(?:\.model\([^()]*\))?\.(?:find\w*|aggregate|updateOne)\(",
         "Each item makes a database request",
         "Batch the database operations.",
-    ),
-    (
-        "security.nosql-operator-injection",
-        "high",
-        r"\.(?:find\w*|updateOne|deleteOne)\(\s*(?:\{\s*\w+\s*:\s*)?(?:req\.(?:query|params|body)|query\b|body\b)",
-        "Unvalidated input may change the query",
-        "Validate each field and build a typed filter.",
     ),
     (
         "security.regex-injection",
@@ -158,23 +179,125 @@ JS_CHECKS = [
 ]
 
 
-def js_checks(n, code, make):
+REQ = r"req(?:uest)?\.(?:query|params|body)"
+SAFE_INPUT = r"\b(?:String|Number|ObjectId|Types\.ObjectId|parseInt|sanitize\w*|escape\w*)\(|\.(?:validate|parse|safeParse)\(|\bJoi\b|\bz\.object\(|celebrate|express-validator"
+HTTP_CALL = re.compile(r"\b(axios(?:\.(?:get|post|put|patch|delete|request))?|fetch|got(?:\.(?:get|post|put|patch|delete))?|nodeFetch|https?\.(?:get|request))\s*\(")
+
+
+def _args(code: str, start: int) -> str:
+    """The text inside the call parentheses that open at `start`."""
+    depth, i = 0, start
+    while i < len(code):
+        depth += {"(": 1, ")": -1}.get(code[i], 0)
+        if depth == 0:
+            return code[start + 1 : i]
+        i += 1
+    return code[start + 1 : start + 300]
+
+
+def _nosql(code: str):
+    """(severity, expression) for a query filter built from request data, or None.
+
+    High only when request data reaches the filter directly or through a local variable, with no
+    validation or cast in the function. A filter merely named `query` or `body` is low: check where it comes from."""
+    for m in re.finditer(r"\.(?:find\w*|updateOne|updateMany|deleteOne|deleteMany|countDocuments)\(\s*(?:\{\s*\w+\s*:\s*)?([\w.]+)", code):
+        arg = m.group(1)
+        safe = re.search(SAFE_INPUT, code)
+        if re.match(REQ, arg):
+            return ("low" if safe else "high", m.group(0), m.start())
+        name = arg.split(".")[0]
+        if not re.fullmatch(r"query|body|filter|params|criteria|where|payload|data", name):
+            continue
+        src = re.search(rf"\b(?:const|let|var)\s+(?:\{{[^}}]*\b{name}\b[^}}]*\}}|{name})\s*=\s*([^;\n]+)", code)
+        if src and re.search(REQ, src.group(1)):
+            return ("low" if safe else "high", m.group(0), m.start())
+        if src and src.group(1).lstrip().startswith("{") and not re.search(r"req\.|\.\.\.", src.group(1)):
+            continue  # a filter of fixed values
+        return ("low", m.group(0), m.start())
+    return None
+
+
+def js_checks(n, code, make, in_flow=False, ctx=None):
+    """Rules over one JS/TS unit. in_flow: the unit runs while serving a request (reached from an endpoint)."""
+    ctx = ctx or {}
     res = []
+    base = n.get("codeStart") or n["line"]
+    clean = strip_comments(code)
+    at = lambda i: base + clean.count("\n", 0, i)  # noqa: E731
     for rule, level, pattern, title, fix in JS_CHECKS:
-        m = re.search(pattern, code)
+        m = re.search(pattern, clean)
         if m:
-            res.append(make(rule, rule.split(".")[0], level, n, title, title + ".", f"Review {n['name']} for {rule}.", fix, line=n["line"] + code.count("\n", 0, m.start())))
-    if n.get("floating"):
+            expr = " ".join(m.group(0).split())[:80]
+            res.append(make(rule, rule.split(".")[0], level, n, title, title + ".", f"`{expr}` at line {at(m.start())}.", fix, line=at(m.start())))
+    hit = _nosql(clean)
+    if hit:
+        level, expr, i = hit
+        detail = f"`{' '.join(expr.split())}` at line {at(i)}" + (". Request data reaches this filter." if level == "high" else ". Check where this filter comes from; a request value here can carry $ operators.")
+        res.append(make("security.nosql-operator-injection", "security", level, n, "Unvalidated input may change the query", "Unvalidated input may change the query.", detail, "Validate each field and build a typed filter.", line=at(i)))
+    for m in re.finditer(r"\beval\s*\(|\bnew\s+Function\s*\(|\bset(?:Timeout|Interval)\s*\(\s*['\"`]", clean):
+        arg = _args(clean, clean.index("(", m.start()))
+        risky = re.search(REQ + r"|\b(?:body|payload|message|data|input|params)\b", arg)
         res.append(
             make(
-                "reliability.floating-promise",
-                "reliability",
-                "high",
-                n,
-                "Async work has no error handler",
-                "A failure may interrupt the service.",
-                "An async method is called as a standalone statement.",
-                "Await or return it, or handle rejection explicitly.",
+                "security.eval", "security", "high" if risky or in_flow else "medium", n,
+                f"`{n['name']}` runs text as code",
+                "This code takes a piece of text and runs it as a program. If that text can ever come from a user, they can make the server do anything at all.",
+                f"`{' '.join(m.group(0).split())}{arg[:50]})` at line {at(m.start())}.",
+                "Replace with JSON.parse or an explicit lookup table.", line=at(m.start()),
             )
         )
+        break
+    if in_flow:
+        for m in HTTP_CALL.finditer(clean):
+            if re.search(r"[\w$]\.$", clean[max(0, m.start() - 1) : m.start()]) and not m.group(1).startswith(("axios", "http")):
+                continue  # this.fetch(...), store.fetch(...): not the network call
+            arg = _args(clean, m.end() - 1)
+            first = re.split(r",(?![^({\[]*[)}\]])", arg, maxsplit=1)[0]
+            if re.search(REQ, first) or re.search(r"\b(?:body|payload|data|params|query)\.\w*(?:url|uri|link|callback|webhook|endpoint|host)\w*", first, re.I):
+                res.append(make("security.ssrf", "security", "high", n, "A caller may control the destination of a server request", "A caller may control the destination of a server request.", f"`{m.group(1)}({first.strip()[:60]})` at line {at(m.start())}.", "Restrict destinations to approved services and validate redirects.", line=at(m.start())))
+            if not re.search(r"\btimeout\b|\bsignal\s*:", arg) and not ctx.get("defaultTimeout"):
+                f = make("reliability.no-timeout", "reliability", "medium", n, "An outside service could keep the request waiting", "An outside service could keep the request waiting.", f"`{m.group(1)}(...)` with no timeout at line {at(m.start())}.", "Set a timeout on the call, or a default on the client (axios.create({ timeout })).", line=at(m.start()))
+                if not any(x["rule"] == "reliability.no-timeout" for x in res):
+                    res.append(f)
+    for fl in n.get("floating") or []:
+        if not isinstance(fl, dict):
+            fl = {"line": n["line"], "call": "an async method"}
+        res.append(
+            make(
+                "reliability.floating-promise", "reliability", "high", n,
+                "Async work has no error handler",
+                "A failure may interrupt the service.",
+                f"`{fl['call']}` at line {fl['line']} is not awaited and has no .catch.",
+                "Await or return it, or handle rejection explicitly.", line=fl["line"],
+            )
+        )
+        break
     return res
+
+
+WEBHOOK_PATH = re.compile(r"(^|/)(webhooks?|hooks?|callbacks?|notify|ipn)(/|$|-)", re.I)
+SIGNATURE = r"signature|hmac|createHmac|timingSafeEqual|constructEvent|verify_?webhook|validate_?webhook|x-hub-signature|x-signature|svix|compare_digest"
+
+
+def webhook_check(n, nodes, flow, cfg, make):
+    """A public POST webhook whose code never reads a signature header or computes an HMAC."""
+    if n.get("method") != "POST" or not WEBHOOK_PATH.search(n.get("path") or ""):
+        return []
+    extra = "|".join(re.escape(h) for h in cfg.get("webhooks", {}).get("signatureHeaders", []))
+    pattern = re.compile(SIGNATURE + ("|" + extra if extra else ""), re.I)
+    if any(pattern.search(g) for g in n.get("guards", [])):
+        return []
+    for x in flow:
+        unit = nodes.get(x) or {}
+        if pattern.search(unit.get("name", "")) or pattern.search(strip_comments(unit.get("code") or "", unit.get("lang"))):
+            return []
+    return [
+        make(
+            "security.webhook-signature", "security", "medium", n,
+            f"Webhook {n['name']} does not verify the sender",
+            "Anyone who finds this address can send fake events to it, for example a fake payment or a fake message, because the code never checks the sender's signature.",
+            "No signature header read and no HMAC computed in this route's code (comments ignored).",
+            "Verify the provider's signature header with an HMAC of the raw body (timingSafeEqual), and reject the request if it does not match. "
+            "List custom header names under webhooks.signatureHeaders in keel.json.",
+        )
+    ]

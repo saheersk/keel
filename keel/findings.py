@@ -16,13 +16,14 @@ import warnings
 from . import review
 
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
-AUTH_HINT = re.compile(r"(auth|identity|current_user|ctx|require|session|token|login|permission|guard)", re.I)
+AUTH_HINT = re.compile(r"(auth|identity|current_user|ctx|require|session|token|login|permission|guard|bearer|jwt|api_?key|oauth2)", re.I)
 DB_CALLS = {"execute", "get", "scalar", "scalars", "scalar_one", "scalar_one_or_none", "query", "first", "all", "one"}
 NOISE_WRITES = {"audit_log", "activity", "sessions"}  # bookkeeping that reads also do
 # open on purpose in almost every web app: not flagged as "missing sign-in"
 DEFAULT_PUBLIC = re.compile(r"/(health|healthz|status|ping|ready|live|version|csrf|login|logout|signup|register|password|reset|forgot|verify|oauth|callback|webhooks?)(/|$)", re.I)
 DEV_PATH = re.compile(r"(^|/)(scripts?|seeds?|fixtures|tools|dev|examples?|benchmarks?|migrations)(/|$)|(^|/)(dev|seed)[-_][^/]*$", re.I)
-SECRET_RE = re.compile(r"""(?i)\b(api[_-]?key|secret|password|passwd|token|private[_-]?key)\b\s*[:=]\s*["']([^"'\s]{12,})["']""")
+# the key word may end a longer name: accessToken, WHATSAPP_API_KEY, stripeSecret, "authToken":
+SECRET_RE = re.compile(r"""(?i)\b([\w$]*?(?:api[_-]?key|secret|password|passwd|token|private[_-]?key))["']?\s*[:=]\s*["']([^"'\s]{12,})["']""")
 SECRET_SHAPES = re.compile(r"(sk_live_[0-9a-zA-Z]{10,}|AKIA[0-9A-Z]{16}|ghp_[0-9A-Za-z]{30,}|xox[bp]-[0-9A-Za-z-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY)")
 
 
@@ -52,6 +53,12 @@ def scan(nodes: dict, edges: list, public: set | None = None, rules: dict | None
     for e in edges:
         out[e["source"]].append(e)
     findings = []
+    # units that run while serving a request: SSRF, timeouts and eval matter most there
+    in_flow = set()
+    for n in nodes.values():
+        if n["kind"] == "endpoint":
+            in_flow |= _closure(n["id"], out, {"handles", "depends", "calls"})
+    ctx = {"defaultTimeout": any(re.search(r"axios\.defaults\.timeout|axios\.create\(\s*\{[^}]*timeout", n.get("code") or "") for n in nodes.values())}
     for n in nodes.values():
         if n.get("change") == "removed" or n["kind"] == "test":
             continue
@@ -63,7 +70,7 @@ def scan(nodes: dict, edges: list, public: set | None = None, rules: dict | None
         if n.get("lang") == "py":
             findings += _py_rules(n, code, nodes, out)
         elif n.get("lang") == "ts":
-            findings += _ts_rules(n, code) + review.js_checks(n, code, _f)
+            findings += _ts_rules(n, code) + review.js_checks(n, code, _f, n["id"] in in_flow, ctx)
         findings += _common_rules(n, code)
     findings += _duplicates(nodes)
     findings += _custom_rules(nodes, custom or [])
@@ -122,13 +129,18 @@ def _endpoint_rules(n, nodes, out, public, cfg, custom):
     guards = _closure(handler["id"], out, {"depends", "calls"})
     has_auth = any(AUTH_HINT.search(nodes[g]["name"]) for g in guards if g in nodes)
     if n.get("framework") == "express":
-        has_auth = False
+        # only the route's own middleware counts (handlers often call helpers named like `getToken`);
+        # with auth.middleware in keel.json, only those names count
+        has_auth = not cfg.get("auth", {}).get("middleware") and any(
+            AUTH_HINT.search(review.guard_name(g)) and not re.search(r"optional|maybe|public", g, re.I) for g in n.get("guards", [])
+        )
     else:
         has_auth = has_auth or any(AUTH_HINT.search(g) for g in n.get("guards", []))
     has_auth = review.access(n, cfg.get("auth", {}), has_auth)
     flow = _closure(n["id"], out, {"handles", "depends", "calls", "reads", "writes"})
     writes = sorted({nodes[e["target"]]["name"] for x in flow | {handler["id"]} for e in out[x] if e["kind"] == "writes"})
     res += review.flow_checks(n, nodes, out, flow, writes, cfg, custom, _f)
+    res += review.webhook_check(n, nodes, flow | {handler["id"]} | {e["target"] for e in out[n["id"]] if e["kind"] == "depends"}, cfg, _f)
     name = n["name"]
     if not has_auth and name not in public and n["path"] not in public and (n.get("framework") == "express" or not DEFAULT_PUBLIC.search(n["path"])):
         sev = "high" if writes else "medium"
@@ -446,7 +458,7 @@ def _common_rules(n, code):
         if (
             m
             and m.re is SECRET_RE
-            and m.group(1).lower() in ("apikey", "api_key")
+            and re.search(r"api[_-]?key$", m.group(1), re.I)
             and (m.group(2).startswith("pk_") or (m.group(2).startswith("AIza") and re.search("firebase|google.?maps", code, re.I)))
         ):
             n.setdefault("info", []).append("Public client key. Check domain restrictions.")
