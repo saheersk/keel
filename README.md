@@ -1,0 +1,111 @@
+# keel
+
+A holographic map of how your codebase actually flows: **screens → app logic → API → server logic → data & outside services**.
+
+Click any screen or endpoint to watch a request travel through every function in the order the code runs. See what a change touches before you merge it, which flows no test covers, roughly where each endpoint breaks under load, and where the security, performance and readability problems are, each explained in plain English anyone in the company can follow.
+
+```bash
+keel analyze path/to/repo --serve          # map it and open the viewer
+keel analyze path/to/repo --base main      # + what your branch changes and what that affects
+keel status                                # terminal view of what you are working on right now
+keel install-skill path/to/repo --hook     # Claude Code skill, a starter keel.json, and a post-commit view
+```
+
+Everything runs on your machine. Nothing in the target repo is installed, imported or executed, and the viewer works offline.
+
+## Install
+
+Needs Python 3.10+ and Node 18+ (Node parses TypeScript and builds the viewer bundle).
+
+```bash
+git clone <this repo> && cd keel
+npm install            # TypeScript parser + builds viewer/vendor.js
+pip install -e .       # puts `keel` on your PATH (or use `python3 -m keel`)
+```
+
+## Set it up with an AI agent
+
+Give your agent (Claude Code or another) this prompt:
+
+> Clone https://github.com/saheersk/keel, read its `AGENTS.md`, and set keel up for my project at `<path>`. Then summarise what it found.
+
+`AGENTS.md` has the exact steps and checks, and limits what the agent may touch in your project.
+
+## How to use it
+
+**Understand a codebase.** `keel analyze <repo> --serve`, then read the **Brief** tab. Click a floor label to highlight it. Click any endpoint in **Explore → API flows**, press **Walk through**, and watch one request travel from the screen to the database.
+
+**Review a branch before merging.** `keel analyze <repo> --base main --serve` opens on the **Change** tab: what changed, every endpoint and screen it can affect, and the tests to re-run. Add `--report REPORT.md` and paste it into the PR.
+
+**While you work.** `keel status` in your repo shows what your uncommitted work touches and any breaking points. With the hook (`install-skill --hook`) you see it after every commit.
+
+**Decide what to test next.** Open **Tests**. Filter to *Untested · changes data*; click one; its **Tests** tab lists what a good test should check and copies a ready-made prompt for Claude Code.
+
+**Plan for growth.** Open the **System** view (key `4`). Move the traffic slider: the board shows where your system breaks and why. **Next step** is the cheapest fix at that traffic; **Auto** adds each upgrade at the traffic it becomes needed; **Growth path** lists them all with the traffic for each. Put your real server sizes in `keel.json → capacity.profiles` first.
+
+**Test one feature at a time.** In the System view, pick a feature area (each part of your API) or a single flow from the menu. The board shows only that feature's traffic and the parts of the backend it uses, with its own breaking point and growth path. **Trace a request** flies through the functions one of its requests runs, in order, on the 3D map.
+
+**Fix issues.** Open **Issues**, filter by kind, open one, and use **Copy prompt for Claude Code**. Not a real problem? **Not a problem** copies the `keel.json` entry that hides it.
+
+## The map: five floors
+
+| Floor | What lives there |
+|---|---|
+| 1 Screens | What people see and click: pages in the web and mobile apps. |
+| 2 App logic | Code inside the apps that prepares data and sends requests: hooks, helpers, API clients. |
+| 3 API | The server's front doors: one per address and method. |
+| 4 Server logic | The back office: route handlers, services, permission checks, background jobs. |
+| 5 Data & outside | Where things end up: database tables and outside services (email, storage, payments). |
+
+Tests sit on a sixth floor, hidden until you open the Tests tab. Hover a floor label to read what it means.
+
+The viewer has three looks of the map, **2D / 3D / Game** (keys `1 2 3`), and a **System** view (key `4`) that draws the running parts as boxes with traffic flowing between them. By default it shows key units only; set **Show → everything** to see every helper.
+
+## What you get
+
+| Tab | What it answers |
+|---|---|
+| **Brief** | The whole system in short sections with bullet points: what it is, how information moves, how well it is tested, security, speed, ease of change, who knows what. |
+| **Change** (`--base`) | What changed, and the blast radius of each change: which endpoints, screens and tests depend on it. |
+| **Explore** | Every API flow, screen and table. Click one to trace it floor by floor. **Walk through** flies the camera through each function in call order. |
+| **Tests** | Which code each test runs through, the riskiest untested endpoints first, and per unit a checklist of what good tests should check, with a copyable prompt. Add `--coverage coverage.json` for measured line coverage. |
+| **Issues** | Security, performance and readability findings plus your team's own rules, each with a plain explanation, engineer detail, a fix and a Claude Code prompt. |
+| **People** | Who knows which code (names from git history, never emails), and where only one person has touched it. |
+
+Each endpoint also has a **Load** tab: an estimate of the requests per second where it starts failing, which resource gives out first (database, CPU or worker threads), a live htop-style simulation, and what would raise the ceiling. Put your real server sizes in `keel.json → capacity.profiles`. The numbers are estimates from the code's shape; confirm with a load test.
+
+## In the terminal
+
+`keel status` prints a compact view of the five floors and what your current work touches: changed units, what depends on them, and **breaking points** (calls to endpoints that no longer exist, changed code with no test, new serious issues), then the tests to re-run. With uncommitted changes it compares against `HEAD`, otherwise it shows the last commit. `--all` shows the whole system, and `--commit <sha>` shows one commit.
+
+`keel install-skill <repo> --hook` adds a post-commit hook that prints this after every commit. It never blocks a commit.
+
+## Correcting the map: `keel.json`
+
+The map is computed from code, so it can be wrong about dynamic calls or framework tricks. Fix it in `keel.json` at the repo root, never by changing code. The keys are `publicEndpoints`, `ignore`, `entrypoints`, `edges.add/remove`, `exclude`, `rules`, `customRules`, `notes`, `watch`, `ui` and `capacity`; [keel/config.py](keel/config.py) documents each one. The Claude Code skill follows the same rule.
+
+## Languages today
+
+- **Python**: FastAPI routes (router prefixes, `include_router`, `Depends`), SQLAlchemy models and raw SQL, job queues, boto3/httpx/smtplib/Google clients, pytest tests through fixtures and helpers.
+- **TypeScript / JavaScript**: React and React Native screens, components and hooks, file-based routing, API calls through `api.get(...)`-style clients and `fetch`.
+
+Adding a framework means adding an extractor under `keel/analyzers/`. See [docs/architecture.md](docs/architecture.md).
+
+## Output
+
+`<out>/index.html` (viewer), `graph.json` (everything, for tools and AI), and with `--report`, a PR-ready `REPORT.md`. `--portable` leaves your local paths out so the output can be shared.
+
+## Development
+
+```bash
+pip install -e ".[dev]" && npm install
+pytest            # unit + end-to-end tests over tests/fixtures/sample_app
+ruff check .
+keel analyze . --serve    # keel maps itself
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [ROADMAP.md](ROADMAP.md).
+
+## License
+
+MIT
