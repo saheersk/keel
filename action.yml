@@ -1,0 +1,45 @@
+name: Keel PR impact
+description: Summarize changes, new findings and relevant tests on a pull request
+inputs:
+  token:
+    description: Token for same-repository comments
+    default: ${{ github.token }}
+  comment:
+    description: Set false for summary only
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        set -eu
+        test -n "$HEAD_SHA" && test -n "$BASE_SHA" || exit 1
+        npm ci --ignore-scripts
+        base=$(git -C "$GITHUB_WORKSPACE" merge-base "$BASE_SHA" "$HEAD_SHA")
+        python -m keel.pr "$GITHUB_WORKSPACE" "$base" "$HEAD_SHA" > "$RUNNER_TEMP/keel-comment.md"
+        cat "$RUNNER_TEMP/keel-comment.md" >> "$GITHUB_STEP_SUMMARY"
+    - if: inputs.comment == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PR: ${{ github.event.pull_request.number }}
+      run: |
+        set -eu
+        url="repos/$GITHUB_REPOSITORY/issues"
+        id=$(gh api --paginate "$url/$PR/comments" --jq '.[] | select(.user.login=="github-actions[bot]" and (.body|startswith("<!-- keel-impact -->"))) | .id' | head -1)
+        if [[ -n "$id" ]]; then
+          gh api -X PATCH "$url/comments/$id" -F body=@"$RUNNER_TEMP/keel-comment.md" --silent
+        else
+          gh api -X POST "$url/$PR/comments" -F body=@"$RUNNER_TEMP/keel-comment.md" --silent
+        fi

@@ -42,7 +42,14 @@ def compute(nodes: dict, edges: list, measured: Path | None = None) -> dict:
         units = [n for n in nodes.values() if n["kind"] in kinds and n.get("change") != "removed"]
         return {"total": len(units), "covered": sum(1 for n in units if n["tests"])}
 
-    untested = sorted((risk(n, nodes, edges, down) for n in nodes.values() if n["kind"] == "endpoint" and not n["tests"]), key=lambda r: -r["score"])
+    writes = collections.defaultdict(set)
+    callers = collections.defaultdict(set)
+    for e in edges:
+        if e["kind"] == "writes":
+            writes[e["source"]].add(e["target"].removeprefix("table:"))
+        elif e["kind"] == "http":
+            callers[e["target"]].add(nodes[e["source"]]["name"])
+    untested = sorted((risk(n, nodes, writes, callers, down) for n in nodes.values() if n["kind"] == "endpoint" and not n["tests"]), key=lambda r: -r["score"])
     return {
         "tests": len(tests),
         "measured": bool(measured),
@@ -59,12 +66,12 @@ def compute(nodes: dict, edges: list, measured: Path | None = None) -> dict:
     }
 
 
-def risk(n: dict, nodes: dict, edges: list, down: dict) -> dict:
+def risk(n: dict, nodes: dict, tables: dict, callers: dict, down: dict) -> dict:
     """What an untested endpoint can break: tables it writes, outside services and jobs it reaches, screens that call it."""
     below = reach(n["id"], down)
-    writes = sorted({e["target"].removeprefix("table:") for e in edges if e["kind"] == "writes" and e["source"] in below})
+    writes = sorted({t for x in below for t in tables.get(x, ())})
     external = sorted({nodes[x]["name"] for x in below if x in nodes and nodes[x]["kind"] in ("external", "job")})
-    screens = sorted({nodes[e["source"]]["name"] for e in edges if e["target"] == n["id"] and e["kind"] == "http"})
+    screens = sorted(callers.get(n["id"], ()))
     return {"id": n["id"], "writes": writes, "external": external, "screens": screens, "score": 3 * len(writes) + 3 * len(external) + len(screens)}
 
 

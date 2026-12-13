@@ -8,10 +8,10 @@ the unit and the code expression, never on line numbers, which move whenever cod
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 from . import git, pipeline
+from .identity import key
 
 SEVERITY = {"high": 0, "medium": 1, "low": 2}
 
@@ -28,13 +28,6 @@ def load(spec: str, repo: Path) -> tuple[str, dict]:
     if where.startswith("-") or not git.run(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", where + "^{commit}"):
         raise RuntimeError(f"{where!r} is neither a map (a folder with graph.json) nor a git ref in {repo}")
     return name or where.split("/")[-1], pipeline.build(repo, head=where, local_paths=False)
-
-
-def key(f: dict) -> str:
-    """Stable identity of one finding across versions of the code."""
-    code = re.findall(r"`([^`]+)`", f.get("tech") or "")
-    expr = re.sub(r"\s+", "", code[0])[:80] if code else ""
-    return f"{f['rule']}|{f.get('cause') or f['node']}|{expr}"
 
 
 def _live(g: dict) -> list:
