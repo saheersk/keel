@@ -421,10 +421,10 @@
     .graphData(sceneData())
     .nodeId("id")
     .nodeThreeObject(nodeObject).nodeThreeObjectExtend(false)
-    .nodeLabel((n) => `<div style="font:11.5px ${MONO};padding:6px 8px;background:rgba(7,15,13,.95);border:1px solid rgba(125,255,168,.3);border-radius:4px">
-        <span style="color:${floorColor(n.layer)};letter-spacing:.1em;text-transform:uppercase;font-size:9.5px">${n.layer + 1} ${esc(LAYERS[n.layer]?.name ?? "")} · ${esc(KINDS[n.k]?.label)}</span>
+    .nodeLabel((n) => `<div class="nodeTip">
+        <span class="nt-k" style="color:${floorColor(n.layer)}">${n.layer + 1} ${esc(LAYERS[n.layer]?.name ?? "")} · ${esc(KINDS[n.k]?.label)}</span>
         ${n.worst ? `<span style="color:${SEV[n.worst]}"> · ${findingsOf.get(n.id)?.length} issue(s)</span>` : ""}<br><b>${esc(shortName(n))}</b><br>
-        <span style="opacity:.55">${esc(n.file ?? "")}${n.line ? ":" + n.line : ""}</span></div>`)
+        <span class="nt-f">${esc(n.file ?? "")}${n.line ? ":" + n.line : ""}</span></div>`)
     .nodeVisibility(visible)
     .linkVisibility((l) => visible(byId.get(idOf(l.source))) && visible(byId.get(idOf(l.target))))
     .linkColor(linkColor).linkOpacity(0.7)
