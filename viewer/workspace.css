@@ -290,8 +290,8 @@ body.theme .routeItem.chosen i{color:#107662}
 @media(prefers-reduced-motion:reduce){.boot *{animation:none!important}}
 
 body:is(.theme,.focus,.present) .fx{display:none!important}
-#controlHelp{position:fixed;z-index:10000;pointer-events:none;background:var(--surface-3);color:#dbe4ef;border:1px solid #455269;border-radius:9px;box-shadow:0 5px 24px #0003;padding:9px 12px;width:max-content;max-width:min(255px,90vw);font:400 12.5px/1.45 system-ui}
-#controlHelp strong{display:block;color:white;font-weight:620}
+#controlHelp{position:fixed;z-index:10000;pointer-events:none;background:var(--surface-1);color:var(--text-2);border:1px solid var(--border-strong);border-radius:9px;box-shadow:0 5px 24px #0003;padding:9px 12px;width:max-content;max-width:min(255px,90vw);font:400 12.5px/1.45 system-ui}
+#controlHelp strong{display:block;color:var(--text);font-weight:620}
 #top #gauges .gauge .t{font:500 12px/1.35 system-ui;white-space:nowrap}
 #top #gauges .gauge .t b{font:600 13px/1.35 system-ui;font-variant-numeric:tabular-nums}
 #top .brand #meta{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -823,3 +823,16 @@ body{font-size:13px}
 /* Map for keyboards and screen readers: hidden list of the boxes, the canvas shows the focused one */
 #atlas-list{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 #atlas:has(#atlas-list.kbd) #atlas-cv{outline:2px solid var(--accent);outline-offset:-2px}
+
+/* Hover cards follow the theme (the 3D library's own box is dark and see-through) */
+.float-tooltip-kap{background:none!important;padding:0!important;color:var(--text)!important;z-index:40!important}
+.nodeTip{font:12px/1.45 system-ui;padding:7px 9px;background:var(--surface-1);color:var(--text);border:1px solid var(--border-strong);border-radius:var(--r-sm);box-shadow:0 8px 24px #0003}
+.nodeTip .nt-k{font:650 10px system-ui;letter-spacing:.05em;text-transform:uppercase}
+.nodeTip .nt-f{color:var(--text-3);font:11px var(--mono)}
+#atlas-tip{background:var(--surface-1)!important;color:var(--text-2)!important;border-color:var(--border-strong)!important;font:12px/1.5 system-ui!important;box-shadow:0 8px 24px #0003}
+#atlas-tip b{color:var(--text)!important}
+#atlas-tip i{color:var(--accent)!important}
+/* Light theme: white text only on dark or accent fills */
+body.theme .switcher button[aria-pressed=true]{color:var(--text);background:var(--surface-3)}
+body.theme #tour .map-window button:not(.current)[data-pin]{color:var(--text)}
+body.theme :is(#tabs button:hover,#views button:hover){color:var(--text)}
