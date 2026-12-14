@@ -30,8 +30,23 @@ def proto(out, text):
 
 
 def python_events(out, text):
+    consumed, groups = [], set()
     for call in ast.walk(ast.parse(text)):
-        if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
+        if isinstance(call, ast.Dict):
+            for k, v in zip(call.keys, call.values, strict=True):
+                if isinstance(k, ast.Constant) and k.value == "group.id" and isinstance(v, ast.Constant) and isinstance(v.value, str):
+                    groups.add(v.value)
+        if not isinstance(call, ast.Call):
+            continue
+        for k in call.keywords:
+            if k.arg == "group_id" and isinstance(k.value, ast.Constant) and isinstance(k.value.value, str):
+                groups.add(k.value.value)
+        func = ast.unparse(call.func).split(".")[-1]
+        if func in {"KafkaConsumer", "AIOKafkaConsumer"}:
+            for arg in call.args:
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    consumed.append(out.event("Kafka", arg.value, call.lineno, True))
+        if not isinstance(call.func, ast.Attribute):
             continue
         op = call.func.attr
         args = {k.arg: k.value for k in call.keywords}
@@ -49,19 +64,28 @@ def python_events(out, text):
                 if isinstance(arg, (ast.List, ast.Tuple)):
                     for el in arg.elts:
                         if isinstance(el, ast.Constant) and isinstance(el.value, str):
-                            out.event("Kafka", el.value, call.lineno, True)
+                            consumed.append(out.event("Kafka", el.value, call.lineno, True))
             if channel:
-                out.event("Kafka", channel, call.lineno, op == "subscribe")
+                edge = out.event("Kafka", channel, call.lineno, op == "subscribe")
+                if op == "subscribe":
+                    consumed.append(edge)
         if op == "basic_publish":
             exchange = value("exchange", 0)
             if exchange is not None:
                 out.event("Rabbit exchange" if exchange else "Rabbit queue", exchange or value("routing_key", 1), call.lineno, False)
         if op == "basic_consume":
             out.event("Rabbit queue", value("queue", 0), call.lineno, True)
+        if op == "queue_declare" and value("queue", 0) and isinstance(args.get("arguments"), ast.Dict):
+            spec = {k.value: v.value for k, v in zip(args["arguments"].keys, args["arguments"].values, strict=True)
+                    if isinstance(k, ast.Constant) and isinstance(v, ast.Constant) and isinstance(v.value, str)}
+            if spec.get("x-dead-letter-exchange") is not None:
+                out.link(out.channel("Rabbit queue", value("queue", 0)), out.channel("Rabbit exchange", spec["x-dead-letter-exchange"] or "(default)"),
+                         "Dead-letters to", spec.get("x-dead-letter-routing-key", ""), call.lineno)
         if op == "queue_bind" and value("queue", 0) and value("exchange", 1):
             out.link(
                 out.channel("Rabbit exchange", value("exchange", 1)), out.channel("Rabbit queue", value("queue", 0)), "Binds queue", value("routing_key", 2) or "", call.lineno
             )
+    out.groups(consumed, groups)
 
 
 def javascript(out, text):
@@ -71,9 +95,18 @@ def javascript(out, text):
         ("Rabbit queue", r"\.(sendToQueue|consume)\s*\(\s*['\"]([\w.-]+)['\"]"),
         ("Rabbit exchange", r"\.(publish)\s*\(\s*['\"]([\w.-]+)['\"]\s*,\s*['\"]"),
     ]
+    consumed = []
     for kind, pattern in patterns:
         for m in re.finditer(pattern, text):
-            out.event(kind, m[2], text.count("\n", 0, m.start()) + 1, m[1] in {"consume", "subscribe"})
+            edge = out.event(kind, m[2], text.count("\n", 0, m.start()) + 1, m[1] in {"consume", "subscribe"})
+            if kind == "Kafka" and m[1] == "subscribe":
+                consumed.append(edge)
+    for m in re.finditer(r"\.subscribe\s*\(\s*\{[^{}]{0,300}?\btopics\s*:\s*\[([^\]]{0,600})\]", text):
+        for topic in re.findall(r"['\"]([\w.-]+)['\"]", m[1]):
+            consumed.append(out.event("Kafka", topic, text.count("\n", 0, m.start()) + 1, True))
+    out.groups(consumed, set(re.findall(r"\bgroupId\s*:\s*['\"]([\w.-]+)['\"]", text)))
+    for m in re.finditer(r"\.assertQueue\s*\(\s*['\"]([\w.-]+)['\"]\s*,\s*\{([^;]{0,400}?)(?:deadLetterExchange|['\"]x-dead-letter-exchange['\"])\s*:\s*['\"]([\w.-]*)['\"]", text):
+        out.link(out.channel("Rabbit queue", m[1]), out.channel("Rabbit exchange", m[3] or "(default)"), "Dead-letters to", "", text.count("\n", 0, m.start()) + 1)
     for m in re.finditer(r"\b(\w+)\s*:\s*(?:\w+\.)?\w*[Pp]rocedure\b[^;]{0,500}?\.(query|mutation|subscription)\s*\(", text):
         out.node("tRPC", m[1] + "." + m[2], text.count("\n", 0, m.start()) + 1)
     for m in re.finditer(r"\b(?:trpc|api)\.(?:\w+\.)*(\w+)\.(query|mutate|subscribe|useQuery|useMutation)\s*\(", text):

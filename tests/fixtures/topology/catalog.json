@@ -1,0 +1,14 @@
+[
+  {"repo": "orders", "table": "public.customers", "column": "id", "type": "bigint"},
+  {"repo": "orders", "table": "public.customers", "column": "name", "type": "text"},
+  {"repo": "orders", "table": "public.orders", "column": "id", "type": "bigint"},
+  {"repo": "orders", "table": "public.orders", "column": "customer_id", "type": "bigint"},
+  {"repo": "orders", "table": "public.orders", "column": "total", "type": "numeric"},
+  {"repo": "orders", "table": "public.orders", "column": "status", "type": "text"},
+  {"repo": "orders", "table": "public.orders", "column": "discount", "type": "numeric"},
+  {"repo": "orders", "table": "public.items", "column": "order_id", "type": "bigint"},
+  {"repo": "orders", "table": "public.items", "column": "sku", "type": "text"},
+  {"repo": "orders", "table": "public.refunds", "column": "id", "type": "bigint"},
+  {"repo": "orders", "table": "public.refunds", "column": "order_id", "type": "bigint"},
+  {"repo": "orders", "table": "public.sessions", "column": "id", "type": "uuid"}
+]

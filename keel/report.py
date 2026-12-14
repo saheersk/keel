@@ -136,9 +136,24 @@ def architecture(g, by_id):
     data = g["architecture"]
     counts = collections.Counter(item["kind"] for item in data["resources"])
     links = collections.Counter(item["kind"] for item in data["links"])
-    return ["### Architecture", "", *(f"- {k} · {v}" for k, v in sorted(counts.items())),
-            "", "Relationships", "", *(f"- {k} · {v}" for k, v in sorted(links.items())),
-            "", f"Skipped or partially parsed files · {len(data['warnings'])}. Open Architecture for evidence.", ""]
+    out = ["### Architecture", "", *(f"- {k} · {v}" for k, v in sorted(counts.items())),
+           "", "Relationships", "", *(f"- {k} · {v}" for k, v in sorted(links.items())), ""]
+    findings = data.get("findings", [])
+    if findings:
+        out += [f"#### Architecture findings · {len(findings)}", "",
+                "Candidates from source files and supplied exports. Hide one that is not a problem by adding its id to "
+                "`architecture.ignore` in keel.json.", ""]
+        for f in findings:
+            where = f" ({f['file']}{':' + str(f['line']) if f.get('line') else ''})" if f.get("file") else ""
+            out.append(f"- **{f['title']}** · {f['detail']}{where} · `{f['id']}`")
+        out.append("")
+    fixes = data.get("corrections") or {}
+    if any(fixes.get(k) for k in ("confirmed", "ignored", "hidden", "unmatched")):
+        out += [f"Team corrections · {fixes['confirmed']} confirmed, {fixes['ignored']} ignored, {fixes['hidden']} findings hidden", ""]
+        out += [f"- Not matched: {x}" for x in fixes.get("unmatched", [])]
+        if fixes.get("unmatched"):
+            out.append("")
+    return out + [f"Skipped or partially parsed files · {len(data['warnings'])}. Open Architecture for evidence.", ""]
 
 
 SECTIONS = (header, architecture, change_impact, plain_words, issues, test_coverage, wiring)

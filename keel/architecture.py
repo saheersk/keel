@@ -27,6 +27,11 @@ class Map:
         self.file = ""
         self.repo = ""
         self.by_id = {}
+        self.keys = defaultdict(dict)  # table id -> {columns: (kind, index name)}
+        self.index_names = {}
+        self.fks = []
+        self.findings = {}
+        self.corrections = dict(confirmed=0, ignored=0, hidden=0, unmatched=[])
         for n in g["nodes"]:
             if n.get("change") == "removed":
                 continue
@@ -74,16 +79,71 @@ class Map:
         return self.node("Source", self.file, line)
 
     def link(self, a, b, kind, detail, line=None, evidence="Declared"):
-        self.edges[a, b, kind, detail, self.file, line] = dict(source=a, target=b, kind=kind, detail=detail, file=self.file, line=line, evidence=evidence)
+        key = a, b, kind, detail, self.file, line
+        self.edges.setdefault(key, dict(source=a, target=b, kind=kind, detail=detail, file=self.file, line=line, evidence=evidence))
+        return self.edges[key]
+
+    # Schema state. SQL files are read in natural order, so migrations apply in sequence.
+    def key(self, table, columns, kind, name=""):
+        if columns:
+            self.keys[table][tuple(columns)] = (kind, name)
+            if name:
+                self.index_names[name] = (table, tuple(columns))
+
+    def foreign_key(self, edge, table, columns):
+        self.fks.append((edge, table, tuple(columns)))
+
+    def drop_field(self, table, name):
+        self.items[table]["fields"].pop(name, None)
+        self.keys[table] = {k: v for k, v in self.keys[table].items() if name not in k}
+
+    def rename_field(self, table, old, new):
+        fields = self.items[table]["fields"]
+        if old in fields:
+            fields[new] = fields.pop(old)
+        self.keys[table] = {tuple(new if c == old else c for c in k): v for k, v in self.keys[table].items()}
+
+    def drop_table(self, name, line):
+        key = self.node("Table", name, line, declared=False)
+        item = self.items[key]
+        item.update(declared=False, fields={}, dropped=self.file + ":" + str(line))
+        self.keys.pop(key, None)
+        return key
+
+    def rename_table(self, table, name, line):
+        old = self.items[table]
+        new = self.node("Table", name, line)
+        self.items[new]["fields"].update(old["fields"])
+        self.keys[new].update(self.keys.pop(table, {}))
+        self.drop_table(old["name"], line)
+        self.items[table]["dropped"] += " · renamed to " + name
+
+    def drop_index(self, name):
+        if name in self.index_names:
+            table, columns = self.index_names.pop(name)
+            self.keys[table].pop(columns, None)
+
+    def finding(self, kind, resource, title, detail, file="", line=None, evidence="Declared", part=""):
+        """Ids stay stable when wording changes, so a team can hide one in keel.json."""
+        item = self.items[resource]
+        ident = ":".join(filter(None, [kind, item["repo"] or "-", item["name"], part]))
+        self.findings.setdefault(ident, dict(id=ident, kind=kind, resource=resource, title=title, detail=detail, file=file, line=line, evidence=evidence))
 
     def channel(self, kind, name):
         return self.node(kind, name, scope="", declared=False)
 
     def event(self, kind, name, line, consume):
         if not name or not re.fullmatch(r"[\w.-]{1,249}", name):
-            return
+            return None
         a, b = self.source(line), self.channel(kind, name)
-        self.link(b if consume else a, a if consume else b, "Consumed by" if consume else "Publishes", "", line, "Literal name")
+        return self.link(b if consume else a, a if consume else b, "Consumed by" if consume else "Publishes", "", line, "Literal name")
+
+    def groups(self, consumed, names):
+        """One consumer group literal in a file names the group for every subscription in it."""
+        if len(names) == 1:
+            group = next(iter(names))
+            for edge in filter(None, consumed):
+                edge["detail"] = edge["detail"] or "group " + group
 
     def use(self, kind, name, line):
         self.uses.append((self.repo, self.file, self.source(line), kind, name, line))
@@ -131,7 +191,155 @@ class Map:
         self.file = ""
         for a, b, detail, evidence in sorted(connections):
             self.link(repos[a], repos[b], "Cross-repository", detail, evidence=evidence)
-        return dict(resources=list(self.items.values()), links=list(self.edges.values()), warnings=self.warnings)
+
+    def correct(self, rules):
+        """Team corrections from keel.json: confirm or ignore a relationship by name, hide a finding by id."""
+        for rule in rules.get("confirm", []) + rules.get("ignore", []):
+            if isinstance(rule, str):
+                continue
+            ignore = rule in rules.get("ignore", [])
+            hits = [k for k, e in self.edges.items() if self.items[e["source"]]["name"] == rule.get("from") and self.items[e["target"]]["name"] == rule.get("to")
+                    and rule.get("kind") in (None, e["kind"])]
+            for k in hits:
+                if ignore:
+                    del self.edges[k]
+                else:
+                    self.edges[k].update(was=self.edges[k]["evidence"], evidence="Confirmed by team")
+            self.corrections["ignored" if ignore else "confirmed"] += len(hits)
+            if not hits:
+                self.corrections["unmatched"].append(" → ".join(str(rule.get(x, "?")) for x in ("from", "to")) + (" · " + rule["kind"] if rule.get("kind") else ""))
+
+    def hide(self, rules):
+        for ident in [x for x in rules.get("ignore", []) if isinstance(x, str)]:
+            if self.findings.pop(ident, None):
+                self.corrections["hidden"] += 1
+            else:
+                self.corrections["unmatched"].append(ident)
+
+    def result(self):
+        findings = sorted(self.findings.values(), key=lambda f: (ORDER.index(f["kind"]), f["id"]))
+        return dict(resources=list(self.items.values()), links=list(self.edges.values()), warnings=self.warnings, findings=findings, corrections=self.corrections)
+
+
+ORDER = ["Foreign key without index", "Dead-letter never read", "No consumer", "No publisher", "Only in database", "Not in database export"]
+DEAD = re.compile(r"(?i)^(.+?)[._-](dlq|dlt|dead[._-]?letters?)$")
+RETRY = re.compile(r"(?i)^(.+?)[._-]retry(?:[._-]?\d+)?$")
+SNAPSHOT = {
+    "initial": "snapshot, then stream", "always": "snapshot on every start, then stream", "never": "stream only",
+    "no_data": "stream only", "initial_only": "snapshot only, no stream", "when_needed": "snapshot when offsets are missing, then stream",
+    "recovery": "rebuild history, then stream", "configuration_based": "set by snapshot.mode.configuration.based.*", "custom": "custom implementation",
+}
+
+
+def finish_schema(out):
+    """Relationship type from keys, and foreign keys that PostgreSQL would scan without an index."""
+    for table, keys in out.keys.items():
+        fields = out.items[table]["fields"]
+        out.items[table]["indexes"] = [dict(columns=list(cols), kind=kind, name=name) for cols, (kind, name) in sorted(keys.items())]
+        for cols, (kind, _) in keys.items():
+            if len(cols) == 1 and cols[0] in fields and kind in {"index", "unique index"} and "indexed" not in fields[cols[0]]:
+                fields[cols[0]] += " · " + ("unique" if kind == "unique index" else "indexed")
+    live = {id(e) for e in out.edges.values()}
+    for edge, table, cols in out.fks:
+        item = out.items[table]
+        if not item["declared"] or id(edge) not in live:
+            continue
+        keys = out.keys.get(table, {})
+        one = any(set(k) == set(cols) and kind != "index" for k, (kind, _) in keys.items())
+        edge["detail"] += " · " + ("one-to-one" if one else "many-to-one")
+        if not any(set(k[: len(cols)]) == set(cols) for k in keys):
+            out.finding("Foreign key without index", table, "Foreign key with no index on " + ", ".join(cols),
+                        ", ".join(cols) + " → " + out.items[edge["target"]]["name"] + ". Deletes and key updates on the parent table scan this table and hold locks longer.",
+                        edge["file"], edge["line"], edge["evidence"], ",".join(cols))
+
+
+def finish_messaging(out):
+    channels = {(x["kind"], x["name"]): x["id"] for x in out.items.values() if not x["repo"] and x["kind"] in {"Kafka", "Rabbit queue", "Rabbit exchange"}}
+    for (kind, name), key in list(channels.items()):
+        for pattern, role, verb in ((DEAD, "Dead-letter", "Dead-letters to"), (RETRY, "Retry", "Retries through")):
+            m = pattern.match(name)
+            if m:
+                out.field(key, "Role", role)
+                base = channels.get((kind, m[1]))
+                if base:
+                    out.file = ""
+                    out.link(base, key, verb, "", evidence="Naming convention")
+    for e in out.edges.values():
+        if e["kind"] == "Dead-letters to" and e["evidence"] != "Naming convention":
+            out.field(e["target"], "Role", "Dead-letter")
+    incoming, outgoing = defaultdict(list), defaultdict(list)
+    for e in out.edges.values():
+        incoming[e["target"]].append(e)
+        outgoing[e["source"]].append(e)
+    for (kind, name), key in channels.items():
+        if kind == "Rabbit exchange":
+            continue
+        fed = [e for e in incoming[key] if e["kind"] in {"Publishes", "Publishes changes", "Binds queue", "Dead-letters to", "Retries through"}]
+        read = [e for e in outgoing[key] if e["kind"] == "Consumed by"]
+        if not fed and not read:
+            continue
+        where = (fed or read)[0]
+        dead = "Dead-letter" in out.items[key]["fields"].get("Role", "")
+        if fed and not read:
+            title = "Dead-letter messages are never read" if dead else "Published, with no consumer in these repositories"
+            out.finding("Dead-letter never read" if dead else "No consumer", key, title,
+                        name + (" collects failed messages, but nothing here reads them." if dead else ". A consumer may live in a repository that is not mapped."),
+                        where["file"], where["line"], where["evidence"])
+        if read and not fed:
+            out.finding("No publisher", key, "Consumed, with no publisher in these repositories",
+                        name + ". The producer may be another service, a CDC connector with renamed topics, or a removed feature.", where["file"], where["line"], where["evidence"])
+
+
+def import_catalog(out, path, repos):
+    """Compare a read-only information_schema export with the tables declared in source."""
+    try:
+        rows = json.loads(path.read_text())
+        if not isinstance(rows, list):
+            raise ValueError
+        seen = defaultdict(lambda: defaultdict(dict))
+        for row in rows:
+            repo = row.get("repo") or (next(iter(repos)) if len(repos) == 1 else None)
+            name, column = row["table"], row["column"]
+            if repo not in repos or not all(isinstance(x, str) and re.fullmatch(r"[\w.$]+", x) for x in (name, column)):
+                raise ValueError
+            seen[repo][name if "." in name else "public." + name][column] = str(row.get("type") or "")[:60]
+    except (KeyError, ValueError, TypeError, AttributeError, OSError) as exc:
+        raise RuntimeError("Invalid schema catalog. Supply a JSON array of rows with table, column, an optional type, and repo when mapping several repositories.") from exc
+    out.file = "Database export"
+    for repo, tables in seen.items():
+        out.repo = repo
+        code = {}
+        for x in out.items.values():
+            if x["repo"] == repo and x["kind"] == "Table" and x["declared"]:
+                code[x["name"] if "." in x["name"] else "public." + x["name"]] = x["id"]
+        for name, columns in sorted(tables.items()):
+            key = code.get(name)
+            if not key:
+                key = out.node("Table", name, declared=False)
+                out.items[key]["database"] = "Only in database export"
+                for column, kind in columns.items():
+                    out.field(key, column, kind)
+                out.finding("Only in database", key, "Table only in the database", name + " has no CREATE TABLE or model in these repositories.", "Database export")
+                continue
+            item = out.items[key]
+            item["database"] = "Matches database export"
+            for column, kind in columns.items():
+                if column not in item["fields"]:
+                    out.field(key, column, (kind or "column") + " · only in database")
+                    out.finding("Only in database", key, "Column only in the database", name + "." + column + " is missing from source.", "Database export", part=column)
+            for column in list(item["fields"]):
+                if column not in columns and "only in database" not in item["fields"][column]:
+                    item["fields"][column] += " · not in database"
+                    out.finding("Not in database export", key, "Column not in the database", name + "." + column + " is declared in source but missing from the export.",
+                                item["file"], item["line"], part=column)
+        for name, key in code.items():
+            if name not in tables:
+                out.items[key]["database"] = "Not in database export"
+                out.finding("Not in database export", key, "Table not in the database", name + " is declared in source but missing from the export. A migration may not have run.", out.items[key]["file"], out.items[key]["line"])
+
+
+def natural(name):
+    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", name)]
 
 
 def scan(out, root, selectors):
@@ -145,7 +353,7 @@ def scan(out, root, selectors):
     for directory, dirs, files in workspace.walk(root):
         folder = Path(directory)
         dirs[:] = sorted(d for d in dirs if d not in OMIT and not d.startswith(".") and not (folder / d).is_symlink())
-        for filename in sorted(files):
+        for filename in sorted(files, key=natural):
             path = folder / filename
             rel = path.relative_to(root).as_posix()
             if rel.startswith(excluded) or path.is_symlink():
@@ -181,15 +389,17 @@ def scan(out, root, selectors):
                 elif suffix == ".py":
                     if "__tablename__" in text:
                         schema.sqlalchemy(out, text)
-                    if any(x in text for x in ("kafka", "basic_publish", "basic_consume", "queue_bind")):
+                    if "create_index" in text or "create_unique_constraint" in text:
+                        schema.alembic(out, text)
+                    if any(x in text for x in ("kafka", "Kafka", "basic_publish", "basic_consume", "queue_bind", "queue_declare")):
                         contracts.python_events(out, text)
-                elif any(x in text for x in ("topic", "consume", "sendToQueue", "publish", "rocedure", "trpc", "api.")):
+                elif any(x in text for x in ("topic", "consume", "sendToQueue", "publish", "assertQueue", "rocedure", "trpc", "api.")):
                     contracts.javascript(out, text)
             except (SyntaxError, SqlglotError, GraphQLError, LarkError, yaml.YAMLError, OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
                 out.warnings.append(out.file)
 
 
-def attach(g, roots, head, locks):
+def attach(g, roots, head, locks, catalog=None):
     try:
         from .analyzers import contracts, schema  # noqa: F401
         from .analyzers.manifests import match_services
@@ -211,7 +421,19 @@ def attach(g, roots, head, locks):
     out.storage(g["edges"], roots[0].name)
     if locks:
         import_locks(out, locks, {x.name for x in roots})
-    g["architecture"] = out.resolve()
+    rules = dict(confirm=[], ignore=[])
+    for root in roots:
+        own = config.load(root).get("architecture") or {}
+        for k in rules:
+            rules[k] += [x for x in own.get(k, []) if isinstance(x, (str, dict))]
+    out.resolve()
+    out.correct(rules)
+    finish_schema(out)
+    finish_messaging(out)
+    if catalog:
+        import_catalog(out, catalog, {x.name for x in roots})
+    out.hide(rules)
+    g["architecture"] = out.result()
     g["architecture"]["journeys"] = journeys.summarize(g)
 
 

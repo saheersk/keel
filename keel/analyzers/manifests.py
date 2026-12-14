@@ -79,6 +79,10 @@ def doc(out, data, selectors):
     connector = str(cfg.get("connector.class", data.get("spec", {}).get("class", "")))
     if connector.startswith("io.debezium.connector."):
         src = out.node("Debezium", data.get("name") or data.get("metadata", {}).get("name") or out.file)
+        from ..architecture import SNAPSHOT
+
+        mode = str(cfg.get("snapshot.mode") or "initial")
+        out.field(src, "Snapshot mode", mode + ("" if cfg.get("snapshot.mode") else " (default)") + " · " + SNAPSHOT.get(mode, "check the Debezium documentation"))
         prefix = cfg.get("topic.prefix")
         for table in str(cfg.get("table.include.list", "")).split(","):
             table = table.strip()
