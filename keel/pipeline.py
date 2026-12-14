@@ -8,7 +8,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import brief, cache, config, coverage, diff, findings, git, graph, identity, progress, reach, system, team
+from . import brief, cache, config, coverage, diff, findings, git, graph, identity, impact, merges, progress, reach, system, team
 from .analyzers import analyze_tree, combine
 
 # keel watch keeps parsed files in memory and re-analyzes on every save: writing each working-tree
@@ -118,13 +118,15 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
         change["fixedFindings"] = [{k: f.get(k) for k in ("title", "severity", "category", "file")} for f in old if f["id"] in fixed][:200]
         change["totals"] = {"before": _totals(before["nodes"].values(), old),
                             "after": _totals([n for n in nodes.values() if n.get("change") != "removed"], found)}
+        change["impact"] = impact.compute(cur, before, change, found, old)
     g = {
         "meta": {
             "name": repo.name,
             "repo": str(repo) if local_paths else None,
             "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "head": git.run(repo, "rev-parse", "--short", head or "HEAD"),
-            "branch": git.run(repo, "rev-parse", "--abbrev-ref", "HEAD"),
+            # the branch that was mapped: --head when it names one, else the checked-out branch
+            "branch": head if head and not all(c in "0123456789abcdef" for c in head) else git.run(repo, "rev-parse", "--abbrev-ref", "HEAD"),
             "dirty": not head and bool(git.run(repo, "status", "--porcelain")),
             "layers": [{"name": name, "about": about} for name, about in graph.LAYERS],
         },
@@ -138,6 +140,7 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
         "infra": system.infra(cfg),
         "skippedFiles": cur.get("skippedFiles", []),
         "issues": structural_issues(nodes, edges),
+        "merges": merges.recent(repo, head or "HEAD") if change is None else [],  # the PR map lists these
         "callers": reach.breakdown(nodes, edges, cur.get("unresolvedCalls")),
         "parseErrors": cur.get("parseErrors", []),
         "config": {

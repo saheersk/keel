@@ -113,6 +113,24 @@ def cmd_branches(args) -> None:
         site.serve(out, args.port, repo=args.repo)
 
 
+def cmd_merges(args) -> None:
+    out = args.out or args.repo / ".keel"
+    try:
+        pairs = branch_maps.build_merges(args.repo, out, args.branch, args.last)
+    except ValueError as e:
+        raise RuntimeError(str(e)) from None
+    for p in pairs:
+        m = p["merge"]
+        what = (f"#{m['pr']} " if m.get("pr") else "") + (m.get("branch") or m.get("title") or p["after"])
+        print(f"  {what}  →  {m.get('into') or args.branch}   ({m['files']} files, {p['before']} → {p['after']})")
+        if p.get("risk"):
+            r = p["risk"]
+            print(f"      {r['level']} risk" + (": " + "; ".join(r["why"]) if r["why"] else ""))
+    print(f"\n→ open {(out / 'index.html').resolve()}  (PR map: pick a merge to see what it changed)")
+    if args.serve:
+        site.serve(out, args.port, repo=args.repo)
+
+
 def cmd_install_skill(args) -> None:
     for line in skill.install(args.repo, hook=args.hook, agent=args.agent):
         print(line)
@@ -183,6 +201,20 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--serve", action="store_true")
     b.add_argument("--port", type=int, default=7357)
     b.set_defaults(func=cmd_branches)
+
+    mg = sub.add_parser(
+        "merges",
+        help="map what each recent merge into a branch brought in, and pick one in the PR map",
+        description="For each of the last merges into --branch, compares the branch just before the merge with the merge itself. "
+        "Open the result: PR map lists the merges; pick one to see what it changed and what that affects.",
+    )
+    mg.add_argument("repo", type=Path, nargs="?", default=Path("."))
+    mg.add_argument("--branch", default="HEAD", help="the branch the merges went into (default: the current branch)")
+    mg.add_argument("--last", type=int, default=5, help="how many recent merges to map (default 5)")
+    mg.add_argument("--out", type=Path, help="output folder (default: <repo>/.keel)")
+    mg.add_argument("--serve", action="store_true")
+    mg.add_argument("--port", type=int, default=7357)
+    mg.set_defaults(func=cmd_merges)
 
     w = sub.add_parser("watch", help="serve the map and update it every time you save a file")
     w.add_argument("repo", type=Path, nargs="?", default=Path("."))

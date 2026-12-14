@@ -24,6 +24,10 @@ const fs = require("node:fs");
       // Augment the small demo with a dense deployment and deterministic ownership.
       Object.defineProperty(window,"KEEL",{set(g) {
         g.servers=Array.from({length:40},(_,i)=>"billing-worker-"+i);
+        g.merges=[{sha:"a".repeat(40),base:"b".repeat(40),key:"0123456789abcdef",branch:"feature/receipts",into:"main",pr:5,title:"Show receipt totals",author:"Demo developer",date:"2026-01-01T00:00:00Z",files:3,added:40,removed:2},
+          {sha:"c".repeat(40),base:"d".repeat(40),key:"fedcba9876543210",branch:"feature/bulk-cancel",into:"main",pr:4,title:"Bulk cancel",author:"Demo developer",date:"2026-01-01T00:00:00Z",files:1,added:9,removed:1}];
+        g.reviews=[...(g.reviews||[]),{key:"fedcba9876543210",base:"d".repeat(10),head:"c".repeat(10),merge:{pr:4,branch:"feature/bulk-cancel",into:"main"},
+          risk:{level:"high",why:["a sign-in check was taken off 1 endpoint"],counts:{security:2,performance:1,reliability:0,untested:3}}}];
         for (const n of g.nodes) if (n.file) n.owners=[{name:"Demo developer",commits:2,last:"2026-01-01"}];
         Object.defineProperty(window,"KEEL",{value:g,writable:true});
       },configurable:true});
@@ -170,6 +174,13 @@ const fs = require("node:fs");
     assert(await page.locator("#list [data-fid]").count()<=all);
     await page.click("[data-igroup=feature]");
     await page.click("[data-igroup=rule]");
+    // PR map: recent merges; opened as a file, an unmapped merge shows the command that maps it
+    await page.click("[data-tab=impact]");
+    await page.waitForSelector(".mergeRow");
+    assert.match(await page.locator(".mergeRow").first().innerText(), /#5[\s\S]*feature\/receipts[\s\S]*Show receipt totals/);
+    assert.match(await page.locator(".mergeRow").nth(1).locator(".mr-risk").innerText(), /High risk[\s\S]*⛨ 2[\s\S]*⚡ 1[\s\S]*untested 3/);
+    await page.locator(".mergeRow").first().click();
+    assert.match(await page.locator(".mergeHelp pre").innerText(), /keel merges \. --branch main --last 1/);
     await page.evaluate(()=>keelGuide());
     await page.waitForSelector(".coach");
     await page.locator(".coach .cx").click();

@@ -120,7 +120,9 @@
     labels: "key", detail: nodes.length > 3000 || links.length > 15000 ? "key" : localStorage.getItem("keel.detail") || (LIBRARY ? "all" : "key"), isolate: false, issueGroup: localStorage.getItem("keel.issueGroup") || "rule", tab: G.diff ? "impact" : UI.defaultTab || "brief", explore: "api", dtab: "overview",
     q: "", author: null, catFilter: null, tour: null, focus: null, fitPending: false,
   };
-  const theme = () => VIEWS[state.view];
+  // Light theme: the same views, with a light grey for units that are not the point (no change, no issue…)
+  const LIGHT_VIEWS = Object.fromEntries(Object.entries(VIEWS).map(([k, v]) => [k, { ...v, dim: "#c5cfda" }]));
+  const theme = () => (document.body.classList.contains("theme") ? LIGHT_VIEWS : VIEWS)[state.view];
 
   // ================================================================ graph helpers
   const outOf = (id, kind) => out.get(id).filter((l) => !kind || l.kind === kind).map((l) => byId.get(idOf(l.target))).filter(Boolean);
@@ -713,11 +715,12 @@
     if(state.labels==="none"){names.replaceChildren();return}
     const used=[], placed=document.createDocumentFragment();
     // Nothing picked: a calm overview, a few of the busiest units per floor. Picking one brings its labels.
-    const overview=!state.sel&&!state.flow&&!state.focus&&state.labels!=="all";
+    const showChange=G.diff&&state.colorMode==="change";  // a comparison: name what changed first
+    const overview=!state.sel&&!state.flow&&!state.focus&&state.labels!=="all"&&!showChange;
     const cap=state.labels==="all"?60:overview?14:28, perFloorCap=overview?3:99, onFloor={}, gap=overview?44:33;
-    const priority=n=>n.id===state.focus?1e9:n.id===state.sel?1e8:((n.degree||0)+(n.k==="endpoint"?50:0));
+    const priority=n=>n.id===state.focus?1e9:n.id===state.sel?1e8:((showChange&&n.change?1e6:0)+(n.degree||0)+(n.k==="endpoint"?50:0));
     const candidates=graph.graphData().nodes.filter(n=>visible(n)&&inScope(n)&&Number.isFinite(n.x)
-      &&(state.labels==="all"||state.flow||["endpoint","page","table","external","job","missing_endpoint","handler","service","queue"].includes(n.k)));
+      &&(state.labels==="all"||state.flow||(showChange&&n.change)||["endpoint","page","table","external","job","missing_endpoint","handler","service","queue"].includes(n.k)));
     for(const n of candidates.sort((a,b)=>priority(b)-priority(a))){
       tmp.set(n.x,n.y,n.z||0).project(cam);
       const x=Math.round((1+tmp.x)*innerWidth/2), y=Math.round((1-tmp.y)*innerHeight/2)-35;
@@ -980,6 +983,149 @@
           ${fresh.length?`<small>Issues introduced · ${fresh.length}</small>${fresh.slice(0,4).map(f=>`<button class="ba-issue new" data-fid="${esc(f.id)}">${esc(f.title)}</button>`).join("")}`:""}</div></div>
       ${edited.length?`<small>Changed on both sides · ${edited.length}</small><div class="ba-edited">${list(edited,"edit")}</div>`:""}</section>`;
   }
+  // ---- Recent merges: which branch came in, and what it changed ----
+  const ago=(iso)=>{const s=(Date.now()-Date.parse(iso))/1000;if(!(s>=0))return "";
+    for(const [n,w] of [[31536e3,"year"],[2592e3,"month"],[604800,"week"],[86400,"day"],[3600,"hour"],[60,"minute"]])if(s>=n)return plural(Math.floor(s/n),w)+" ago";return "just now"};
+  const mergeName=(m)=>m.branch||m.title||m.subject||m.sha.slice(0,10);
+  function loadMerges(ref){
+    state.mergesRef=ref;state.liveMerges=null;renderList();
+    fetch("/__keel/merges?ref="+encodeURIComponent(ref),{cache:"no-store"}).then(r=>r.ok?r.json():[]).catch(()=>[])
+      .then(list=>{if(state.mergesRef===ref){state.liveMerges=list;renderList()}});
+  }
+  function mergeList(){
+    const live=!!state.refs, list=state.liveMerges??G.merges??[];
+    const into=state.mergesRef||list[0]?.into||(G.meta.branch!=="HEAD"?G.meta.branch:"")||"this branch";
+    const built=new Set((G.reviews||[]).map(p=>p.key)), pairOf=new Map((G.reviews||[]).map(p=>[p.key,p]));
+    const pick=live?`<label class="mergeRef">Merges into<select id="mergesRef">${[...new Set([into,...state.refs.branches])].map(b=>`<option ${b===into?"selected":""}>${esc(b)}</option>`).join("")}</select></label>`:"";
+    if(!list.length)return `<section class="merges">${pick||`<small>Recent merges</small>`}<div class="note">${state.liveMerges===null&&live?"Reading the history…":`No merges found on <b>${esc(into)}</b>. Merges show here once branches are merged into it.`}</div></section>`;
+    const rows=list.map((m,i)=>{
+      const has=built.has(m.key), busy=state.mergeBuilding===m.sha;
+      const action=has?"Open":live?(busy?"Mapping…":"Map it"):"How to open";
+      return `<button class="mergeRow ${has?"built":""} ${state.mergeHelp===m.sha?"on":""}" data-merge="${esc(m.sha)}" data-mkey="${esc(m.key)}" data-mi="${i}" ${busy?"disabled":""}>
+        <span class="mr-top">${m.pr?`<b class="mr-pr">#${m.pr}</b>`:""}<b class="mr-br">${esc(mergeName(m))}</b><em class="mr-act">${action}</em></span>
+        ${has&&pairOf.get(m.key)?.risk?`<span class="mr-risk">${riskChips(pairOf.get(m.key).risk)}</span>`:""}
+        ${m.title&&m.title!==mergeName(m)?`<span class="mr-title">${esc(m.title)}</span>`:""}
+        <span class="mr-meta">${esc(m.author)} · ${esc(ago(m.date))} · ${plural(m.files,"file")} <i class="plus">+${m.added}</i> <i class="minus">−${m.removed}</i></span></button>`
+        +(state.mergeHelp===m.sha?`<div class="mergeHelp">Run this in the repository, then reopen this map: Keel maps the branch just before and just after each merge.
+          <pre class="reviewCommand">keel merges . --branch ${esc(into==="this branch"?"HEAD":into)} --last ${i+1}</pre>
+          Or serve the map with <code>keel analyze . --serve</code> to map a merge with one click.</div>`:"");
+    }).join("");
+    return `<section class="merges">${pick||`<small>Recent merges into <b>${esc(into)}</b></small>`}
+      <div class="note">Pick a merge to see what that branch changed, and what the change reaches, in plain words and in 3D.</div>
+      ${state.mergeError?`<div class="callout red">${esc(state.mergeError)}</div>`:""}
+      ${state.mergeBuilding?`<div class="buildBar"><i></i></div><div class="note" id="buildStage">Mapping the branch before and after this merge…</div>`:""}
+      <div class="mergeRows">${rows}</div></section>`;
+  }
+  async function openMerge(el){
+    const sha=el.dataset.merge, key=el.dataset.mkey;
+    if((G.reviews||[]).some(p=>p.key===key))return void(location.href=ROOT+"reviews/"+key+"/index.html");
+    if(!state.refs){state.mergeHelp=state.mergeHelp===sha?null:sha;return renderList()}
+    state.mergeBuilding=sha;state.mergeError="";renderList();
+    const poll=setInterval(async()=>{try{const s=await (await fetch("/__keel/compare/status")).json();const el=$("#buildStage");
+      if(s.busy&&el)el.textContent=`${s.text[0].toUpperCase()+s.text.slice(1)}${s.done!=null&&s.total?` · ${s.done} of ${s.total}`:""} · ${Math.round(Date.now()/1000-s.started)}s`;}catch{}},700);
+    try{
+      const res=await fetch("/__keel/compare",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({merge:sha,into:state.mergesRef||(state.liveMerges??G.merges??[])[0]?.into||""})});
+      const pair=await res.json();
+      if(!res.ok)throw new Error(pair.error||"The comparison failed.");
+      if(/^[a-f0-9]{16}$/.test(pair.key))location.href=ROOT+"reviews/"+pair.key+"/index.html";
+    }catch(e){state.mergeError=e.message;state.mergeBuilding=null;renderList()}
+    finally{clearInterval(poll)}
+  }
+  // The comparison in plain words: what came in, what it changed, what that reaches, what to check.
+  function story(d,changed,affected,tests,related,introduced){
+    const m=d.merge;
+    const kindList=(arr)=>{const c={};for(const n of arr)c[n.k]=(c[n.k]||0)+1;
+      return Object.entries(c).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,n])=>plural(n,(KINDS[k]?.label||k).toLowerCase())).join(", ")};
+    const by=(ch)=>changed.filter(n=>n.change===ch).length;
+    const doors=[...new Set([...changed,...affected].filter(n=>n.k==="endpoint"||n.k==="page"))];
+    const sec=related.filter(f=>f.category==="security"), fresh=related.filter(f=>introduced.has(f.id));
+    const head=m?`<div class="st-head">${m.pr?`<span class="mr-pr">#${m.pr}</span>`:""}<b>${esc(mergeName(m))}</b>${m.into?`<span class="st-into">into ${esc(m.into)}</span>`:""}</div>
+        ${m.title&&m.title!==mergeName(m)?`<div class="st-title">${esc(m.title)}</div>`:""}
+        <div class="st-meta">${esc(m.author||"")}${m.date?` · merged ${esc(ago(m.date))}`:""} · ${plural(m.files||0,"file")} <i class="plus">+${m.added||0}</i> <i class="minus">−${m.removed||0}</i></div>`
+      :`<div class="st-head"><b>${esc(d.base)}</b><span class="st-into">→ ${esc(d.head||"working tree")}</span></div>`;
+    const lines=!changed.length?`<p><span class="st-n">1</span><span>No mapped code changed: the edits are in files Keel does not map (docs, config or assets). Nothing to rerun.</span></p>`:[
+      changed.length?`<p><span class="st-n">1</span><span>${m?"This merge":"This change"} touched <b>${plural(changed.length,"part")} of the code</b>: ${kindList(changed)}.
+        ${[by("added")&&`${by("added")} new`,by("modified")&&`${by("modified")} edited`,by("removed")&&`${by("removed")} removed`].filter(Boolean).join(", ")}.</span></p>`
+        :`<p><span class="st-n">1</span><span>No mapped code changed: the edits are in files Keel does not map (docs, config or assets).</span></p>`,
+      `<p><span class="st-n">2</span><span>${affected.length?`It reaches <b>${plural(affected.length,"more part")}</b> that use the changed code (${kindList(affected)}). These can behave differently even though nobody edited them.`
+        :changed.length?"Nothing else in the code calls the changed parts, so the effect stays inside them.":"Nothing else is affected."}</span></p>`,
+      doors.length?`<p><span class="st-n">3</span><span>Screens and API requests that go through it: ${doors.slice(0,5).map(n=>`<button class="linkish" data-id="${esc(n.id)}">${esc(shortName(n))}</button>`).join(", ")}${doors.length>5?` and ${doors.length-5} more`:""}.</span></p>`:"",
+      `<p class="${tests.length?"":"warn"}"><span class="st-n">${doors.length?4:3}</span><span>${tests.length?`<b>${plural(tests.length,"test")}</b> go through this code: rerun them before shipping.`:"<b>No test</b> goes through this code: check it by hand, or add a test."}</span></p>`,
+      `<p class="${fresh.length||sec.length?"warn":""}"><span class="st-n">${doors.length?5:4}</span><span>${fresh.length?`<b>${plural(fresh.length,"new issue")}</b> came in with it`:"No new issues came in with it"}${sec.length?`; <b>${plural(sec.length,"security issue")}</b> sit in the code it touches`:""}.</span></p>`,
+    ].join("");
+    return `<section class="story">${head}<div class="st-lines">${lines}</div>
+      ${changed.length?`<button class="btn primary st-3d" data-pronly>${state.prOnly?"Show the full map again":"See it in 3D: only this change"}</button>`:""}</section>`;
+  }
+  // The impact report: one card per area (security, speed, reliability, API, data, tests, code quality)
+  const RISK={high:"High risk",medium:"Medium risk",low:"Low risk"};
+  function riskChips(r){
+    if(!r)return "";
+    const c=r.counts||{};
+    return `<span class="riskChip r-${r.level}">${RISK[r.level]}</span>`
+      +(c.security?`<span class="miniChip bad" title="security">⛨ ${c.security}</span>`:"")
+      +(c.performance?`<span class="miniChip warn" title="slower requests or performance issues">⚡ ${c.performance}</span>`:"")
+      +(c.reliability?`<span class="miniChip warn" title="reliability">⚠ ${c.reliability}</span>`:"")
+      +(c.untested?`<span class="miniChip" title="changed parts without a test">untested ${c.untested}</span>`:"");
+  }
+  function impactReport(d){
+    const im=d.impact;
+    if(!im)return "";
+    const node=id=>byId.get(id), name=id=>{const n=node(id);return n?shortName(n):id.split(/[:#.]/).pop()};
+    const link=id=>node(id)?`<button class="linkish" data-id="${esc(id)}">${esc(name(id))}</button>`:`<code>${esc(name(id))}</code>`;
+    const links=(ids,max=8)=>ids.slice(0,max).map(link).join(", ")+(ids.length>max?` and ${ids.length-max} more`:"");
+    const issue=f=>`<button class="reviewFinding" data-fid="${esc(f.id)}"><small>${esc(f.severity)}${f.node&&node(f.node)?` · ${esc(name(f.node))}`:""}</small>${esc(f.title).replace(/`([^`]+)`/g,"<code>$1</code>")}</button>`;
+    const fixedLine=arr=>arr?.length?`<p class="im-good">${plural(arr.length,"issue")} fixed: ${arr.slice(0,3).map(f=>esc(f.title)).join("; ")}${arr.length>3?"…":""}</p>`:"";
+    const card=(key,icon,title,tone,headline,body)=>`<details class="imCard ${tone}" data-im="${key}" ${state.openImpact?.[key]?"open":""}>
+      <summary><span class="im-dot"></span><span class="im-ic">${icon}</span><b>${title}</b><span class="im-sum">${headline}</span></summary><div class="im-body">${body||'<p class="muted">Nothing to report.</p>'}</div></details>`;
+    const s=im.security, p=im.performance, r=im.reliability, a=im.api, da=im.data, t=im.tests, q=im.quality;
+    const secHigh=s.new.filter(f=>f.severity==="high").length;
+    const cards=[
+      card("security","⛨","Security",s.authRemoved.length||secHigh?"bad":s.new.length?"warn":"ok",
+        s.authRemoved.length?`Sign-in check removed from ${plural(s.authRemoved.length,"endpoint")}`:s.new.length?`${plural(s.new.length,"new security issue")}`:"No new security issues",
+        (s.authRemoved.length?`<p class="im-bad">Anyone may now reach these without the check that was there before:</p><ul>${s.authRemoved.map(x=>`<li>${link(x.id)} lost <code>${x.removed.map(esc).join("</code>, <code>")}</code></li>`).join("")}</ul>`:"")
+        +(s.new.length?`<p>Came in with this change:</p>${s.new.map(issue).join("")}`:"")
+        +(s.newEndpoints.length?`<p>New endpoints: check each one needs sign-in and checks its input: ${links(s.newEndpoints)}</p>`:"")
+        +(s.newServices.length?`<p>Now sends data to: <b>${s.newServices.map(esc).join(", ")}</b>. Check what is sent and that keys are not in the code.</p>`:"")
+        +(s.existing.length?`<p>Already there, in code this change touches:</p>${s.existing.map(issue).join("")}`:"")+fixedLine(s.fixed)),
+      card("performance","⚡","Performance",p.slower.length||p.new.length?"warn":"ok",
+        p.slower.length?`${plural(p.slower.length,"request")} do${p.slower.length===1?"es":""} more work`:p.new.length?plural(p.new.length,"new performance issue"):p.reached?`No request got heavier (${plural(p.reached,"request")} checked)`:"No request runs this code",
+        (p.slower.length?`<p>Database calls and outside services each request reaches, before → after:</p><ul>${p.slower.map(x=>`<li>${link(x.id)}${x.new?' <span class="chg added">new</span>':""}: ${x.db[0]!==x.db[1]?`database ${x.new?"":x.db[0]+" → "}<b>${x.db[1]}</b>`:""}${x.kv[0]!==x.kv[1]?` · cache ${x.new?"":x.kv[0]+" → "}<b>${x.kv[1]}</b>`:""}${x.ext.length?` · now waits on <b>${x.ext.map(esc).join(", ")}</b>`:""}</li>`).join("")}</ul>`:"")
+        +(p.new.length?`<p>Came in with this change:</p>${p.new.map(issue).join("")}`:"")
+        +(p.existing.length?`<p>Already there, in code this change touches:</p>${p.existing.map(issue).join("")}`:"")+fixedLine(p.fixed)
+        +(p.reached?`<p class="muted">Counted from the code, not measured: open a request and use <b>Load</b> to see what it can handle.</p>`:"")),
+      card("reliability","⚠","Reliability",r.missing.length?"bad":r.new.length?"warn":"ok",
+        r.missing.length?`Calls ${plural(r.missing.length,"API address")} the server does not have`:r.new.length?plural(r.new.length,"new reliability issue"):"No new failure points found",
+        (r.missing.length?`<p class="im-bad">The app calls these, but no server route answers them: they will fail.</p><p>${links(r.missing)}</p>`:"")
+        +(r.new.length?r.new.map(issue).join(""):"")+fixedLine(r.fixed)),
+      card("api","⇄","API and screens",a.removed.length?"warn":"neutral",
+        a.added.length||a.modified.length||a.removed.length||a.screens.length?[a.added.length&&`${a.added.length} new`,a.modified.length&&`${a.modified.length} changed`,a.removed.length&&`${a.removed.length} removed`].filter(Boolean).join(", ")+(a.added.length||a.modified.length||a.removed.length?" endpoints":"")+(a.screens.length?`${a.added.length||a.modified.length||a.removed.length?" · ":""}${plural(a.screens.length,"screen")} affected`:""):"No endpoint or screen affected",
+        (a.added.length?`<p>New: ${links(a.added)}</p>`:"")+(a.modified.length?`<p>Changed: ${links(a.modified)}</p>`:"")
+        +(a.removed.length?`<p class="im-bad">Removed: ${links(a.removed)}. Apps or other services that still call them will get errors.</p>`:"")
+        +(a.screens.length?`<p>Screens that run this code: ${links(a.screens)}</p>`:"")),
+      card("data","▤","Data",da.tables.removed.length||da.tables.modified.length?"warn":"neutral",
+        da.tables.added.length||da.tables.modified.length||da.tables.removed.length?`Table shape changed: ${[...da.tables.added,...da.tables.modified,...da.tables.removed].slice(0,3).map(esc).join(", ")}`:da.writes.length?`Writes to ${da.writes.slice(0,3).map(esc).join(", ")}${da.writes.length>3?"…":""}`:da.reads.length?`Reads ${da.reads.slice(0,3).map(esc).join(", ")}`:"No database table touched",
+        (da.tables.added.length?`<p>New tables: <b>${da.tables.added.map(esc).join(", ")}</b></p>`:"")
+        +(da.tables.modified.length?`<p class="im-bad">Changed tables: <b>${da.tables.modified.map(esc).join(", ")}</b>. Check the migration runs before the new code.</p>`:"")
+        +(da.tables.removed.length?`<p class="im-bad">Removed tables: <b>${da.tables.removed.map(esc).join(", ")}</b>. Data in them is lost unless it was moved.</p>`:"")
+        +(da.writes.length?`<p>The changed code writes to: <b>${da.writes.map(esc).join(", ")}</b></p>`:"")
+        +(da.reads.length?`<p>${da.writes.length?"…and reads":"The changed code reads"}: <b>${da.reads.map(esc).join(", ")}</b></p>`:"")),
+      card("tests","✓","Tests",!t.code?"neutral":t.untestedCount/t.code>0.5?"warn":t.untestedCount?"neutral":"ok",
+        !t.code?"No code to test":t.untestedCount?`${t.untestedCount} of ${plural(t.code,"changed part")} have no test`:`Every changed part has a test`,
+        (t.rerun?`<p><b>${plural(t.rerun,"test")}</b> go through this change: rerun them.</p>`:"")
+        +(t.untested.length?`<p>No test runs these yet:</p><p>${links(t.untested,12)}</p>`:"")),
+      card("quality","✎","Code quality",q.new.length?"neutral":"ok",
+        q.new.length?plural(q.new.length,"new readability issue"):"No new readability issues",
+        (q.new.length?q.new.map(issue).join(""):"")+fixedLine(q.fixed)),
+    ].join("");
+    const rk=im.risk;
+    return `<section class="impact"><div class="im-risk r-${rk.level}"><b>${RISK[rk.level]}</b><span>${rk.why.length?esc(rk.why.join(" · ")):"Nothing worrying found in security, speed, reliability, data or tests."}</span></div>
+      <div class="grp">Impact</div>${cards}<p class="note im-note">Static checks of the code, not a test run: they point at what to review.</p></section>`;
+  }
+  function changeByFloor(changed){
+    const floors={};for(const n of changed)(floors[n.layer]??=[]).push(n);
+    return Object.keys(floors).sort((a,b)=>a-b).map(l=>`<div class="grp" style="color:${floorColor(+l)}">${+l+1} · ${esc(LAYERS[l]?.name||"")} <span class="tag">${floors[l].length}</span></div>`
+      +floors[l].map(n=>row(n)).join("")).join("");
+  }
   function reviewPanel(){
     loadRefs();
     const d=G.diff, pairs=G.reviews||[];
@@ -987,15 +1133,17 @@
     const heads=pairs.filter(p=>p.base===base);
     const options=(items,value)=>[...new Set(items)].map(name=>
       `<option ${name===value?"selected":""}>${esc(name)}</option>`).join("");
-    const picker=livePicker()+(pairs.length?`<section class="reviewPicker">${state.refs?"<small>Comparisons already built</small>":""}
-      <label>Base<select id="reviewBase">${options(pairs.map(p=>p.base),base)}</select></label>
-      <label>Compare<select id="reviewHead">${options(heads.map(p=>p.head),d?.head)}</select></label>
-      <button class="btn ${state.refs?"quiet":""}" data-review>Open comparison</button>
-      ${d?.key?'<a href="../../index.html">Return to full map</a>':""}</section>`:d?.key?'<a class="reviewBack" href="../../index.html">Return to full map</a>':"");
-    if(!d)return picker+(state.refs?"":`<div class="note">${pairs.length?
-      "Choose two saved Git revisions to see changes, affected features and findings. These comparisons use local snapshots.":
-      "No comparison loaded. Serve the map with <code>keel analyze . --serve</code> to pick two branches here, or build comparisons in a terminal:"}</div>`+
-      (pairs.length?"":'<pre class="reviewCommand">keel analyze . --serve\nkeel branches . --base main --head feature-a --head feature-b</pre>'));
+    const branchPairs=pairs.filter(p=>!p.merge), bp=branchPairs.filter(p=>p.base===base);
+    const saved=branchPairs.length?`<section class="reviewPicker">${state.refs?"<small>Comparisons already built</small>":""}
+      <label>Before<select id="reviewBase">${options(branchPairs.map(p=>p.base),base)}</select></label>
+      <label>After<select id="reviewHead">${options(bp.map(p=>p.head),d?.head)}</select></label>
+      <button class="btn ${state.refs?"quiet":""}" data-review>Open comparison</button></section>`:"";
+    const two=livePicker()+saved+(state.refs||branchPairs.length?"":`<div class="note">Serve the map with <code>keel analyze . --serve</code> to compare any two branches here, or build comparisons in a terminal:</div>
+      <pre class="reviewCommand">keel branches . --base main --head feature-a</pre>`);
+    const back=d?.key?'<a class="reviewBack" href="../../index.html">← All merges and branches</a>':"";
+    const picker=d?back:mergeList()+`<details class="compareTwo" ${state.openTwo?"open":""}><summary>Compare any two branches</summary>${two}</details>`;
+    void heads;
+    if(!d)return picker;
     const changed=d.changed.map(id=>byId.get(id)).filter(Boolean);
     const affected=d.impacted.map(id=>byId.get(id)).filter(Boolean);
     const touched=new Set([...d.changed,...d.impacted]);
@@ -1008,17 +1156,18 @@
     const content=["issues","new","security"].includes(key)?filters[key].map(f=>
       `<button class="reviewFinding" data-fid="${esc(f.id)}"><small>${esc(f.category)} · ${esc(f.severity)}${introduced.has(f.id)?" · new":""}</small>${esc(f.title)}</button>`).join(""):filters[key].map(n=>row(n)).join("");
     const securityReported=findings.some(f=>f.category==="security");
-    return picker+`<section class="reviewSummary"><small>Git comparison · snapshot diff</small>
-      <strong>${esc(d.base)} → ${esc(d.head||"working tree")}</strong>
-      ${d.before?`<code>${esc(d.before)} → ${esc(d.after)}</code>`:""}
-      <button class="btn" data-pronly>${state.prOnly?"Show full map":"View changes in 3D"}</button>
-      <div class="reviewFilters">${Object.entries(labels).map(([k,label])=>`<button data-review-filter="${k}" aria-pressed="${k===key}">${label}<b>${k==="security"&&!securityReported?"—":filters[k].length}</b></button>`).join("")}</div>
-      </section>`+beforeAfter(d)+`<div class="grp">${labels[key]}</div>`+(content||`<div class="note">${key==="security"&&!securityReported?"No security results supplied. Security status is unknown.":"No matching entries in this comparison."}</div>`);
+    const hints={changed:"code edited in this change",affected:"code that uses the edited code",tests:"tests that go through it",issues:"issues in the code it touches",new:"issues that came in with it",security:"security issues in the code it touches"};
+    return picker+story(d,changed,affected,tests,related,introduced)+impactReport(d)
+      +(key==="changed"&&!state.reviewFilter?`<div class="grp">What changed, floor by floor</div>${changeByFloor(changed)||'<div class="note">No mapped code changed.</div>'}`:"")
+      +`<section class="reviewSummary"><small>Lists</small>
+      <div class="reviewFilters">${Object.entries(labels).map(([k,label])=>`<button data-review-filter="${k}" aria-pressed="${k===key&&!!state.reviewFilter}" title="${hints[k]}">${label}<small>${hints[k]}</small><b>${k==="security"&&!securityReported?"—":filters[k].length}</b></button>`).join("")}</div>
+      </section>`+beforeAfter(d)+(state.reviewFilter?`<div class="grp">${labels[key]}</div>`+(content||`<div class="note">${key==="security"&&!securityReported?"No security results supplied. Security status is unknown.":"No matching entries in this comparison."}</div>`):"");
   }
   $("#list").addEventListener("change",e=>{
     if(e.target.id==="reviewBase"){state.baseChoice=e.target.value;renderList()}
     if(e.target.id==="liveBase")state.liveBase=e.target.value;
     if(e.target.id==="liveHead")state.liveHead=e.target.value;
+    if(e.target.id==="mergesRef")loadMerges(e.target.value);
   });
   function renderList() {
     if(state.tab==="routes" && window.routeList) return window.routeList();
@@ -1249,14 +1398,17 @@
   }
   $("#list").onclick = (e) => {
     if(e.target.closest("[data-build]"))return buildComparison();
+    const mr=e.target.closest("[data-merge]");if(mr)return openMerge(mr);
+    if(e.target.closest(".compareTwo>summary"))state.openTwo=!e.target.closest(".compareTwo").open;
+    { const im=e.target.closest(".imCard>summary"); if(im){const k=im.parentElement.dataset.im;(state.openImpact||={})[k]=!im.parentElement.open} }
     if(e.target.closest("[data-swap]")){[state.liveBase,state.liveHead]=[$("#liveHead").value,$("#liveBase").value];renderList();return}
     if(e.target.closest("[data-review]")){
-      const pair=G.reviews.find(p=>p.base===$("#reviewBase").value&&p.head===$("#reviewHead").value);
+      const pair=G.reviews.find(p=>!p.merge&&p.base===$("#reviewBase").value&&p.head===$("#reviewHead").value);
       if(pair&&/^[a-f0-9]{16}$/.test(pair.key))location.href=(G.diff?.key?"../../":"")+"reviews/"+pair.key+"/index.html";
       return;
     }
     const filter=e.target.closest("[data-review-filter]");
-    if(filter){state.reviewFilter=filter.dataset.reviewFilter;renderList();return}
+    if(filter){state.reviewFilter=state.reviewFilter===filter.dataset.reviewFilter?null:filter.dataset.reviewFilter;renderList();return}
     const ex = e.target.closest("[data-explore]");
     if (ex) { state.explore = ex.dataset.explore; renderList(); return; }
     const tfl = e.target.closest("[data-tfilter]");
@@ -2262,6 +2414,7 @@
     return u.toString();
   }
   const linkTab = LINK.get("tab");
+  renderTabs();  // the tab bar first, so a shared link's tab can be found in it
   if (linkTab && document.querySelector(`#tabs [data-tab="${CSS.escape(linkTab)}"]`)) goTab(linkTab);
   renderTabs(); renderList(); syncControls();
   window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, repaint, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample, link: shareLink };
