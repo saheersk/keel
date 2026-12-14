@@ -889,6 +889,19 @@ export function frameworks({
     if (target) {
       if (byId.has(target)) byId.get(target).kind = "handler";
       link(id, target, "handles", stmt);
+    } else if (stmt.expression && ts.isCallExpression(stmt.expression)) {
+      // export default defaultResponder(handler) / withAuth(handler) / createNextApiHandler(router)
+      const names = [];
+      (function args(call) {
+        for (const a of call.arguments) { if (ts.isIdentifier(a)) names.push(a.text); else if (ts.isCallExpression(a)) args(a); }
+        if (ts.isCallExpression(call.expression)) args(call.expression);
+      })(stmt.expression);
+      for (const name of names) {
+        const local = p.decls.get(name), found = local ?? resolve(p, name);
+        if (!found || !byId.has(found)) continue;
+        if (local && ["function", "hook"].includes(byId.get(local).kind)) byId.get(local).kind = "handler";
+        link(id, found, "handles", stmt);
+      }
     }
   }
   // Next.js App Router. Route groups do not appear in the URL.
