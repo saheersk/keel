@@ -1,0 +1,14 @@
+kind: Deployment
+apiVersion: apps/v1
+metadata: {name: checkout}
+spec:
+  replicas: 3
+  template:
+    metadata:
+      labels: {app: checkout}
+---
+kind: Service
+apiVersion: v1
+metadata: {name: store}
+spec:
+  selector: {app: checkout}

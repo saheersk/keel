@@ -475,6 +475,7 @@ const keelSearchKey = keelAppleKeys ? '⌘ K' : 'Ctrl + K';
     const actions=el('div',null,'quickActions');
     actions.append(btn('Layout & shortcuts',()=>window.keelLayout(modal,open)),btn('Business view',()=>{modal.close();$('#business').click()}));
     actions.append(btn('Compare features',()=>compare(id)),btn('Quick guide',()=>{modal.close();guide()}));
+    if(data.architecture)actions.append(btn('Architecture',()=>{modal.close();window.keelArchitecture()}));
     if(id)actions.append(btn('Save this view',()=>save(id),'accent'));
     modal.append(actions,el('h3','Saved views'));
     const items=read();
@@ -616,7 +617,7 @@ const keelSearchKey = keelAppleKeys ? '⌘ K' : 'Ctrl + K';
   }
   function closeCoach(){clearInterval(coachTimer);coach?.remove();coach=null;localStorage.setItem('keel.introSeen','1')}
   window.keelGuide=guide;
-  if(!localStorage.getItem('keel.introSeen')&&!location.hash&&!data.diff&&data.nodes.some(n=>n.kind==='endpoint'))setTimeout(guide,900);
+  if(!new URLSearchParams(location.search).has('architecture')&&!localStorage.getItem('keel.introSeen')&&!location.hash&&!data.diff&&data.nodes.some(n=>n.kind==='endpoint'))setTimeout(guide,900);
 })();
 
 // Navigation, layout history and presentation tools. Nothing leaves the browser.
