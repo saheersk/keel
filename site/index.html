@@ -141,12 +141,23 @@
 
   <div class="hero">
     <div>
-      <div class="eyebrow">● &nbsp; Open source &nbsp; · &nbsp; Local first &nbsp; / &nbsp; <a href="https://github.com/saheersk/keel/releases/tag/v2.6.0" style="color:inherit">v2.6.0</a></div>
+      <div class="eyebrow">● Open source · Local first · <a href="https://github.com/saheersk/keel/releases/tag/v2.10.0" style="color:inherit">v2.10.0</a></div>
       <h1>Know what changes<em>before you merge.</em></h1>
-      <p class="lead">Trace requests from screen to database. See affected features, find gaps in your tests and replay failures in one local workspace.</p>
+      <p class="lead">Trace a customer journey from screen to database. Review changes to APIs, tables and message queues before they reach production.</p>
       <div class="cta"><a class="btn solid" href="demo/">Explore live demo ↗</a><a class="btn" href="#start">Map my code</a></div>
     </div>
-    <a class="previewShot" href="demo/"><img src="media/workspace.jpg" alt="Keel workspace showing how checkout reaches orders and inventory"></a></div>
+    <div class="showcase">
+      <div class="previewTabs" role="group" aria-label="Choose a live example">
+        <button aria-pressed="true" data-example="journey">Journeys</button>
+        <button aria-pressed="false" data-example="schema">Schema</button>
+        <button aria-pressed="false" data-example="portfolio">Portfolio</button>
+      </div>
+      <a class="previewShot" href="demo/?architecture#Business">
+        <img src="media/journey.jpg" width="1440" height="850" alt="Checkout, its tests and the tables it may update">
+        <span aria-live="polite">Explore checkout ↗</span>
+      </a>
+    </div>
+  </div>
   <div class="stage" id="demo">
       <div class="floors">
         <div class="fl hud"><i>1</i>Screens</div>
@@ -282,10 +293,10 @@
   <section id="why">
     <div class="sh"><i>03</i><h2>Why teams use it</h2></div>
     <div class="briefs">
-      <div class="brief"><h4>Onboard in an hour</h4><p>A new engineer reads the brief and walks three flows, instead of a week of searching.</p></div>
+      <div class="brief"><h4>Orient a new teammate</h4><p>Start with the project brief, then follow a request through the code that handles it.</p></div>
       <div class="brief"><h4>Review with context</h4><p>Every PR gets a short report: blast radius, risky changes, tests to run.</p></div>
       <div class="brief warn"><h4>Test what matters</h4><p>Endpoints that change money and data first, not whatever is easiest to test.</p></div>
-      <div class="brief warn"><h4>Plan before it breaks</h4><p>Your first bottleneck, and the cheapest fix, before your users find it.</p></div>
+      <div class="brief warn"><h4>Plan before it breaks</h4><p>Simulate a traffic spike and compare possible fixes against your model assumptions.</p></div>
       <div class="brief"><h4>Check what your AI changed</h4><p>See exactly what an agent's edit touches, floor by floor.</p></div>
       <div class="brief"><h4>Private by design</h4><p>Runs on your machine. A small <code>keel.json</code> corrects the map, never the code.</p></div>
     </div>
@@ -307,11 +318,13 @@
 
   <section id="start">
     <div class="sh"><i>04</i><h2>Get started</h2></div>
-    <p class="sub">Two minutes. Needs Python 3.10+, Node 18+ and git.</p>
+    <p class="sub">Install with Python 3.10+ and pipx. The release wheel includes the viewer and installs Node. Git enables comparisons.</p>
 <pre class="code hud">brew install pipx && pipx ensurepath                  <i># once; or python3 -m pip install --user pipx</i>
-pipx install https://github.com/saheersk/keel/releases/download/v2.6.0/keel_code_map-2.6.0-py3-none-any.whl
+pipx install https://github.com/saheersk/keel/releases/download/v2.10.0/keel_code_map-2.10.0-py3-none-any.whl
 
 keel analyze /path/to/your/repo --serve        <i># open the map in your browser</i>
+pipx inject keel-code-map 'sqlglot&gt;=27,&lt;30' 'graphql-core&gt;=3.2,&lt;3.3' 'python-hcl2&gt;=7,&lt;8'  <i># optional architecture tools</i>
+keel analyze /path/to/your/repo --architecture --serve
 keel watch /path/to/your/repo                  <i># live map that updates on every save</i>
 keel analyze /path/to/your/repo --base main    <i># what your branch changes</i>
 keel status                                    <i># terminal view, run inside your repo</i>
@@ -324,6 +337,22 @@ keel install-skill /path/to/your/repo --agent both --hook   <i># Codex + Claude 
 </div>
 
 <script>
+  const examples={
+    journey:['demo/?architecture#Business','Checkout, its tests and the tables it may update','Explore checkout'],
+    schema:['demo/?architecture#Schema','Table relationships and the code that reads and writes them','Explore the shop schema'],
+    portfolio:['topology/?architecture#Portfolio','Schema and messaging findings across two example repositories','Review two repositories']
+  };
+  const preview=document.querySelector('.previewShot');
+  const switches=document.querySelectorAll('[data-example]');
+  for(const button of switches)button.onclick=()=>{
+    const key=button.dataset.example;
+    const [url,alt,label]=examples[key];
+    for(const option of switches)option.setAttribute('aria-pressed',String(option===button));
+    preview.href=url;
+    preview.querySelector('img').alt=alt;
+    preview.querySelector('img').src='media/'+key+'.jpg';
+    preview.querySelector('span').textContent=label+' ↗';
+  };
   const video=document.querySelector("video");
   if (!matchMedia("(prefers-reduced-motion: reduce)").matches && !navigator.connection?.saveData) {
     let resume = true;

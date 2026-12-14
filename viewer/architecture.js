@@ -72,7 +72,7 @@
   let current,tab,page,scope='',filter='All';
   const back=control('Back','back',()=>{
     const s=trail.pop();
-    if(s)show(s.tab,s.node,false,s.scope,s.q);
+    if(s){show(s.tab,s.node,false,s.scope,s.q);mode(s.page)}
   },true);
   project.append(make('i'),make('strong','Keel'),make('span',g.meta.name));
   project.append(make('small','Community'));
@@ -207,7 +207,7 @@
     if(page!=='Architecture')mode('Architecture');
   }
   function show(key,node=lists[key][0],remember=true,repo='',q=''){
-    if(remember&&tab&&(tab!==key||node!==current))trail.push({tab,node:current,scope,q:search.value});
+    if(remember&&tab&&(page!=='Architecture'||tab!==key||node!==current))trail.push({tab,node:current,scope,q:search.value,page});
     if(key!==tab){list.scrollTop=0;side.scrollTop=0}
     scope=repo;search.value=q;
     current=node;tab=key;back.disabled=!trail.length;
@@ -316,6 +316,9 @@
       if(!fields.length&&!node.unit&&key!=='Organization')focus.append(make('p',node.kind));
       const visible=edges.filter(groups.find(([k])=>k===filter)?.[1]||(()=>true));
       const lanes=[];
+      const points=new Map(), anchors=new Map();
+      for(const col of focus.querySelectorAll('.archFields:not(.archKeys) div:not(.removed)'))anchors.set(col.firstChild.textContent,col);
+      diagram.classList.toggle('solo',visible.length===0);
       for(const incoming of [true,false]){
         if(!incoming)diagram.append(focus);
         const lane=make('section',null,'archLane');
@@ -328,7 +331,27 @@
         }
         const cap=make('h3',incoming?'Incoming':'Outgoing');
         cap.append(make('span',grouped.size));lane.append(cap);
-        if(!grouped.size)lane.append(make('small',edges.length?'No links in this direction':'No relationships mapped','archEmpty'));
+        if(!grouped.size){
+          lane.append(make('small',edges.length?'No links in this direction':'No relationships mapped','archEmpty'));
+          if(!incoming&&key==='Schema'){
+            const related=(data.journeys||[]).filter(w=>w.tables?.some(id=>tableFor(id)===node));
+            const info=make('div',null,'archUsage');
+            info.append(make('h3','Table usage'));
+            for(const kind of ['Reads','Writes']){
+              const calls=edges.filter(e=>e.kind===kind);
+              if(!calls.length)continue;
+              const line=button(null,()=>{filter=kind;render()});
+              line.setAttribute('aria-pressed',String(filter===kind));
+              line.append(make('span',kind==='Reads'?'Read references':'Write references'),make('strong',calls.length),icon('next'));
+              info.append(line);
+            }
+            if(related.length)info.append(make('p','Possible writes from watched journeys'));
+            for(const w of related){
+              info.append(control(w.name,'Business',()=>{activeJourney=data.journeys.indexOf(w);mode('Business')}));
+            }
+            if(info.children.length>1)lane.append(info);
+          }
+        }
         let limit=4;
         // the open section's own relationships first, so Locks leads with lock links
         const own=batch=>batch.some(x=>(kinds[key]||[]).includes(x.kind))?0:1;
@@ -338,6 +361,12 @@
             const e=batch[0],n=other(e);
             const wrap=make('div',null,'archLink');
             const card=button(null,()=>go(n));
+            const fk=batch.find(e=>e.kind==='Foreign key');
+            if(fk){
+              const parts=fk.detail.split(' · ')[0].split(' → ');
+              const anchor=anchors.get(parts[incoming?1:0]);
+              if(anchor)points.set(wrap,anchor);
+            }
             const label=make('strong',n.name);
             const types=[...new Set(batch.map(x=>x.kind))].join(' · ');
             const kinds=make('small',types);
@@ -369,15 +398,20 @@
         svg.setAttribute('aria-hidden','true');
         diagram.prepend(svg);
         lanes.forEach((lane,i)=>{
-          const x=focus.offsetLeft+(i?focus.offsetWidth:0), y=focus.offsetTop+27;
+          const x=focus.offsetLeft+(i?focus.offsetWidth:0);
           for(const el of lane.querySelectorAll('.archLink')){
+            const anchor=points.get(el);
+            const y=anchor?anchor.getBoundingClientRect().top+anchor.offsetHeight/2-diagram.getBoundingClientRect().top:focus.offsetTop+27;
             const end=lane.offsetLeft+(i?0:lane.offsetWidth),v=el.offsetTop+30;
             const mid=(x+end)/2;
             const path=document.createElementNS(svg.namespaceURI,'path');
             path.setAttribute('d','M'+x+' '+y+' C'+mid+' '+y+' '+mid+' '+v+' '+end+' '+v);
             path.setAttribute('class',i?'out':'in');svg.append(path);
-            el.onmouseenter=el.onfocusin=()=>path.classList.add('active');
-            el.onmouseleave=el.onfocusout=()=>path.classList.remove('active');
+            const pin=document.createElementNS(svg.namespaceURI,'circle');
+            pin.setAttribute('cx',x);pin.setAttribute('cy',y);pin.setAttribute('r','3');svg.append(pin);
+            const highlight=on=>{path.classList.toggle('active',on);anchor?.classList.toggle('connected',on)};
+            el.onmouseenter=el.onfocusin=()=>highlight(true);
+            el.onmouseleave=el.onfocusout=()=>highlight(false);
           }
         });
       }
@@ -387,6 +421,80 @@
     content.append(strip,diagram);render();
   }
   let observer=new ResizeObserver(()=>{});
+  // Match an application table only within its own repository. Never guess between schemas.
+  const tableKey=(repo,name)=>JSON.stringify([repo||g.meta.name,name]);
+  const tables=new Map();
+  for(const table of lists.Schema.filter(t=>t.declared&&!t.dropped)){
+    const key=tableKey(table.repo,table.name);
+    tables.set(key,tables.has(key)?null:table);
+  }
+  function tableFor(id){
+    const unit=units.get(id);
+    return unit&&tables.get(tableKey(unit.repo,unit.name));
+  }
+  let activeJourney=0;
+  function journeyList(group,watched,observed){
+    const view=make('div',null,'journeyLayout');
+    const choices=make('div',null,'journeyChoices'),panel=make('article');
+    view.append(choices,panel);
+    group.append(view);
+    function inspect(index){
+      activeJourney=index;
+      const item=watched[index],ep=units.get(item.id),rt=observed.get(item.id);
+      for(const [i,b] of [...choices.children].entries())b.setAttribute('aria-pressed',String(i===index));
+      panel.replaceChildren(make('h3',item.name),make('code',ep?.name||item.endpoint));
+      if(!ep){
+        panel.append(make('p',item.matches?'More than one endpoint matches. Set repo or use an exact route ID in keel.json.':'No route matched. Check the HTTP method and path in keel.json.'));
+        return;
+      }
+      const metrics=make('div',null,'journeyFacts');
+      for(const [label,value] of [['Linked tests',ep.tests??'Unknown'],['Potential writes',item.tables.length],['Request errors',rt?rt.failed+' / '+rt.count:'No sample']]){
+        const stat=make('div');stat.append(make('small',label),make('strong',value));metrics.append(stat);
+      }
+      panel.append(metrics);
+      const targets=make('div',null,'journeyTargets');
+      for(const id of item.tables){
+        const n=tableFor(id);
+        const chip=control(units.get(id)?.name||id,'table',()=>n?go(n):openUnit(id));
+        chip.title=n?'Inspect table relationships':'Inspect mapped code';
+        chip.disabled=!units.has(id);targets.append(chip);
+      }
+      panel.append(make('small',item.tables.length?'Potential writes along mapped calls and jobs':'No writes identified along mapped calls'),targets);
+      const evidence=Object.entries(item.paths||{});
+      if(evidence.length){
+        const proof=make('details',null,'journeyProof');
+        proof.append(make('summary','Why these tables?'),make('p','One shortest path per table, inferred from code. Select a step to inspect it.'));
+        for(const [,path] of evidence){
+          const line=make('div');
+          for(const [i,id] of path.entries()){
+            const n=units.get(id);
+            if(i)line.append(icon('next'));
+            const step=button(n?.name||id,()=>openUnit(id));
+            step.disabled=!n;
+            step.title=n?.file?file(n):n?.name||id;
+            line.append(step);
+          }
+          proof.append(line);
+        }
+        panel.append(proof);
+      }
+      const actions=make('div',null,'journeyActions');
+      actions.append(control('Explore route','map',()=>openUnit(ep.id)),control('Review tests','Code',()=>openUnit(ep.id,'tests')));
+      panel.append(actions);
+    }
+    for(const [i,w] of watched.entries()){
+      const ep=units.get(w.id);
+      const b=button(null,()=>inspect(i));
+      const label=make('span',w.name);
+      const status=!ep?'Check mapping':!Number.isFinite(ep.tests)?'Unknown':!ep.tests?'No linked test':ep.tests+' linked test'+(ep.tests===1?'':'s');
+      label.append(make('small',status));b.append(icon('map'),label,icon('next'));
+      if(!ep||ep.tests===0)b.classList.add('gap');
+      choices.append(b);
+    }
+    inspect(activeJourney);
+
+  }
+
   function dashboard(){
     const portfolio=page==='Portfolio';
     report.replaceChildren();
@@ -406,7 +514,7 @@
         'See which actions have linked tests, what they may change and where evidence is missing.'));
     const stats=make('div',null,'archStats');
     function stat(title,value,note,warning=false){
-      const card=make('section');
+      const card=button(null,()=>{});
       card.append(make('small',title),make('strong',value),make('small',note));
       card.classList.toggle('flag',warning);
       stats.append(card);
@@ -419,14 +527,15 @@
         corrections.unmatched?.length?corrections.unmatched.length+' rules matched nothing':'From keel.json',!!corrections.unmatched?.length);
     }else{
       stat('Journeys matched',watched.length?matched.length+' / '+watched.length:'—',watched.length?'Configured watch list':'No watch list configured');
-      stat('APIs without tests',endpoints.some(reach)?gaps.length:'—',(k=>k+(k===1?' API':' APIs')+' with test evidence')(endpoints.filter(reach).length),gaps.length>0);
-      stat('Tables',lists.Schema.filter(n=>n.declared).length,'Declared in this map');
+      stat('APIs without linked tests',endpoints.some(reach)?gaps.length:'—',(k=>k+(k===1?' API':' APIs')+' analyzed')(endpoints.filter(reach).length),gaps.length>0);
+      stat('Tables',lists.Schema.filter(n=>n.declared&&!n.dropped).length,'Current declarations');
       stat('Traffic observed',observed.size||'—',observed.size?'Routes in the sample':'No traffic supplied');
     }
     box.append(stats);
+    const sections=[];
     const section=(title,text)=>{
       const group=make('section',null,'archReview');
-      group.append(make('h2',title),make('p',text));box.append(group);return group;
+      group.append(make('h2',title),make('p',text));box.append(group);sections.push(group);return group;
     };
     const row=(group,glyph,title,sub,badge,fn,warning=false)=>{
       const item=button(null,fn);
@@ -453,18 +562,38 @@
       moreChecks();
     }
     if(portfolio){
-      const found=section('Architecture findings','Candidates, not verdicts. Each comes from a declaration, a literal name or a supplied export. To hide one that is not a problem, add its id to architecture.ignore in keel.json.');
+      const found=section('Architecture findings','Review the source or supplied export before acting. Select a finding to see the affected resource.');
+      const categories=new Map();
+      for(const f of findings){
+        const n=byId.get(f.resource);
+        const name=n?category(n):'Other';
+        if(!categories.has(name))categories.set(name,[]);
+        categories.get(name).push(f);
+      }
+      let filtered=findings;
+      if(categories.size>1){
+        const filters=make('nav',null,'reportFilters');
+        for(const [name,rows] of [['All',findings],...categories]){
+          const item=button(name+' · '+rows.length,()=>{
+            filtered=rows;shown=0;
+            for(const b of filters.children)b.setAttribute('aria-pressed',String(b===item));
+            found.querySelectorAll(':scope > button').forEach(b=>b.remove());moreFindings();
+          });
+          item.setAttribute('aria-pressed',String(name==='All'));filters.append(item);
+        }
+        found.append(filters);
+      }
       if(!findings.length)found.append(make('p','No findings. Supply --schema-catalog to compare with the deployed database.'));
       const glyphs={'Foreign key without index':'Schema','Only in database':'Schema','Not in database export':'Schema'};
       let shown=0;
       function moreFindings(){
-        for(const f of findings.slice(shown,shown+12)){
+        for(const f of filtered.slice(shown,shown+12)){
           const n=byId.get(f.resource);
           row(found,glyphs[f.kind]||'Messaging',f.title+' · '+n.name,[f.detail,f.file?file(f):''].filter(Boolean).join(' · '),f.kind,()=>go(n),true);
           found.lastChild.title='Finding id for keel.json: '+f.id;
         }
         shown+=12;
-        if(findings.length>shown){const next=button('Show more findings',()=>{next.remove();moreFindings()});found.append(next)}
+        if(filtered.length>shown){const next=button('Show more findings',()=>{next.remove();moreFindings()});found.append(next)}
       }
       moreFindings();
       if(corrections.unmatched?.length)found.append(make('p','keel.json rules that matched nothing: '+corrections.unmatched.join(' · '),'flag'));
@@ -485,18 +614,9 @@
       }
       if(ambiguous.length>30)review.append(make('p','Showing the first 30 of '+ambiguous.length+' candidates.'));
     }else{
-      const journeys=section('Watch list','Select a journey to inspect the route. Table counts follow mapped calls and jobs. They do not establish that a write occurred.');
+      const journeys=section('Watch list','Choose an action to see its route, tests and possible database changes.');
       if(!watched.length)journeys.append(make('pre','Add a watch list to keel.json and rebuild the map.\n'+JSON.stringify({watch:[{name:'Example journey',endpoint:endpoints[0]?.name||'POST /orders'}]},null,2)));
-      for(const w of watched){
-        const ep=units.get(w.id),rt=observed.get(w.id);
-        if(!ep){
-          const card=make('p',w.name+' · '+w.endpoint+' · '+(w.matches?'Multiple matches. Specify a repository or route ID.':'No match. Check the route and method.'));
-          card.className='flag';journeys.append(card);continue;
-        }
-        const details=[ep.name,w.tables.length+' possible table writes',rt?rt.failed+' errors / '+rt.count+' calls':'No traffic sample'];
-        row(journeys,'map',w.name,details.join(' · '),reach(ep)?ep.tests?ep.tests+' linked tests':'No linked test':'Test reach unknown',
-          ()=>openUnit(ep.id,ep.tests?'overview':'tests'),ep.tests===0);
-      }
+      if(watched.length)journeyList(journeys,watched,observed);
       const next=section('Test gaps to review','Routes without linked tests, with configured journeys first. Static analysis can miss tests.');
       const focus=new Set(matched.map(w=>w.id));
       if(!gaps.length)next.append(make('p',endpoints.some(reach)?'No gaps identified among routes with test evidence.':'No endpoints with test evidence.'));
@@ -515,7 +635,30 @@
     if(warnings.length){
       const skipped=make('details');skipped.append(make('summary',warnings.length+' files skipped or partially parsed'),make('p',warnings.join(' · ')));box.append(skipped);
     }
+    const destinations=portfolio?['Repository inventory','Architecture findings','Verify these connections','Team corrections']:['Watch list','Test gaps to review',null,null];
+    [...stats.children].forEach((card,i)=>{
+      const target=sections.find(s=>s.querySelector('h2').textContent===destinations[i]);
+      if(target){
+        card.title='Go to '+destinations[i];
+        card.onclick=()=>{target.tabIndex=-1;target.focus({preventScroll:true});target.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})};
+      }else if(!portfolio){
+        card.onclick=()=>{mode('Architecture');show('Schema')};
+        card.title='Explore table structure';
+        if(i===3){
+          card.title='Open traffic monitor';
+          card.onclick=()=>{dlg.close();document.querySelector('[data-tab=evidence]')?.click()};
+        }
+      }else{
+        const info=make('section');
+        info.replaceChildren(...card.childNodes);info.className=card.className;card.replaceWith(info);
+      }
+    });
     report.append(box);report.scrollTop=0;
+    const selected=box.querySelector('.journeyChoices [aria-pressed=true]');
+    if(selected){
+      const area=selected.parentElement;
+      area.scrollTop=selected.getBoundingClientRect().top-area.getBoundingClientRect().top-10;
+    }
   }
   function mode(label){
     page=label;
@@ -538,6 +681,7 @@
     if(n)show(category(n),n,false);
     else show(Object.hasOwn(groups,key)?key:'Organization',undefined,false);
     if(body.hidden)report.scrollTop=0;
+    pages.querySelector('[aria-pressed=true]').focus({preventScroll:true});
   };
   document.addEventListener('click',e=>{const t=e.target.closest('[data-architecture]');if(t)window.keelArchitecture(t.dataset.architecture)});
   if(new URLSearchParams(location.search).has('architecture'))window.keelArchitecture();
