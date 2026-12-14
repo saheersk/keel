@@ -172,3 +172,35 @@ def match_services(out, selectors):
         for other, namespace, target, dst, labels, _ in selectors:
             if (repo, ns) == (other, namespace) and target != "Service" and all(labels.get(k) == v for k, v in match.items()):
                 out.link(src, dst, "Selects workloads", "Matching labels", evidence="Inferred")
+
+
+def chart_documents(text, defaults):
+    """Read static chart metadata without invoking Helm, plugins or template functions."""
+    import yaml
+
+    def literal(match):
+        if re.search(r"(?i)secret|token|key|password|credential|passphrase", match[1]):
+            return match[0]
+        value = defaults
+        for part in match[1].split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}", value):
+            return value
+        return match[0]
+
+    for document in re.split(r"(?m)^---[ \t]*(?:#.*)?$", text):
+        if not document.strip():
+            continue
+        # Pod internals are irrelevant to selector matching. Never infer a
+        # partial selector by dropping a conditional label or unresolved name.
+        header = re.split(r"(?m)^    spec:[ \t]*$", document, maxsplit=1)[0]
+        header = re.sub(r"{{\s*\.Values\.([\w.-]+)\s*(?:\|\s*quote\s*)?}}", literal, header)
+        if "{{" in header:
+            # A conditional service type after the selector cannot change its labels.
+            before, _, after = header.partition("{{")
+            if not re.fullmatch(r"\s*if [^{}]+}}\s*type: \w+\s*{{\s*else\s*}}\s*type: \w+\s*{{\s*end\s*}}\s*", after):
+                raise ValueError("Dynamic chart metadata")
+            header = before
+        data = yaml.safe_load(header)
+        if isinstance(data, dict) and data.get("kind") in {"Deployment", "StatefulSet", "DaemonSet", "Service", "Job"}:
+            yield data

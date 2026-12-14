@@ -362,6 +362,7 @@ def scan(out, root, selectors):
 
     from .analyzers import contracts, manifests, schema
 
+    chart_defaults = {}
     excluded = tuple(config.load(root).get("exclude", []))
     for directory, dirs, files in workspace.walk(root):
         folder = Path(directory)
@@ -372,7 +373,7 @@ def scan(out, root, selectors):
             if rel.startswith(excluded) or path.is_symlink():
                 continue
             suffix = path.suffix.lower()
-            if suffix not in {".sql", ".proto", ".graphql", ".gql", ".yaml", ".yml", ".json", ".tf", ".py", ".ts", ".js", ".tsx", ".mjs", ".jsx"} and not filename.startswith(
+            if suffix not in {".sql", ".go", ".proto", ".graphql", ".gql", ".yaml", ".yml", ".json", ".tf", ".py", ".ts", ".js", ".tsx", ".mjs", ".jsx"} and not filename.startswith(
                 "Dockerfile"
             ):
                 continue
@@ -397,10 +398,24 @@ def scan(out, root, selectors):
                 elif suffix in {".yaml", ".yml", ".json"}:
                     if not re.search(r"openapi|swagger|apiVersion|connector\.class|hosts|debezium|services", text):
                         continue
-                    for data in yaml.safe_load_all(text):
+                    docs = yaml.safe_load_all(text)
+                    if "{{" in text and "templates" in path.relative_to(root).parts:
+                        chart = next(a.parent for a in path.parents if a.name == "templates")
+                        values = chart / "values.yaml"
+                        if values not in chart_defaults:
+                            allowed = not values.relative_to(root).as_posix().startswith(excluded)
+                            if allowed and not values.is_symlink() and values.is_file() and values.stat().st_size <= 2_000_000:
+                                chart_defaults[values] = yaml.safe_load(values.read_text(encoding="utf-8"))
+                            else:
+                                chart_defaults[values] = {}
+                        docs = manifests.chart_documents(text, chart_defaults[values])
+                    for data in docs:
                         manifests.doc(out, data, selectors)
+                elif suffix == ".go":
+                    if "amqp" in text:
+                        contracts.go_messages(out, text)
                 elif suffix == ".py":
-                    if "__tablename__" in text:
+                    if "__tablename__" in text or "sqlmodel" in text:
                         schema.sqlalchemy(out, text)
                     if any(x in text for x in ("create_index", "create_unique_constraint", "add_column")):
                         schema.alembic(out, text)

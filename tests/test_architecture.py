@@ -313,3 +313,54 @@ def test_class_constants_and_terraform_modules(tmp_path):
     assert ("publisher.py", "Publishes", "robot-shop") in links
     assert ("aws_subnet.a", "Resource reference", "aws_vpc.main") in links
     assert ("aws_subnet.b", "Resource reference", "aws_vpc.main") not in links
+
+
+def test_chart_defaults_and_incomplete_selector(tmp_path):
+    folder = tmp_path / "templates"
+    folder.mkdir()
+    (tmp_path / "values.yaml").write_text("app: basket\n")
+    (folder / "service.yaml").write_text("""apiVersion: v1
+kind: Service
+metadata: {name: shop}
+spec:
+  selector:
+    app: {{ .Values.app | quote }}
+""")
+    (folder / "worker.yaml").write_text("""apiVersion: apps/v1
+kind: Deployment
+metadata: {name: basket}
+spec:
+  template:
+    metadata:
+      labels: {app: basket}
+    spec:
+      containers: {{ .Values.containers }}
+""")
+    edge = ("default/shop", "Selects workloads", "default/basket")
+    assert edge in analyze(tmp_path)[1]
+    with (folder / "service.yaml").open("a") as out:
+        out.write("    region: {{ .Values.unknown }}\n")
+    assert edge not in analyze(tmp_path)[1]
+
+
+def test_sqlmodel_and_go_bindings(tmp_path):
+    (tmp_path / "models.py").write_text('''from sqlmodel import SQLModel, Field
+class Sale(SQLModel, table=True):
+    owner: int = Field(foreign_key="user.id", index=True)
+class Input(SQLModel):
+    owner: int = Field(foreign_key="user.id")
+''')
+    (tmp_path / "main.go").write_text('''package main
+import "github.com/rabbitmq/amqp091-go"
+func run(ch *amqp091.Channel) {
+    q, err := ch.QueueDeclare("orders", true, false, false, false, nil)
+    ch.QueueBind(q.Name, "new", "store", false, nil)
+    ch.Consume(q.Name, "", true, false, false, false, nil)
+    // ch.Consume("ignored", "", true, false, false, false, nil)
+}
+''')
+    _, links = analyze(tmp_path)
+    assert ("sale", "Foreign key", "user") in links
+    assert ("store", "Binds queue", "orders") in links
+    assert ("orders", "Consumed by", "main.go") in links
+    assert "ignored" not in str(links) and "input" not in str(links)

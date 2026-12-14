@@ -55,7 +55,7 @@ class Collector:
         now = time.monotonic()
         batch = list(spans(doc))
         for row in batch:
-            if any(not isinstance(x, (str, int, float, type(None))) or isinstance(x, str) and len(x) > 1024 for x in row.values()):
+            if any(not isinstance(x, (str, int, float, type(None))) or isinstance(x, str) and len(x) > 1024 for key, x in row.items() if key != "db_attempts"):
                 raise ValueError
         with self.lock:
             for item in batch:

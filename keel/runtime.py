@@ -1,5 +1,6 @@
 """Local OTLP JSON and HTTP log summaries. Do not retain payloads or raw URLs."""
 
+import hashlib
 import json
 import math
 import re
@@ -25,25 +26,62 @@ def attributes(obj):
     return {a["key"]: next(iter(a["value"].values()), None) for a in obj.get("attributes", [])}
 
 
+def fingerprint(name):
+    return hashlib.sha256(name.encode()).hexdigest()
+
+
+def write_attempts(batch):
+    """Join within one export and trace, stopping at the nearest server.
+    Raw SQL, parameters and collection identifiers never enter the collector.
+    """
+    index, attempts = {}, defaultdict(list)
+    for _, span in batch:
+        key = span.get("traceId"), span.get("spanId")
+        if all(isinstance(v, str) and v and v.strip("0") for v in key):
+            index[key] = None if key in index else span
+    for (trace, _), span in index.items():
+        if not span or span.get("kind") not in (3, "SPAN_KIND_CLIENT"):
+            continue
+        attrs = attributes(span)
+        operation = attrs.get("db.operation.name", attrs.get("db.operation"))
+        name = attrs.get("db.collection.name", attrs.get("db.sql.table"))
+        if not isinstance(operation, str) or operation.upper() not in {"INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT"}:
+            continue
+        if not isinstance(name, str) or not 0 < len(name) <= 256:
+            continue
+        for _ in range(64):
+            parent = span.get("parentSpanId")
+            if not isinstance(parent, str):
+                break
+            span = index.get((trace, parent))
+            if not span:
+                break
+            if span.get("kind") in (2, "SPAN_KIND_SERVER"):
+                attempts[id(span)].append(fingerprint(name))
+                break
+    return attempts
+
+
 def spans(doc):
-    for resource in doc["resourceSpans"]:
-        service = attributes(resource.get("resource", {})).get("service.name")
-        for scope in resource.get("scopeSpans", []):
-            for span in scope.get("spans", []):
-                if span.get("kind") not in (2, "SPAN_KIND_SERVER"):
-                    continue
-                attrs = attributes(span)
-                route = attrs.get("http.route")
-                yield dict(
-                    method=attrs.get("http.request.method", attrs.get("http.method")),
-                    route=route.split("?")[0] if isinstance(route, str) else None,
-                    service=service,
-                    status=attrs.get("http.response.status_code", attrs.get("http.status_code")),
-                    duration_ms=(int(span["endTimeUnixNano"]) - int(span["startTimeUnixNano"])) / 1e6,
-                    error=span.get("status", {}).get("code") in (2, "STATUS_CODE_ERROR"),
-                    trace=span.get("traceId"),
-                    start=int(span["startTimeUnixNano"]),
-                )
+    batch = [(attributes(resource.get("resource", {})).get("service.name"), span)
+             for resource in doc["resourceSpans"] for scope in resource.get("scopeSpans", []) for span in scope.get("spans", [])]
+    attempts = write_attempts(batch)
+    for service, span in batch:
+        if span.get("kind") not in (2, "SPAN_KIND_SERVER"):
+            continue
+        attrs = attributes(span)
+        route = attrs.get("http.route")
+        yield dict(
+            method=attrs.get("http.request.method", attrs.get("http.method")),
+            route=route.split("?")[0] if isinstance(route, str) else None,
+            service=service,
+            db_attempts=tuple(attempts.get(id(span), ())),
+            status=attrs.get("http.response.status_code", attrs.get("http.status_code")),
+            duration_ms=(int(span["endTimeUnixNano"]) - int(span["startTimeUnixNano"])) / 1e6,
+            error=span.get("status", {}).get("code") in (2, "STATUS_CODE_ERROR"),
+            trace=span.get("traceId"),
+            start=int(span["startTimeUnixNano"]),
+        )
 
 
 def canonical(path):
@@ -60,6 +98,11 @@ def summarize_rows(g, rows):
     for n in g["nodes"]:
         if n["kind"] == "endpoint" and n.get("change") != "removed":
             routes[n["method"], canonical(n["path"])].append(n)
+    tables = defaultdict(list)
+    for node in g["nodes"]:
+        if node["kind"] == "table" and node.get("change") != "removed" and node.get("name"):
+            tables[fingerprint(node["name"])].append(node["id"])
+    attempts = defaultdict(Counter)
     samples = defaultdict(list)
     errors = defaultdict(Counter)
     skipped = 0
@@ -85,12 +128,21 @@ def summarize_rows(g, rows):
         if isinstance(item.get("trace"), str) and item["trace"]:
             traces[item["trace"]].append(dict(id=nid, ms=round(duration, 2), status=status, error=bool(item.get("error")) or status >= 400, start=start))
         samples[nid].append(duration)
+        # Only OTLP processing supplies a tuple. Do not accept evidence from
+        # arbitrary fields of a JSON HTTP access log.
+        if isinstance(item.get("db_attempts"), tuple):
+            for digest in item["db_attempts"]:
+                hits = tables.get(digest, ())
+                attempts[nid][hits[0] if len(hits) == 1 else None] += 1
         if status >= 400 or item.get("error"):
             errors[nid][str(status) if status >= 400 else "span error"] += 1
     results = []
     for nid, values in samples.items():
         p95 = sorted(values)[math.ceil(0.95 * len(values)) - 1]
         results.append(dict(id=nid, count=len(values), p95=round(p95, 2), errors=dict(errors[nid]), failed=sum(errors[nid].values())))
+        if attempts[nid]:
+            unknown = attempts[nid].pop(None, 0)
+            results[-1].update(writeAttempts=dict(attempts[nid]), unresolvedWrites=unknown)
     replay = []
     successful = []
     for trace in traces.values():

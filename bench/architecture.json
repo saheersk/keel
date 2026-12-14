@@ -289,123 +289,80 @@
      "Selects workloads",
      "default/payment",
      "default/payment-fix"
+    ],
+    [
+     "Selects workloads",
+     "default/cart",
+     "default/cart"
+    ],
+    [
+     "Selects workloads",
+     "default/catalogue",
+     "default/catalogue"
+    ],
+    [
+     "Selects workloads",
+     "default/dispatch",
+     "default/dispatch"
+    ],
+    [
+     "Selects workloads",
+     "default/mongodb",
+     "default/mongodb"
+    ],
+    [
+     "Selects workloads",
+     "default/mysql",
+     "default/mysql"
+    ],
+    [
+     "Selects workloads",
+     "default/payment",
+     "default/payment"
+    ],
+    [
+     "Selects workloads",
+     "default/rabbitmq",
+     "default/rabbitmq"
+    ],
+    [
+     "Selects workloads",
+     "default/ratings",
+     "default/ratings"
+    ],
+    [
+     "Selects workloads",
+     "default/redis",
+     "default/redis"
+    ],
+    [
+     "Selects workloads",
+     "default/shipping",
+     "default/shipping"
+    ],
+    [
+     "Selects workloads",
+     "default/user",
+     "default/user"
+    ],
+    [
+     "Selects workloads",
+     "default/web",
+     "default/web"
+    ],
+    [
+     "Binds queue",
+     "robot-shop",
+     "orders"
+    ],
+    [
+     "Consumed by",
+     "orders",
+     "dispatch/main.go"
     ]
    ],
    "note": "Compose files, plain Kubernetes YAML and the Python payment service. Helm templates and the Go dispatch service are not read.",
-   "missed": [
-    {
-     "link": [
-      "Selects workloads",
-      "default/cart",
-      "default/cart"
-     ],
-     "why": "Helm template: keel does not render charts"
-    },
-    {
-     "link": [
-      "Selects workloads",
-      "default/catalogue",
-      "default/catalogue"
-     ],
-     "why": "Helm template: keel does not render charts"
-    },
-    {
-     "link": [
-      "Selects workloads",
-      "default/dispatch",
-      "default/dispatch"
-     ],
-     "why": "Helm template: keel does not render charts"
-    },
-    {
-     "link": [
-      "Selects workloads",
-      "default/mongodb",
-      "default/mongodb"
-     ],
-     "why": "Helm template: keel does not render charts"
-    },
-    {
-     "link": [
-      "Selects workloads",
-      "default/mysql",
-      "default/mysql"
-     ],
-     "why": "Helm template: keel does not render charts"
-    },
-    {
-     "link": [
-      "Selects workloads",
-      "default/payment",
-      "default/payment"
-     ],
-     "why": "Helm template: keel does not render charts"
-    },
-    {
-     "link": [
-      "Selects workloads",
-      "default/rabbitmq",
-      "default/rabbitmq"
-     ],
-     "why": "Helm template: keel does not render charts"
-    },
-    {
-     "link": [
-      "Selects workloads",
-      "default/ratings",
-      "default/ratings"
-     ],
-     "why": "Helm template: keel does not render charts"
-    },
-    {
-     "link": [
-      "Selects workloads",
-      "default/redis",
-      "default/redis"
-     ],
-     "why": "Helm template: keel does not render charts"
-    },
-    {
-     "link": [
-      "Selects workloads",
-      "default/shipping",
-      "default/shipping"
-     ],
-     "why": "Helm template: keel does not render charts"
-    },
-    {
-     "link": [
-      "Selects workloads",
-      "default/user",
-      "default/user"
-     ],
-     "why": "Helm template: keel does not render charts"
-    },
-    {
-     "link": [
-      "Selects workloads",
-      "default/web",
-      "default/web"
-     ],
-     "why": "Helm template: keel does not render charts"
-    },
-    {
-     "link": [
-      "Binds queue",
-      "robot-shop",
-      "orders"
-     ],
-     "why": "Go: dispatch/main.go is not read for messaging"
-    },
-    {
-     "link": [
-      "Consumed by",
-      "orders",
-      "dispatch/main.go"
-     ],
-     "why": "Go: dispatch/main.go is not read for messaging"
-    }
-   ]
+   "missed": []
   },
   "fastapi-template": {
    "app": "fastapi-template",
@@ -444,19 +401,15 @@
      "Depends on",
      "playwright",
      "mailpit"
+    ],
+    [
+     "Foreign key",
+     "item",
+     "user"
     ]
    ],
    "note": "Compose files and SQLModel tables.",
-   "missed": [
-    {
-     "link": [
-      "Foreign key",
-      "item",
-      "user"
-     ],
-     "why": "SQLModel Field(foreign_key=...) and Alembic create_table are not read yet"
-    }
-   ]
+   "missed": []
   },
   "juice-shop": {
    "app": "juice-shop",

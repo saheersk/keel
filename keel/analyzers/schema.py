@@ -151,6 +151,9 @@ def sqlalchemy(out, text):
             continue
         assigns = [(s.targets[0] if isinstance(s, ast.Assign) else s.target, s.value) for s in cls.body if isinstance(s, (ast.Assign, ast.AnnAssign))]
         name = next((v.value for k, v in assigns if isinstance(k, ast.Name) and k.id == "__tablename__" and isinstance(v, ast.Constant) and isinstance(v.value, str)), None)
+        model = "sqlmodel" in text and any(k.arg == "table" and isinstance(k.value, ast.Constant) and k.value.value is True for k in cls.keywords)
+        if model and not name and not any(isinstance(key, ast.Name) and key.id == "__tablename__" for key, _ in assigns):
+            name = cls.name.lower()
         if not name:
             continue
         src = out.node("Table", name, cls.lineno)
@@ -159,13 +162,20 @@ def sqlalchemy(out, text):
                 continue
             if isinstance(call.func, ast.Name) and call.func.id in factories:
                 call = factories[call.func.id]
-            if ast.unparse(call.func).split(".")[-1] not in {"Column", "mapped_column"}:
+            is_field = model and ast.unparse(call.func).split(".")[-1] == "Field"
+            if not is_field and ast.unparse(call.func).split(".")[-1] not in {"Column", "mapped_column"}:
                 continue
             flag = {k.arg for k in call.keywords if isinstance(k.value, ast.Constant) and k.value.value is True}
             pk = "primary_key" in flag
-            col = call.args[0].value if call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str) else key.id
+            col = call.args[0].value if not is_field and call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str) else key.id
             if pk or "unique" in flag or "index" in flag:
                 out.key(src, (col,), "primary key" if pk else "unique" if "unique" in flag else "index")
+            if is_field:
+                for kw in call.keywords:
+                    if kw.arg == "foreign_key" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str) and "." in kw.value.value:
+                        remote, field = kw.value.value.rsplit(".", 1)
+                        target = out.node("Table", remote, kw.lineno, declared=False)
+                        out.foreign_key(out.link(src, target, "Foreign key", col + " → " + field, kw.lineno, "ORM"), src, [col])
             kind = "ORM"
             for arg in call.args:
                 token = arg.func if isinstance(arg, ast.Call) else arg
