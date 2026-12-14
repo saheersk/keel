@@ -32,6 +32,9 @@ class Map:
         self.fks = []
         self.findings = {}
         self.corrections = dict(confirmed=0, ignored=0, hidden=0, unmatched=[])
+        self.migrations = []  # statements a deploy runs: compared between two commits to find risky ones
+        self.renamed = {}  # (table id, old column) -> new column
+        self.modules = defaultdict(list)  # Terraform resources by (repo, directory)
         for n in g["nodes"]:
             if n.get("change") == "removed":
                 continue
@@ -101,7 +104,16 @@ class Map:
         fields = self.items[table]["fields"]
         if old in fields:
             fields[new] = fields.pop(old)
+        self.renamed[table, old] = new
         self.keys[table] = {tuple(new if c == old else c for c in k): v for k, v in self.keys[table].items()}
+
+    def retype_field(self, table, name, kind):
+        fields = self.items[table]["fields"]
+        if name in fields:
+            fields[name] = " · ".join([kind, *fields[name].split(" · ")[1:]])
+
+    def migration(self, kind, table, column, line):
+        self.migrations.append(dict(kind=kind, table=table, column=column, file=self.file, line=line))
 
     def drop_table(self, name, line):
         key = self.node("Table", name, line, declared=False)
@@ -218,7 +230,8 @@ class Map:
 
     def result(self):
         findings = sorted(self.findings.values(), key=lambda f: (ORDER.index(f["kind"]), f["id"]))
-        return dict(resources=list(self.items.values()), links=list(self.edges.values()), warnings=self.warnings, findings=findings, corrections=self.corrections)
+        return dict(resources=list(self.items.values()), links=list(self.edges.values()), warnings=self.warnings, findings=findings, corrections=self.corrections,
+                    migrations=self.migrations, renamed=[dict(table=t, old=o, new=n) for (t, o), n in self.renamed.items()])
 
 
 ORDER = ["Foreign key without index", "Dead-letter never read", "No consumer", "No publisher", "Only in database", "Not in database export"]
@@ -389,7 +402,7 @@ def scan(out, root, selectors):
                 elif suffix == ".py":
                     if "__tablename__" in text:
                         schema.sqlalchemy(out, text)
-                    if "create_index" in text or "create_unique_constraint" in text:
+                    if any(x in text for x in ("create_index", "create_unique_constraint", "add_column")):
                         schema.alembic(out, text)
                     if any(x in text for x in ("kafka", "Kafka", "basic_publish", "basic_consume", "queue_bind", "queue_declare")):
                         contracts.python_events(out, text)
@@ -399,25 +412,23 @@ def scan(out, root, selectors):
                 out.warnings.append(out.file)
 
 
-def attach(g, roots, head, locks, catalog=None):
-    try:
-        from .analyzers import contracts, schema  # noqa: F401
-        from .analyzers.manifests import match_services
-    except ImportError as e:
-        raise RuntimeError("--architecture needs three more packages: pip install 'sqlglot>=27,<30' 'graphql-core>=3.2,<3.3' 'python-hcl2>=7,<8' "
-                           "(in a Keel checkout: pip install -e '.[architecture]')") from e
+def build(g, roots, ref, locks=None, catalog=None):
+    """The architecture map of one commit (ref) or of the working tree (ref=None)."""
+    from .analyzers.manifests import match_services, terraform_references
+
     out = Map(g, roots)
     selectors = []
-    refs = dict(pair.split("=", 1) for pair in head.split(",")) if head and "=" in head and len(roots) > 1 else {}
+    refs = dict(pair.split("=", 1) for pair in ref.split(",")) if ref and "=" in ref and len(roots) > 1 else {}
     for root in roots:
         out.repo = root.name
-        if head:
+        if ref:
             with tempfile.TemporaryDirectory() as tmp:
-                git.extract_ref(root, refs.get(root.name, head), Path(tmp))
+                git.extract_ref(root, refs.get(root.name, ref), Path(tmp))
                 scan(out, Path(tmp), selectors)
         else:
             scan(out, root, selectors)
     match_services(out, selectors)
+    terraform_references(out)
     out.storage(g["edges"], roots[0].name)
     if locks:
         import_locks(out, locks, {x.name for x in roots})
@@ -433,8 +444,28 @@ def attach(g, roots, head, locks, catalog=None):
     if catalog:
         import_catalog(out, catalog, {x.name for x in roots})
     out.hide(rules)
-    g["architecture"] = out.result()
+    return out.result()
+
+
+def before(g):
+    """The code map as it was at the base commit: removed units back, added ones out."""
+    nodes = [dict(n, change=None) for n in g["nodes"] if n.get("change") != "added"]
+    edges = [e for e in g["edges"] if e.get("change") != "added"]
+    return {"nodes": nodes, "edges": edges}
+
+
+def attach(g, roots, head, locks, catalog=None, base=None):
+    try:
+        from .analyzers import contracts, manifests, schema  # noqa: F401
+    except ImportError as e:
+        raise RuntimeError("--architecture needs three more packages: pip install 'sqlglot>=27,<30' 'graphql-core>=3.2,<3.3' 'python-hcl2>=7,<8' "
+                           "(in a Keel checkout: pip install -e '.[architecture]')") from e
+    g["architecture"] = build(g, roots, head, locks, catalog)
     g["architecture"]["journeys"] = journeys.summarize(g)
+    if base:
+        from . import changes
+        g["architecture"]["changes"] = changes.compare(build(before(g), roots, base), g["architecture"], g, roots, head, base)
+        changes.risk(g)
 
 
 def import_locks(out, path, repos):

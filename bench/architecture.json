@@ -1,0 +1,673 @@
+{
+ "about": "Architecture links a person checked in the source. `kinds`: the link types scored for the sample; every link of those types keel reports must be listed in `links` or it counts as a false alarm. `missed`: real links keel does not find yet, with the reason.",
+ "samples": {
+  "topology": {
+   "paths": [
+    "tests/fixtures/topology/orders",
+    "tests/fixtures/topology/dispatch"
+   ],
+   "kinds": [
+    "Foreign key",
+    "Query join",
+    "Lock request",
+    "Captures changes",
+    "Publishes changes",
+    "Publishes",
+    "Consumed by",
+    "Dead-letters to",
+    "Calls",
+    "Route match",
+    "Builds from",
+    "Depends on",
+    "Selects workloads",
+    "Runs role",
+    "Resource reference",
+    "Reads",
+    "Writes"
+   ],
+   "links": [
+    [
+     "Builds from",
+     "checkout",
+     "Dockerfile"
+    ],
+    [
+     "Calls",
+     "dispatch/orders.graphql",
+     "Query.orders"
+    ],
+    [
+     "Calls",
+     "loadOrders",
+     "listOrders.query"
+    ],
+    [
+     "Captures changes",
+     "public.orders",
+     "Order changes"
+    ],
+    [
+     "Consumed by",
+     "invoices",
+     "issueInvoice"
+    ],
+    [
+     "Consumed by",
+     "payments",
+     "orders/events.py"
+    ],
+    [
+     "Consumed by",
+     "shop.public.orders",
+     "handleOrders"
+    ],
+    [
+     "Dead-letters to",
+     "invoices",
+     "invoices.dlx"
+    ],
+    [
+     "Dead-letters to",
+     "payments",
+     "payments.DLT"
+    ],
+    [
+     "Depends on",
+     "checkout",
+     "database"
+    ],
+    [
+     "Foreign key",
+     "public.items",
+     "public.orders"
+    ],
+    [
+     "Foreign key",
+     "public.orders",
+     "public.customers"
+    ],
+    [
+     "Foreign key",
+     "public.payments",
+     "public.orders"
+    ],
+    [
+     "Foreign key",
+     "public.refunds",
+     "public.orders"
+    ],
+    [
+     "Lock request",
+     "orders/schema.sql",
+     "public.orders"
+    ],
+    [
+     "Publishes",
+     "give_up",
+     "payments.DLT"
+    ],
+    [
+     "Publishes",
+     "handleOrders",
+     "invoices"
+    ],
+    [
+     "Publishes changes",
+     "Order changes",
+     "shop.public.orders"
+    ],
+    [
+     "Query join",
+     "public.customers",
+     "public.orders"
+    ],
+    [
+     "Resource reference",
+     "terraform_data.app",
+     "terraform_data.network"
+    ],
+    [
+     "Route match",
+     "GET /orders",
+     "GET /orders"
+    ],
+    [
+     "Runs role",
+     "Prepare application",
+     "checkout"
+    ],
+    [
+     "Runs role",
+     "Prepare application",
+     "runtime"
+    ],
+    [
+     "Selects workloads",
+     "default/store",
+     "default/checkout"
+    ]
+   ],
+   "note": "The two-repository sample in tests/fixtures/topology, written to cover every link type."
+  },
+  "robot-shop": {
+   "app": "robot-shop",
+   "kinds": [
+    "Builds from",
+    "Depends on",
+    "Selects workloads",
+    "Publishes",
+    "Binds queue",
+    "Consumed by"
+   ],
+   "links": [
+    [
+     "Builds from",
+     "cart",
+     "cart/Dockerfile"
+    ],
+    [
+     "Builds from",
+     "catalogue",
+     "catalogue/Dockerfile"
+    ],
+    [
+     "Builds from",
+     "dispatch",
+     "dispatch/Dockerfile"
+    ],
+    [
+     "Builds from",
+     "load",
+     "load-gen/Dockerfile"
+    ],
+    [
+     "Builds from",
+     "mongodb",
+     "mongo/Dockerfile"
+    ],
+    [
+     "Builds from",
+     "mysql",
+     "mysql/Dockerfile"
+    ],
+    [
+     "Builds from",
+     "payment",
+     "payment/Dockerfile"
+    ],
+    [
+     "Builds from",
+     "ratings",
+     "ratings/Dockerfile"
+    ],
+    [
+     "Builds from",
+     "shipping",
+     "shipping/Dockerfile"
+    ],
+    [
+     "Builds from",
+     "user",
+     "user/Dockerfile"
+    ],
+    [
+     "Builds from",
+     "web",
+     "web/Dockerfile"
+    ],
+    [
+     "Depends on",
+     "cart",
+     "redis"
+    ],
+    [
+     "Depends on",
+     "catalogue",
+     "mongodb"
+    ],
+    [
+     "Depends on",
+     "dispatch",
+     "rabbitmq"
+    ],
+    [
+     "Depends on",
+     "load",
+     "web"
+    ],
+    [
+     "Depends on",
+     "payment",
+     "rabbitmq"
+    ],
+    [
+     "Depends on",
+     "ratings",
+     "mysql"
+    ],
+    [
+     "Depends on",
+     "shipping",
+     "mysql"
+    ],
+    [
+     "Depends on",
+     "user",
+     "mongodb"
+    ],
+    [
+     "Depends on",
+     "user",
+     "redis"
+    ],
+    [
+     "Depends on",
+     "web",
+     "catalogue"
+    ],
+    [
+     "Depends on",
+     "web",
+     "payment"
+    ],
+    [
+     "Depends on",
+     "web",
+     "shipping"
+    ],
+    [
+     "Depends on",
+     "web",
+     "user"
+    ],
+    [
+     "Publishes",
+     "Publisher._publish",
+     "robot-shop"
+    ],
+    [
+     "Selects workloads",
+     "default/payment",
+     "default/payment-fix"
+    ]
+   ],
+   "note": "Compose files, plain Kubernetes YAML and the Python payment service. Helm templates and the Go dispatch service are not read.",
+   "missed": [
+    {
+     "link": [
+      "Selects workloads",
+      "default/cart",
+      "default/cart"
+     ],
+     "why": "Helm template: keel does not render charts"
+    },
+    {
+     "link": [
+      "Selects workloads",
+      "default/catalogue",
+      "default/catalogue"
+     ],
+     "why": "Helm template: keel does not render charts"
+    },
+    {
+     "link": [
+      "Selects workloads",
+      "default/dispatch",
+      "default/dispatch"
+     ],
+     "why": "Helm template: keel does not render charts"
+    },
+    {
+     "link": [
+      "Selects workloads",
+      "default/mongodb",
+      "default/mongodb"
+     ],
+     "why": "Helm template: keel does not render charts"
+    },
+    {
+     "link": [
+      "Selects workloads",
+      "default/mysql",
+      "default/mysql"
+     ],
+     "why": "Helm template: keel does not render charts"
+    },
+    {
+     "link": [
+      "Selects workloads",
+      "default/payment",
+      "default/payment"
+     ],
+     "why": "Helm template: keel does not render charts"
+    },
+    {
+     "link": [
+      "Selects workloads",
+      "default/rabbitmq",
+      "default/rabbitmq"
+     ],
+     "why": "Helm template: keel does not render charts"
+    },
+    {
+     "link": [
+      "Selects workloads",
+      "default/ratings",
+      "default/ratings"
+     ],
+     "why": "Helm template: keel does not render charts"
+    },
+    {
+     "link": [
+      "Selects workloads",
+      "default/redis",
+      "default/redis"
+     ],
+     "why": "Helm template: keel does not render charts"
+    },
+    {
+     "link": [
+      "Selects workloads",
+      "default/shipping",
+      "default/shipping"
+     ],
+     "why": "Helm template: keel does not render charts"
+    },
+    {
+     "link": [
+      "Selects workloads",
+      "default/user",
+      "default/user"
+     ],
+     "why": "Helm template: keel does not render charts"
+    },
+    {
+     "link": [
+      "Selects workloads",
+      "default/web",
+      "default/web"
+     ],
+     "why": "Helm template: keel does not render charts"
+    },
+    {
+     "link": [
+      "Binds queue",
+      "robot-shop",
+      "orders"
+     ],
+     "why": "Go: dispatch/main.go is not read for messaging"
+    },
+    {
+     "link": [
+      "Consumed by",
+      "orders",
+      "dispatch/main.go"
+     ],
+     "why": "Go: dispatch/main.go is not read for messaging"
+    }
+   ]
+  },
+  "fastapi-template": {
+   "app": "fastapi-template",
+   "kinds": [
+    "Builds from",
+    "Depends on",
+    "Foreign key"
+   ],
+   "links": [
+    [
+     "Builds from",
+     "backend",
+     "backend/Dockerfile"
+    ],
+    [
+     "Builds from",
+     "playwright",
+     "frontend/Dockerfile.playwright"
+    ],
+    [
+     "Depends on",
+     "adminer",
+     "db"
+    ],
+    [
+     "Depends on",
+     "backend",
+     "db"
+    ],
+    [
+     "Depends on",
+     "playwright",
+     "backend"
+    ],
+    [
+     "Depends on",
+     "playwright",
+     "mailpit"
+    ]
+   ],
+   "note": "Compose files and SQLModel tables.",
+   "missed": [
+    {
+     "link": [
+      "Foreign key",
+      "item",
+      "user"
+     ],
+     "why": "SQLModel Field(foreign_key=...) and Alembic create_table are not read yet"
+    }
+   ]
+  },
+  "juice-shop": {
+   "app": "juice-shop",
+   "kinds": [
+    "Builds from",
+    "Depends on",
+    "Resource reference"
+   ],
+   "links": [
+    [
+     "Builds from",
+     "app",
+     "Dockerfile"
+    ],
+    [
+     "Builds from",
+     "juice-shop",
+     "infrastructure/Dockerfile"
+    ],
+    [
+     "Builds from",
+     "sut",
+     "test/smoke/Dockerfile"
+    ],
+    [
+     "Depends on",
+     "juice-shop",
+     "mongo"
+    ],
+    [
+     "Depends on",
+     "juice-shop",
+     "redis"
+    ],
+    [
+     "Depends on",
+     "nginx",
+     "juice-shop"
+    ],
+    [
+     "Resource reference",
+     "aws_ecs_service.juice_shop",
+     "aws_ecs_cluster.juice_shop"
+    ],
+    [
+     "Resource reference",
+     "aws_ecs_service.juice_shop",
+     "aws_ecs_task_definition.juice_shop"
+    ],
+    [
+     "Resource reference",
+     "aws_ecs_service.juice_shop",
+     "aws_lb_listener.http"
+    ],
+    [
+     "Resource reference",
+     "aws_ecs_service.juice_shop",
+     "aws_lb_target_group.juice_shop"
+    ],
+    [
+     "Resource reference",
+     "aws_ecs_service.juice_shop",
+     "aws_security_group.ecs"
+    ],
+    [
+     "Resource reference",
+     "aws_ecs_service.juice_shop",
+     "aws_subnet.public"
+    ],
+    [
+     "Resource reference",
+     "aws_ecs_task_definition.juice_shop",
+     "aws_cloudwatch_log_group.juice_shop"
+    ],
+    [
+     "Resource reference",
+     "aws_ecs_task_definition.juice_shop",
+     "aws_efs_access_point.juice_shop_data"
+    ],
+    [
+     "Resource reference",
+     "aws_ecs_task_definition.juice_shop",
+     "aws_efs_file_system.juice_shop_data"
+    ],
+    [
+     "Resource reference",
+     "aws_ecs_task_definition.juice_shop",
+     "aws_iam_role.ecs_execution"
+    ],
+    [
+     "Resource reference",
+     "aws_efs_access_point.juice_shop_data",
+     "aws_efs_file_system.juice_shop_data"
+    ],
+    [
+     "Resource reference",
+     "aws_efs_mount_target.juice_shop_data",
+     "aws_efs_file_system.juice_shop_data"
+    ],
+    [
+     "Resource reference",
+     "aws_efs_mount_target.juice_shop_data",
+     "aws_security_group.efs"
+    ],
+    [
+     "Resource reference",
+     "aws_efs_mount_target.juice_shop_data",
+     "aws_subnet.public"
+    ],
+    [
+     "Resource reference",
+     "aws_iam_role_policy_attachment.ecs_execution",
+     "aws_iam_role.ecs_execution"
+    ],
+    [
+     "Resource reference",
+     "aws_internet_gateway.main",
+     "aws_vpc.main"
+    ],
+    [
+     "Resource reference",
+     "aws_lb.juice_shop",
+     "aws_security_group.alb"
+    ],
+    [
+     "Resource reference",
+     "aws_lb.juice_shop",
+     "aws_subnet.public"
+    ],
+    [
+     "Resource reference",
+     "aws_lb_listener.http",
+     "aws_lb.juice_shop"
+    ],
+    [
+     "Resource reference",
+     "aws_lb_listener.http",
+     "aws_lb_target_group.juice_shop"
+    ],
+    [
+     "Resource reference",
+     "aws_lb_listener.https",
+     "aws_iam_server_certificate.juice_shop_tls"
+    ],
+    [
+     "Resource reference",
+     "aws_lb_listener.https",
+     "aws_lb.juice_shop"
+    ],
+    [
+     "Resource reference",
+     "aws_lb_listener.https",
+     "aws_lb_target_group.juice_shop"
+    ],
+    [
+     "Resource reference",
+     "aws_lb_target_group.juice_shop",
+     "aws_vpc.main"
+    ],
+    [
+     "Resource reference",
+     "aws_route_table.public",
+     "aws_internet_gateway.main"
+    ],
+    [
+     "Resource reference",
+     "aws_route_table.public",
+     "aws_vpc.main"
+    ],
+    [
+     "Resource reference",
+     "aws_route_table_association.public",
+     "aws_route_table.public"
+    ],
+    [
+     "Resource reference",
+     "aws_route_table_association.public",
+     "aws_subnet.public"
+    ],
+    [
+     "Resource reference",
+     "aws_security_group.alb",
+     "aws_vpc.main"
+    ],
+    [
+     "Resource reference",
+     "aws_security_group.ecs",
+     "aws_security_group.alb"
+    ],
+    [
+     "Resource reference",
+     "aws_security_group.ecs",
+     "aws_vpc.main"
+    ],
+    [
+     "Resource reference",
+     "aws_security_group.efs",
+     "aws_security_group.ecs"
+    ],
+    [
+     "Resource reference",
+     "aws_security_group.efs",
+     "aws_vpc.main"
+    ],
+    [
+     "Resource reference",
+     "aws_subnet.public",
+     "aws_vpc.main"
+    ]
+   ],
+   "note": "Compose files and the Terraform modules in terraform/ and infrastructure/terraform/ (the same resources, so each link counts once)."
+  }
+ }
+}

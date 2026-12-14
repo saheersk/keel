@@ -62,6 +62,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: pip install -e .
+      - run: pip install -e ".[architecture]"
       - name: score against the answer key
         run: python bench/run.py --check
+      - name: score architecture links (precision and recall per link type)
+        run: python bench/architecture.py --check

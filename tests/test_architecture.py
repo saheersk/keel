@@ -5,6 +5,9 @@ import pytest
 
 from keel import architecture
 
+from . import contract_sample
+from .contract_sample import BASE_FILES, HEAD_FILES, git_repo
+
 FIXTURE = Path(__file__).parent / "fixtures/topology"
 
 
@@ -222,3 +225,90 @@ def test_schema_catalog_validation(tmp_path):
     bad.write_text('[{"table":"public.orders; DROP","column":"id"}]')
     with pytest.raises(RuntimeError, match="Invalid schema catalog"):
         analyze(tmp_path, catalog=bad)
+
+
+def test_contract_changes_between_commits(tmp_path):
+    from keel import pipeline
+    repo = tmp_path / "shop"
+    contract_sample.build(repo)
+    g = pipeline.build(repo, "HEAD~1", "HEAD")
+    architecture.attach(g, [repo], "HEAD", None, base="HEAD~1")
+    ch = g["architecture"]["changes"]
+    got = {(c["level"], c["rule"], c["name"], c["id"].split(":")[-1]) for c in ch["checks"]}
+    expected = {
+        ("breaking", "removed", "DELETE /orders/{id}", "DELETE /orders/{id}"),
+        ("breaking", "now-required", "GET /orders", "query limit"),
+        ("breaking", "new-required-input", "GET /orders", "header region"),
+        ("breaking", "field-removed", "GET /orders", "response total"),
+        ("breaking", "type-changed", "POST /orders", "body sku"),
+        ("breaking", "removed", "Query.order", "Query.order"),
+        ("breaking", "now-required", "Query.orders", "arg status"),
+        ("breaking", "field-removed", "Order", "note"),
+        ("breaking", "new-required-input", "NewOrder", "qty"),
+        ("breaking", "removed", "shop.Orders/DeleteOrder", "shop.Orders/DeleteOrder"),
+        ("breaking", "type-changed", "shop.Order", "total"),
+        ("breaking", "number-changed", "shop.Order", "code"),
+        ("breaking", "column-dropped", "orders", "legacy"),
+        ("risky", "column-dropped", "orders", "note"),
+        ("breaking", "not-null-without-default", "orders", "region"),
+        ("risky", "index-without-concurrently", "orders", "total"),
+        ("risky", "column-type-change", "orders", "total"),
+        ("breaking", "table-dropped", "audit", "audit"),
+        ("risky", "table-dropped", "gone", "gone"),
+        ("breaking", "no-publisher", "orders", "orders"),
+        ("breaking", "no-consumer", "invoices", "invoices"),
+    }
+    assert got == expected, (got - expected, expected - got)
+    by = {c["id"].split(":", 1)[0] + ":" + c["name"] + ":" + c["id"].split(":")[-1]: c for c in ch["checks"]}
+    legacy = by["column-dropped:orders:legacy"]
+    assert [c["name"] for c in legacy["consumers"]] == ["totals"] and legacy["consumers"][0]["line"] == 2
+    assert "orders.v2" in by["no-publisher:orders:orders"]["detail"]
+    assert ["listen"] == [c["name"] for c in by["no-publisher:orders:orders"]["consumers"]]
+    assert by["removed:Query.order:Query.order"]["consumers"] == []  # the only client query was removed with it
+    assert "Order" not in {c["name"] for c in ch["checks"] if c["rule"] == "type-changed"}  # Int -> Int! is safe for output
+    assert ch["counts"]["breaking"] == 17 and ch["counts"]["risky"] == 4
+    assert ch["counts"]["removed"] >= 4 and any(r["name"] == "fresh" and r["change"] == "added" for r in ch["resources"])
+    assert any(lk["kind"] == "Publishes" and lk["target"] == "orders.v2" and lk["change"] == "added" for lk in ch["links"])
+    assert g["diff"]["impact"]["risk"]["level"] == "high"
+    assert "private" not in json.dumps(g["architecture"])  # examples and defaults are never kept
+    assert resource(g["architecture"], "Query.orders")["fields"]["arg region"] == "String · has default"
+
+
+def test_fail_on_breaking_and_pr_comment(tmp_path):
+    import subprocess
+    import sys
+
+    from keel import pr
+    repo = tmp_path / "shop"
+    repo.mkdir()
+    git_repo(repo, BASE_FILES, "base")
+    keel = [sys.executable, "-m", "keel", "analyze", str(repo), "--out", str(tmp_path / "map"), "--quiet", "--no-cache"]
+    clean = subprocess.run([*keel, "--base", "HEAD", "--fail-on", "breaking"], capture_output=True, text=True)
+    assert clean.returncode == 0, clean.stderr
+    git_repo(repo, HEAD_FILES, "head")
+    bad = subprocess.run([*keel, "--base", "HEAD~1", "--fail-on", "breaking", "--report", str(tmp_path / "r.md")], capture_output=True, text=True)
+    assert bad.returncode == 1 and "17 breaking change(s)" in bad.stderr
+    report = (tmp_path / "r.md").read_text()
+    assert "### Contract and schema changes" in report and "Used by `totals`" in report
+    data = json.loads((tmp_path / "map" / "graph.json").read_text())
+    assert data["architecture"]["changes"]["counts"]["breaking"] == 17
+    no_base = subprocess.run([*keel, "--fail-on", "risky"], capture_output=True, text=True)
+    assert no_base.returncode != 0 and "add --base REF" in no_base.stderr
+    gate = tmp_path / "gate"
+    out = subprocess.run([sys.executable, "-m", "keel.pr", str(repo), "HEAD~1", "HEAD", "--fail-on", "risky", "--gate", str(gate)], capture_output=True, text=True, check=True).stdout
+    assert gate.read_text() == "21" and "17 breaking · 4 risky" in out and "used by `totals`" in out
+    assert pr.render(pr.pipeline.build(repo, "HEAD~1", "HEAD")).count("Contract") == 0  # no architecture: no section
+
+
+def test_class_constants_and_terraform_modules(tmp_path):
+    (tmp_path / "publisher.py").write_text("import pika\n\n\nclass Publisher:\n    EXCHANGE = 'robot-shop'\n\n"
+                                          "    def send(self, channel):\n        channel.basic_publish(exchange=self.EXCHANGE, routing_key='orders', body=b'1')\n")
+    (tmp_path / "infra").mkdir()
+    (tmp_path / "infra" / "network.tf").write_text('resource "aws_vpc" "main" {}\n')
+    (tmp_path / "infra" / "main.tf").write_text('resource "aws_subnet" "a" {\n  vpc_id = aws_vpc.main.id\n}\n')
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "main.tf").write_text('resource "aws_subnet" "b" {\n  vpc_id = aws_vpc.main.id\n}\n')  # another module: no link
+    _, links = analyze(tmp_path)
+    assert ("publisher.py", "Publishes", "robot-shop") in links
+    assert ("aws_subnet.a", "Resource reference", "aws_vpc.main") in links
+    assert ("aws_subnet.b", "Resource reference", "aws_vpc.main") not in links

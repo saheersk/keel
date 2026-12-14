@@ -28,11 +28,23 @@ def ddl(out, stmt):
     for action in stmt.args.get("actions") or []:
         if isinstance(action, exp.Drop) and str(action.args.get("kind")).upper() == "COLUMN":
             out.drop_field(src, action.this.name)
+            out.migration("Drop column", src, action.this.name, line(action))
         elif isinstance(action, exp.RenameColumn):
             out.rename_field(src, action.this.name, action.args["to"].name)
+            out.migration("Rename column", src, action.this.name, line(action))
         elif isinstance(action, exp.AlterRename) and isinstance(action.this, exp.Table):
             out.rename_table(src, table(action.this), line(action))
             return
+        elif isinstance(action, exp.AlterColumn):
+            if action.args.get("dtype"):
+                out.retype_field(src, action.this.name, action.args["dtype"].sql(dialect="postgres"))
+                out.migration("Column type change", src, action.this.name, line(action))
+            if action.args.get("allow_null") is False:
+                out.migration("Set NOT NULL", src, action.this.name, line(action))
+        elif isinstance(action, exp.ColumnDef):
+            flags = [type(c.args.get("kind")) for c in action.constraints]
+            if exp.NotNullColumnConstraint in flags and exp.DefaultColumnConstraint not in flags and exp.PrimaryKeyColumnConstraint not in flags:
+                out.migration("NOT NULL without default", src, action.name, line(action))
     for col in stmt.find_all(exp.ColumnDef):
         kind = col.args.get("kind")
         flags = [type(c.args.get("kind")) for c in col.constraints]
@@ -76,6 +88,8 @@ def index(out, stmt):
     if cols:
         src = out.node("Table", table(target), line(target), declared=False)
         out.key(src, cols, "unique index" if stmt.args.get("unique") else "index", idx.name)
+        if not stmt.args.get("concurrently"):
+            out.migration("Index without CONCURRENTLY", src, ", ".join(cols), line(target))
 
 
 def drop(out, stmt):
@@ -181,7 +195,7 @@ def sqlalchemy(out, text):
 
 
 def alembic(out, text):
-    """Indexes and unique constraints created in Alembic revisions. Revision order is not known, so drops are not applied."""
+    """Indexes, unique constraints and new NOT NULL columns in Alembic revisions. Revision order is not known, so drops are not applied."""
     for call in ast.walk(ast.parse(text)):
         if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute) or call.func.attr not in {"create_index", "create_unique_constraint"}:
             continue
@@ -195,3 +209,15 @@ def alembic(out, text):
             src = out.node("Table", args[1].value, call.lineno, declared=False)
             label = args[0].value if isinstance(args[0], ast.Constant) else ast.unparse(args[0])
             out.key(src, cols, "unique index" if unique else "index", str(label))
+            if call.func.attr == "create_index" and not any(k.arg == "postgresql_concurrently" and isinstance(k.value, ast.Constant) and k.value.value for k in call.keywords):
+                out.migration("Index without CONCURRENTLY", src, ", ".join(cols), call.lineno)
+    for call in ast.walk(ast.parse(text)):
+        # op.add_column("t", sa.Column("c", sa.Integer(), nullable=False)) with no server_default fails on a table with rows
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "add_column" and len(call.args) >= 2:
+            name, column = call.args[:2]
+            if not (isinstance(name, ast.Constant) and isinstance(name.value, str) and isinstance(column, ast.Call) and column.args):
+                continue
+            kw = {k.arg: k.value for k in column.keywords}
+            label = column.args[0]
+            if isinstance(label, ast.Constant) and isinstance(label.value, str) and isinstance(kw.get("nullable"), ast.Constant) and kw["nullable"].value is False and "server_default" not in kw:
+                out.migration("NOT NULL without default", out.node("Table", name.value, call.lineno, declared=False), label.value, call.lineno)

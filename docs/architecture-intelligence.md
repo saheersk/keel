@@ -30,6 +30,38 @@ The Markdown report summarizes the inventory and lists each finding with its id.
 9. In Messaging, select payments.DLT. The dead-letter topic follows the payments naming convention and nothing reads it.
 10. Open **Portfolio** for every finding, and the Organization link that the team confirmed in `orders/keel.json`.
 
+## What a change breaks
+
+Add `--base` to compare the architecture of two commits. Keel maps both, then lists every contract, table and channel
+that was added, removed or changed, and checks each change. Try it on a generated repository with two commits:
+
+```sh
+python -m tests.contract_sample maps/contract-sample
+python -m keel analyze maps/contract-sample --base HEAD~1 --head HEAD --architecture --out maps/contracts --serve
+```
+
+The **PR map** opens with a Contracts and schema card. **Portfolio** lists the same changes, and a changed table or
+contract shows added, changed and removed fields in Architecture. REPORT.md and the GitHub Action comment carry them too.
+
+| Area | Breaking | Risky |
+|---|---|---|
+| OpenAPI | Operation removed. A new required parameter or body field, or an optional one made required. Input or response type changed. Response field removed. | |
+| GraphQL | Root field or type removed. Argument removed, added as required or made required. Input field added as required or made required. Field type changed (an output field that only becomes non-null is safe). | |
+| Protobuf and gRPC | Method or message removed. Field removed without reserving its number or name. Field number or type changed. Request or response message changed. | |
+| tRPC | Procedure removed. | |
+| Schema | Column dropped or renamed, or table dropped, while code that reads or writes the table still names it. `ADD COLUMN … NOT NULL` with no default on an existing table. | Column or table dropped with no user found. `CREATE INDEX` without `CONCURRENTLY` on an existing table. `SET NOT NULL`. Column type change. |
+| Messaging | A channel whose consumers remain after every publisher left, or that is still published after every consumer left. Keel names the channel they moved to when one appeared. | |
+
+Each change lists its users in the mapped repositories, with file and line, and the tests that reach them:
+HTTP calls in the code map, GraphQL and tRPC operations in source, code that reads or writes a table and still names
+the column, and code that publishes to or consumes a channel. A change with no user found says so. Clients,
+services and scripts outside the mapped repositories are never visible, so an empty list is not proof of safety.
+Migration checks only judge statements that are new in the change and only on tables that existed before it.
+
+Fail a build on these changes with `--fail-on breaking`, or on breaking and risky ones with `--fail-on risky`.
+Both need `--base`, and can be combined with a finding level: `--fail-on high --fail-on breaking`.
+The GitHub Action takes the same value: `with: {fail-on: breaking}`.
+
 ## Findings
 
 Findings are candidates for review, never verdicts. Each one keeps the file and evidence it came from.
@@ -85,16 +117,24 @@ and the report.
 |---|---|---|
 | Organization | Multiple local repositories, existing cross-repo code edges, shared channel names and contract candidates | Cluster identity, production exposure, owners and permission boundaries |
 | PostgreSQL | CREATE TABLE, ALTER foreign keys, unique constraints, indexes, SQL migrations in file order, explicit qualified equality joins and row lock clauses, SQLAlchemy fields, keys and helper factories, Alembic indexes, comparison with a supplied catalog export | Search path, dynamic SQL, type compatibility, Alembic revision order and locks outside supplied evidence |
-| Messaging | Common literal Kafka and RabbitMQ calls, consumer groups, dead-letter exchanges and dead-letter or retry naming, Python exchange bindings, Debezium table lists, snapshot mode and candidate default PostgreSQL topics | Exact broker identity, delivery guarantees, lag, transformed topic names and dynamic bindings |
-| Contracts | OpenAPI method/path matches, GraphQL root fields and operation documents, proto service signatures, common tRPC patterns | Compatibility, dynamic routing, generated clients, full type resolution and field-level runtime usage |
-| Infrastructure | Dockerfile stages, Compose dependencies and builds, Kubernetes resources and selector candidates, Terraform resource references within a file, Ansible play roles | Rendered overlays, effective resource limits, module expansion, actual deployments and drift |
+| Messaging | Common Kafka and RabbitMQ calls with literal or constant names, consumer groups, dead-letter exchanges and dead-letter or retry naming, Python exchange bindings, Debezium table lists, snapshot mode and candidate default PostgreSQL topics | Exact broker identity, delivery guarantees, lag, transformed topic names and dynamic bindings |
+| Contracts | OpenAPI method/path matches with parameters, request and response fields through local `$ref`, GraphQL root fields with arguments, object and input types, proto services and messages, common tRPC patterns, breaking changes between two commits | Dynamic routing, generated clients, remote `$ref`, nested field usage and clients outside the mapped repositories |
+| Infrastructure | Dockerfile stages, Compose dependencies and builds, Kubernetes resources and selector candidates, Terraform resource references within a module directory, Ansible play roles | Rendered overlays, effective resource limits, module expansion, actual deployments and drift |
 
 The topology is separate from test reach and the main call graph. Matching a resource does not increase measured coverage.
 A resource count is an inventory, never a production health rating. No connection to a database, cluster or broker is needed.
 The analyzer skips legacy, vendor, generated and test directories, symlinks and excluded paths. Files over 2 MB and parse failures appear in the skipped list.
 Do not include sensitive repositories in public maps. The standard map includes source, and names, paths, schemas and channel names can be sensitive.
 Use trusted local input. A static map can include references to retired resources and multiple deployment environments.
-An architecture analysis with --head reads that revision. --base compares the normal code map only. Snapshot evidence is external to those revisions.
+An architecture analysis with --head reads that revision, and --base maps the base revision too. Snapshot and catalog evidence apply to the head only.
+
+## Accuracy benchmark
+
+`python bench/architecture.py` maps the topology sample and three open-source applications at pinned commits and scores
+every link type for precision and recall against [bench/architecture.json](../bench/architecture.json), an answer key a
+person checked in the source. A link keel reports that is not in the key fails `--check` in CI, and so does a listed link
+that goes missing. Real links keel cannot see yet stay in the key under `missed` with the reason, so recall shows them:
+today Helm templates, messaging in Go, and SQLModel foreign keys.
 
 ## Optional PostgreSQL wait snapshot
 
@@ -110,9 +150,9 @@ Use an approved monitoring export. Leave out credentials, query text, customers 
 
 | Milestone | Priority | Deliverable | Acceptance check |
 |---|---|---|---|
-| 2.7 | P0 | Evidence and organization graph | Benchmark each supported edge type. Show both precision and recall. Every inferred edge has a reason and an unresolved state. |
+| 2.7 (benchmark delivered in 2.9) | P0 | Evidence and organization graph | Benchmark each supported edge type. Show both precision and recall. Every inferred edge has a reason and an unresolved state. |
 | 2.8 (delivered in part) | P0 | Schema and event lineage | Reconcile read-only catalog exports with migrations, indexes, uniqueness and cardinality. Distinguish broker, environment, consumer group, dead-letter route, retry and CDC snapshot versus stream. |
-| 2.9 | P0 | Contract changes and PR impact | Compare OpenAPI, GraphQL, protobuf and tRPC types. A removed field must identify known consumers and tests, with unknown consumers shown explicitly. |
+| 2.9 (delivered) | P0 | Contract changes and PR impact | Compare OpenAPI, GraphQL, protobuf and tRPC types. A removed field must identify known consumers and tests, with unknown consumers shown explicitly. |
 | 3.0 | P0 | Deployment and ownership | Connect service → image digest → deployment → environment → owner. Resolve Terraform modules, rendered Kubernetes manifests and Ansible role dependencies. Keep dev and production distinct. |
 | 3.1 | P1 | Operational evidence | Correlate lock waits, queue backlog, CDC lag and deployment events with customer journeys. Include timestamps, freshness and sampling limits. |
 | 3.2 | P1 | Business and planning | Rank affected journeys by criticality, evidence and owner. Show recovery and cost scenarios only with user-supplied inputs. |
