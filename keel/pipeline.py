@@ -8,7 +8,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import brief, cache, config, coverage, diff, findings, git, graph, identity, reach, team
+from . import brief, cache, config, coverage, diff, findings, git, graph, identity, reach, system, team
 from .analyzers import analyze_tree, combine
 
 # keel watch keeps parsed files in memory and re-analyzes on every save: writing each working-tree
@@ -85,6 +85,7 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
     for root in roots:
         prefix = root.name + "/" if len(roots) > 1 else ""
         git.annotate_owners(nodes, {prefix + k: v for k, v in _ownership(root).items()})
+    system.externals(nodes, cfg)
     graph.set_degrees(nodes, edges)
     cov = coverage.compute(nodes, edges, measured)
     found = _findings(cur, cfg)
@@ -116,6 +117,8 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
         "coverage": cov,
         "findings": found,
         "servers": cur.get("servers", []),
+        "gateways": system.gateways(cur.get("proxies", []), nodes, cur.get("ports", {}), cfg),
+        "infra": system.infra(cfg),
         "skippedFiles": cur.get("skippedFiles", []),
         "issues": structural_issues(nodes, edges),
         "callers": reach.breakdown(nodes, edges, cur.get("unresolvedCalls")),
@@ -126,6 +129,7 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
             "watch": cfg.get("watch", []),
             "ui": cfg.get("ui", {}),
             "capacity": cfg.get("capacity", {}),
+            "infra": cfg.get("infra", {}),
         },
     }
     called = {e["target"] for e in edges if e["kind"] == "http" and e.get("change") != "removed" and not nodes.get(e["source"], {}).get("servers")}

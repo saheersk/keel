@@ -15,7 +15,7 @@
     const kinds = (k) => nodes.filter((n) => n.kind === k);
     const httpIn = new Map();
     for (const e of G.edges) if (e.kind === "http") httpIn.set(e.target, (httpIn.get(e.target) || 0) + 1);
-    const eps = kinds("endpoint");
+    const eps = kinds("endpoint").filter((e) => e.mounted !== false);  // a route file nothing mounts serves no traffic
     // traffic share: endpoints called from more places in the apps get more of the traffic
     const weight = (e) => 1 + (httpIn.get(e.id) || 0);
     const total = eps.reduce((s, e) => s + weight(e), 0) || 1;
@@ -28,10 +28,16 @@
     const groups = Object.create(null);
     for (const x of costs) { const g = x.e.server || (x.e.group || "api").split(".").pop(); (groups[g] ??= { name: g, share: 0, eps: 0, ids: [] }).share += x.w; groups[g].eps++; groups[g].ids.push(x.e.id); }
     const apps = [...new Set(kinds("page").map((p) => p.app).filter(Boolean))];
+    // Redis and other key-value stores are their own box, not database tables
+    const tables = kinds("table").filter((t) => !t.store), stores = kinds("table").filter((t) => t.store);
+    const outside = kinds("external");
     return {
-      apps: apps.length ? apps : kinds("page").length ? ["app"] : [], eps, costs,
-      tables: kinds("table"), jobs: kinds("job"), externals: kinds("external"),
-      hotReads: kinds("table").sort((a, b) => (reads.get(b.id) || 0) - (reads.get(a.id) || 0)).slice(0, 3).map((t) => t.name),
+      apps: apps.length ? apps : kinds("page").length ? ["app"] : [], eps, costs, stores,
+      tables, jobs: kinds("job"),
+      externals: outside.filter((x) => !x.internal).sort((a, b) => Number(!!a.unresolved) - Number(!!b.unresolved)),
+      internals: outside.filter((x) => x.internal),
+      gateways: (G.gateways || []).filter((g) => g.routes?.length), infra: G.infra || {},
+      hotReads: tables.slice().sort((a, b) => (reads.get(b.id) || 0) - (reads.get(a.id) || 0)).slice(0, 3).map((t) => t.name),
       groups: Object.values(groups).sort((a, b) => b.share - a.share),
       loops: (G.findings || []).filter((f) => f.rule === "performance.query-in-loop" && f.scope !== "dev"),
       unbounded: (G.findings || []).filter((f) => f.rule === "performance.unbounded-list" && f.scope !== "dev"),
@@ -49,7 +55,8 @@
     const loops = new Set(costs.flatMap((x) => x.c.loops.map((f) => f.id)));
     return {
       ...sys, costs: costs.map((x) => ({ ...x, w: x.w / total })), eps: costs.map((x) => x.e),
-      tables, externals: used((c) => c.ext), jobs: costs.some((x) => x.c.jobs) ? sys.jobs : [],
+      tables, externals: used((c) => c.ext).filter((x) => !x.internal), internals: used((c) => c.ext).filter((x) => x.internal),
+      stores: used((c) => c.stores || []), jobs: costs.some((x) => x.c.jobs) ? sys.jobs : [],
       hotReads: tables.slice(0, 3).map((t) => t.name), loops: sys.loops.filter((f) => loops.has(f.id)),
       groups: sys.groups.filter((g) => g.ids.some((i) => keep.has(i))),
     };
@@ -68,14 +75,19 @@
 
   // ------------------------------------------------------------ upgrades the team can try, each grounded in something the map found
   function upgradesFor(sys) {
-    const ext = sys.externals.filter((x) => x.name !== "HTTP").map((x) => x.name);
-    const busiest = sys.groups[0];
+    const ext = sys.externals.filter((x) => x.name !== "HTTP" && !x.unresolved).map((x) => x.name);
+    const busiest = sys.groups[0], base = baseCfg(), infra = sys.infra;
+    const store = cacheName(sys);
     return [
       sys.loops.length && { id: "batch", icon: "⚡", title: "Fetch lists in one query", cost: "code", why: `${sys.loops.length} place${sys.loops.length > 1 ? "s" : ""} ask the database once per item (${sys.loops.slice(0, 2).map((f) => f.node.split(".").pop()).join(", ")}).`, apply: (m) => ({ ...m, loopFactor: 1 }) },
-      sys.tables.length && { id: "cache", icon: "◇", title: "Add a cache (Redis) for hot reads", cost: "$", why: `The most-read tables are ${sys.hotReads.join(", ")}. Caching them takes most reads off the database.`, apply: (m) => ({ ...m, cacheHit: 0.7 }), box: "cache" },
-      sys.tables.length && { id: "replica", icon: "⧉", title: "Add a database read replica", cost: "$$", why: "Reads go to a copy of the database, so writes keep the main one to themselves.", apply: (m) => m, count: "replicas" },
-      ext.length && { id: "queue", icon: "⇢", title: `Move ${ext.slice(0, 2).join(" and ")} calls to background workers`, cost: "code", why: "People stop waiting on outside companies, and a slow outside service no longer ties up the API's threads.", apply: (m) => ({ ...m, extInline: 0 }), box: "workers" },
-      { id: "scale", icon: "▣", title: "Run a second API server behind a load balancer", cost: "$$", why: "Doubles CPU and threads. Needs the API to keep no state in memory between requests.", apply: (m) => m, count: "servers" },
+      sys.tables.length && (store
+        ? { id: "cache", icon: "◇", title: `Cache hot reads in the ${store} you already have`, cost: "code", inPlace: `${store} already runs here`, why: `The most-read tables are ${sys.hotReads.join(", ")}. Keeping them in ${store} takes most reads off the database, with no new server to run.`, apply: (m) => ({ ...m, cacheHit: 0.7 }), box: "cache" }
+        : { id: "cache", icon: "◇", title: "Add a cache (Redis) for hot reads", cost: "$", why: `The most-read tables are ${sys.hotReads.join(", ")}. Caching them takes most reads off the database.`, apply: (m) => ({ ...m, cacheHit: 0.7 }), box: "cache" }),
+      sys.tables.length && { id: "replica", icon: "⧉", title: base.replicas ? "Add another database read replica" : "Add a database read replica", cost: "$$", count: "replicas",
+        inPlace: base.replicas ? `${base.replicas} read cop${base.replicas > 1 ? "ies" : "y"} in place` : "", why: "Reads go to a copy of the database, so writes keep the main one to themselves.", apply: (m) => m },
+      ext.length && { id: "queue", icon: "⇢", title: `Move ${ext.slice(0, 2).join(" and ")} calls to ${sys.jobs.length ? "the background workers you already run" : "background workers"}`, cost: "code", why: "People stop waiting on outside companies, and a slow outside service no longer ties up the API's threads.", apply: (m) => ({ ...m, extInline: 0 }), box: "workers" },
+      { id: "scale", icon: "▣", title: infra.loadBalancer ? "Add one more API server behind your load balancer" : "Run a second API server behind a load balancer", cost: "$$", count: "servers",
+        inPlace: infra.loadBalancer ? `load balancer in place · ${base.servers} server${base.servers > 1 ? "s" : ""}` : "", why: "More CPU and threads. Needs the API to keep no state in memory between requests.", apply: (m) => m },
       busiest && sys.groups.length > 2 && { id: "split", icon: "◈", title: `Split "${busiest.name}" into its own service`, cost: "$$$", why: `It takes about ${Math.round(busiest.share * 100)}% of traffic (${busiest.eps} endpoints). On its own it can scale without the rest, and a spike there stops slowing everything else down.`, apply: (m) => ({ ...m, instances: m.instances * (1 + busiest.share) }), box: "split" },
       { id: "fast", icon: "⚙", title: "Rewrite the hottest CPU path in Go or Rust", cost: "$$$", why: "Only worth it when CPU is the limit: compiled code does the same work with a fraction of the CPU. Usually the last step, after the cheaper fixes.", apply: (m) => ({ ...m, cpuFactor: m.cpuFactor * 0.35 }) },
     ].filter(Boolean);
@@ -83,8 +95,9 @@
 
   // ------------------------------------------------------------ simulate the whole system at a traffic level
   function simulate(sys, p, rps, mods) {
-    let cpu = 0, q = 0, ext = 0, lat = 0;
+    let cpu = 0, q = 0, ext = 0, lat = 0, kv = 0;
     for (const { w, c } of sys.costs) {
+      kv += w * (c.kv || 0);
       const loopQ = c.loops.length * (mods.loopFactor ?? p.itemsPerList);
       const qq = c.db + loopQ;
       const cc = (1.2 + 0.12 * c.units + 0.08 * qq + 0.02 * p.itemsPerList * c.unbounded.length) * mods.cpuFactor;
@@ -92,21 +105,62 @@
       cpu += w * cc; q += w * qq; ext += w * c.ext.length; lat += w * (cc + qq * p.dbMs + ee * p.externalMs);
     }
     const dbQ = q * (1 - (mods.cacheHit || 0) * 0.8);  // the cache serves most reads
+    // a size from --infra already counts every replica of that workload: the load balancer's servers are in it
+    const inst = mods.instances / (p.replicas ? baseCfg().servers : 1);
     const load = {
-      api: (rps * cpu) / (p.cores * 1000 * mods.instances),
-      threads: (rps * lat) / (p.workers * p.threads * 1000 * mods.instances),
+      api: (rps * cpu) / (p.cores * 1000 * inst),
+      threads: (rps * lat) / (p.workers * p.threads * 1000 * inst),
       db: (rps * dbQ * p.dbMs) / (p.dbPool * 1000 * mods.dbScale),
-      cache: mods.cacheHit ? (rps * q * 0.8) / 50000 : 0,
+      cache: (rps * (kv + (mods.cacheHit ? q * 0.8 : 0))) / (50000 * (window.KEEL.infra?.cache?.nodes || 1)),
       workers: mods.extInline ? 0.05 : Math.min(2, (rps * ext * p.externalMs) / (p.workers * p.threads * 1000)),
       ext: rps * ext,
     };
     const worst = Math.max(load.api, load.threads, load.db);
     const bottleneck = worst === load.db ? "database" : worst === load.api ? "API CPU" : "API threads";
-    return { load, worst, bottleneck, cap: rps / Math.max(worst, 1e-9), fail: worst > 1 ? 1 - 1 / worst : 0, lat };
+    return { load, worst, bottleneck, kind: bottleneck, cap: rps / Math.max(worst, 1e-9), fail: worst > 1 ? 1 - 1 / worst : 0, lat };
+  }
+  // what is already running, from keel.json → infra or --infra: servers behind the load balancer, read copies of the database
+  function baseCfg() {
+    const infra = window.KEEL.infra || {};
+    return { servers: Math.max(1, Math.round(infra.loadBalancer?.targets || 1)), replicas: Math.max(0, Math.round((infra.database?.replicas || 1) - 1)) };
+  }
+  const title = (s) => String(s || "").replace(/^./, (c) => c.toUpperCase());
+  function cacheName(sys) {
+    const k = sys.infra?.cache?.kind;
+    return k && k !== "cache" ? title(k) : sys.stores.length ? sys.stores[0].name || "Redis" : sys.infra?.cache ? "Redis" : "";
+  }
+  // the size one server runs at: its own (keel.json → capacity.profiles.X.server, or --infra), or the chosen one for all
+  function profileOf(server, prof) {
+    const h = window.keel, P = h.PROFILES;
+    const k = prof === "@servers" ? (h.profileFor(server) || h.DEFAULT_PROFILE) : prof;
+    const name = P[k] ? k : h.DEFAULT_PROFILE in P ? h.DEFAULT_PROFILE : Object.keys(P)[0];
+    const pool = window.KEEL.infra?.database?.poolPerProcess;
+    const own = window.KEEL.config?.capacity?.profiles?.[name]?.dbPool;
+    return { ...P[name], name, ...(pool && !own ? { dbPool: pool * P[name].workers } : {}) };
+  }
+  // every server is its own group of processes with its own CPU: split the traffic by each server's endpoints,
+  // load each server at its own size, and the system's limit is the first server (or pool) to fill up
+  function simulateAll(sys, prof, rps, mods) {
+    const by = new Map();
+    for (const x of sys.costs) { const k = srvOf(x.e); if (!by.has(k)) by.set(k, []); by.get(k).push(x); }
+    const per = new Map(), load = { api: 0, threads: 0, db: 0, cache: 0, workers: 0, ext: 0 };
+    let cap = Infinity, worst = 0, fail = 0, lat = 0, kind = "API CPU", where = "";
+    for (const [k, xs] of by) {
+      const share = xs.reduce((a, x) => a + x.w, 0);
+      if (!share) continue;
+      const r = simulate({ ...sys, costs: xs.map((x) => ({ ...x, w: x.w / share })) }, profileOf(k, prof), rps * share, mods);
+      per.set(k, { ...r, share });
+      cap = Math.min(cap, r.cap / share); fail += share * r.fail; lat += share * r.lat;
+      if (r.worst >= worst) { worst = r.worst; kind = r.kind; where = k; }
+      for (const key in load) load[key] = key === "ext" || key === "cache" ? load[key] + r.load[key] : Math.max(load[key], r.load[key]);
+    }
+    if (!by.size) return { ...simulate(sys, profileOf("API", prof), rps, mods), per };
+    const label = by.size > 1 && kind !== "database" ? `${kind} of ${where.split("/").slice(-2).join("/")}` : kind;
+    return { load, worst, kind, bottleneck: label, where, cap, fail, lat, per };
   }
 
   // ------------------------------------------------------------ drawing
-  const S = { rps: 100, profile: null, added: new Set(), servers: 1, replicas: 0, packets: [], raf: 0, mounted: false };
+  const S = { rps: 100, profile: null, added: new Set(), servers: null, replicas: null, packets: [], raf: 0, mounted: false };
   const BASE = () => ({ loopFactor: undefined, cpuFactor: 1, extInline: 1, cacheHit: 0, dbScale: 1, instances: 1 });
   // the modifiers for a set of upgrades plus server and replica counts
   function modsFor(ups, added, servers, replicas) {
@@ -117,23 +171,23 @@
   // the growth path: starting from today's system, raise traffic until something nears its limit (80% busy), add the cheapest
   // fix for whatever is busiest, and repeat. Each step records the traffic at which it becomes needed. Code fixes come first,
   // then caching and workers, then more servers and replicas; a compiled rewrite only once many servers are not enough.
-  function ladderFor(sys, ups, p) {
+  function ladderFor(sys, ups, prof) {
     const has = new Set(ups.map((u) => u.id));
-    const cfg = { added: new Set(), servers: 1, replicas: 0 };
+    const cfg = { added: new Set(), ...baseCfg() };
     const steps = [];
     for (let i = 0; i < 120; i++) {
-      const cap = simulate(sys, p, 1, modsFor(ups, cfg.added, cfg.servers, cfg.replicas)).cap;
+      const cap = simulateAll(sys, prof, 1, modsFor(ups, cfg.added, cfg.servers, cfg.replicas)).cap;
       const at = cap * 0.8;
       if (at > 2e6) break;
-      const r = simulate(sys, p, at, modsFor(ups, cfg.added, cfg.servers, cfg.replicas));
+      const r = simulateAll(sys, prof, at, modsFor(ups, cfg.added, cfg.servers, cfg.replicas));
       let step = null;
       const want = (id) => has.has(id) && !cfg.added.has(id);
-      if (r.bottleneck === "database") {
+      if (r.kind === "database") {
         if (want("batch")) step = { id: "batch" };
         else if (want("cache")) step = { id: "cache" };
         else if (cfg.replicas < 8) step = { id: "replica", n: cfg.replicas + 1 };
       } else {
-        if (r.bottleneck === "API threads" && want("queue")) step = { id: "queue" };
+        if (r.kind === "API threads" && want("queue")) step = { id: "queue" };
         else if (want("batch") && sys.loops.length) step = { id: "batch" };
         else if (cfg.servers >= 12 && want("fast")) step = { id: "fast" };
         else if (cfg.servers < 64) step = { id: "scale", n: cfg.servers + 1 };
@@ -155,7 +209,7 @@
   }
   // the configuration the growth path reaches at a traffic level
   function configAt(ladder, rps) {
-    let cfg = { added: new Set(), servers: 1, replicas: 0 };
+    let cfg = { added: new Set(), ...baseCfg() };
     for (const st of ladder) if (st.at <= rps && st.cfg) cfg = st.cfg;
     return cfg;
   }
@@ -163,83 +217,141 @@
   const FRONT = new Set(["angular", "react", "vue", "next", "svelte", "nuxt"]);
   const srvOf = (e) => e.server || e.servers?.[0] || e.repo || "API";
   const serverNames = () => (window.KEEL.servers || []).filter((x) => !FRONT.has(x?.kind)).map((x) => (typeof x === "string" ? x : x?.name)).filter(Boolean);
+  const fmtMs = (x) => (x >= 1000 ? (x / 1000).toFixed(x % 1000 ? 1 : 0) + " s" : Math.round(x) + " ms");
+  const sizeLabel = (k) => window.keel.profileLabel ? window.keel.profileLabel(k) : k;
+  // which servers call each outside or internal service
+  function callerServers() {
+    if (S.extCallers) return S.extCallers;
+    const by = new Map(window.KEEL.nodes.map((n) => [n.id, n])), out = new Map();
+    for (const e of window.KEEL.edges) if (e.kind === "external") {
+      if (!out.has(e.target)) out.set(e.target, new Set());
+      for (const s of by.get(e.source)?.servers || []) out.get(e.target).add(s);
+    }
+    return (S.extCallers = out);
+  }
   function layout(sys) {
     const boxes = [];
-    const add = (id, x, y, title, sub, kind = "") => boxes.push({ id, x, y, w: 170, h: 78, title, sub, kind });
-    const appsY = 120, mid = 260;
+    const add = (id, x, y, title, sub, kind = "", extra = {}) => { const b = { id, x, y, w: 170, h: 78, title, sub, kind, ...extra }; boxes.push(b); return b; };
+    const appsY = 120, mid = 260, infra = sys.infra, base = baseCfg(), whole = !S.feature || S.feature === "all";
     const appsShown = sys.apps.length > 5 ? sys.apps.slice(0, 4) : sys.apps;
     appsShown.forEach((a, i) => add(`app:${a}`, 40, appsY + i * 110, a === "app" ? "Front end" : `${a} app`, "people click here", "client"));
     if (appsShown.length < sys.apps.length) add("app:more", 40, appsY + appsShown.length * 110, `+${sys.apps.length - appsShown.length} more apps`, "double-click to open", "client");
     if (!sys.apps.length) add("app:clients", 40, mid, "Callers", "scripts, other services", "client");
-    const lb = S.servers > 1 || S.added.has("split");
-    if (lb) add("lb", 250, mid, "Load balancer", "spreads requests", "lb");
-    const apiX = lb ? 460 : 300;
-    const processes = [...new Set([...sys.eps.map(e => srvOf(e)), ...(!S.feature || S.feature === "all" ? serverNames() : [])])];
-    if (!processes.length) processes.push("API");
-    const apiId = i => i === 0 ? "api" : "api"+i;
-    processes.forEach((name,i) => {
-      const count = sys.eps.filter(e => srvOf(e) === name).length;
-      add(apiId(i),apiX,mid - 50 + 102*i,(name === "API" ? "API server" : name) + (S.servers > 1 ? " ×"+S.servers : ""),count+" endpoints","api");
-      boxes[boxes.length - 1].process = name;
+    // in front of the servers, in request order: load balancer → proxy → gateway
+    let x = 250;
+    const front = [];
+    if (infra.loadBalancer || S.servers > 1 || S.added.has("split")) {
+      const kind = infra.loadBalancer?.kind;
+      add("lb", x, mid, "Load balancer", infra.loadBalancer ? `${kind && kind !== "loadBalancer" ? kind + " · " : ""}in place` : "spreads requests", "lb");
+      front.push("lb"); x += 210;
+    }
+    if (infra.proxy) {
+      const kind = infra.proxy.kind && infra.proxy.kind !== "proxy" ? title(infra.proxy.kind) + " proxy" : "Proxy";
+      add("proxy", x, mid, kind, infra.proxy.timeoutMs ? `timeout ${fmtMs(infra.proxy.timeoutMs)}` : "in front of the servers", "lb");
+      front.push("proxy"); x += 210;
+    }
+    const all = [...new Set([...sys.eps.map((e) => srvOf(e)), ...(whole ? serverNames() : [])])];
+    const behind = new Map();
+    for (const g of sys.gateways) for (const r of g.routes) if (r.to) behind.set(r.to, g.server);
+    const gws = sys.gateways.filter((g) => whole || all.includes(g.server) || g.routes.some((r) => all.includes(r.to)));
+    gws.forEach((g, i) => {
+      const covers = g.routes.map((r) => r.to).filter(Boolean);
+      add("gw" + i, x, mid - 50 + 102 * i, "Gateway", `${g.server.split("/").pop()} · ${g.routes.length} route${g.routes.length > 1 ? "s" : ""}`, "api", { process: g.server, gateway: g, covers });
     });
-    if (S.added.has("split")) add("svc", apiX, mid - 50 + 102*processes.length, (sys.groups[0]?.name || "API").slice(-14)+" service", "split out", "api");
+    if (gws.length) x += 210;
+    const processes = all.filter((p) => !gws.some((g) => g.server === p));
+    if (!processes.length && !gws.length) processes.push("API");
+    const apiX = Math.max(x, 300);
+    const apiId = (i) => (i === 0 ? "api" : "api" + i);
+    const sized = S.profile === "@servers";
+    processes.forEach((name, i) => {
+      const count = sys.eps.filter((e) => srvOf(e) === name).length;
+      const size = sized ? " · " + sizeLabel(profileOf(name, S.profile).name) : "";
+      add(apiId(i), apiX, mid - 50 + 102 * i, (name === "API" ? "API server" : name) + (S.servers > 1 ? " ×" + S.servers : ""), count + " endpoints" + size, "api", { process: name });
+    });
+    // the team's own services reached through a config key (keel.json → externals.X.internal)
+    sys.internals.forEach((n, i) => add(`int:${n.name}`, apiX, mid - 50 + 102 * (processes.length + i), n.name, `our service${n.configKey ? " · " + n.configKey : ""}`, "int", { node: n.id }));
+    if (S.added.has("split")) add("svc", apiX, mid - 50 + 102 * (processes.length + sys.internals.length), (sys.groups[0]?.name || "API").slice(-14) + " service", "split out", "api");
     const dataX = apiX + 260;
-    if (S.added.has("cache")) add("cache", dataX, mid - 160, "Cache (Redis)", `hot: ${sys.hotReads.slice(0, 2).join(", ")}`, "cache");
-    if (sys.tables.length) add("db", dataX, mid - 50, "Database", `${sys.tables.length} tables`, "db");
-    if (S.replicas) add("replica", dataX, mid + 60, S.replicas > 1 ? `Read replicas ×${S.replicas}` : "Read replica", "copies for reads", "db");
+    const store = cacheName(sys);
+    if (store || S.added.has("cache")) add("cache", dataX, mid - 160, store || "Cache (Redis)", S.added.has("cache") ? `hot: ${sys.hotReads.slice(0, 2).join(", ")}` : "cache & queue store", "cache");
+    const dbKind = infra.database?.kind && infra.database.kind !== "database" ? " · " + infra.database.kind : "";
+    if (sys.tables.length) add("db", dataX, mid - 50, "Database" + dbKind, `${sys.tables.length} tables${infra.database?.replicas > 1 ? ` · ${infra.database.replicas} nodes` : ""}`, "db");
+    if (S.replicas) add("replica", dataX, mid + 60, S.replicas > 1 ? `Read replicas ×${S.replicas}` : "Read replica", S.replicas <= base.replicas ? "in place" : "copies for reads", "db");
     const queued = sys.jobs.length || S.added.has("queue");
     if (queued) add("workers", dataX, mid + (S.replicas ? 170 : 80), "Queue + workers", `${sys.jobs.length + (S.added.has("queue") ? 1 : 0)} kinds of background job`, "workers");
     // big systems: show the 6 busiest outside services, the rest as one box you can open in the Map
     const extShown = sys.externals.length > 7 ? sys.externals.slice(0, 6) : sys.externals;
-    extShown.forEach((x, i) => add(`ext:${x.name}`, dataX + 250, 60 + i * 95, x.name, "outside company", "ext"));
+    extShown.forEach((n, i) => add(`ext:${n.name}`, dataX + 250, 60 + i * 95, n.name, n.unresolved ? "host not known" : n.configKey ? `outside · ${n.configKey}` : "outside company", "ext", { node: n.id }));
     if (extShown.length < sys.externals.length) add("ext:more", dataX + 250, 60 + extShown.length * 95, `+${sys.externals.length - extShown.length} more`, "double-click to open", "ext");
     const links = [];
     const ids = new Set(boxes.map((b) => b.id));
-    const apis = boxes.filter((b) => b.kind === "api").map((b) => b.id);
-    const lookup = new Map(window.KEEL.nodes.map(n=>[n.id,n]));
+    const at = (name) => { const i = processes.indexOf(name); return i >= 0 ? apiId(i) : null; };
+    const apis = boxes.filter((b) => b.kind === "api" && !b.gateway).map((b) => b.id);
+    const lookup = new Map(window.KEEL.nodes.map((n) => [n.id, n]));
     for (const edge of window.KEEL.edges) {
       if (edge.kind !== "http") continue;
       const target = lookup.get(edge.target);
-      const dest = processes.indexOf(target ? srvOf(target) : "API");
+      const dest = at(target ? srvOf(target) : "API");
       for (const server of lookup.get(edge.source)?.servers || []) {
-        const src = processes.indexOf(server);
-        if (src >= 0 && dest >= 0 && src !== dest && !links.some(l=>l[0]===apiId(src)&&l[1]===apiId(dest))) links.push([apiId(src),apiId(dest),"req"]);
+        const src = at(server);
+        if (src && dest && src !== dest && !links.some((l) => l[0] === src && l[1] === dest)) links.push([src, dest, "req"]);
       }
     }
-    for (const b of boxes.filter((x) => x.kind === "client")) for (const t of lb ? ["lb"] : processes.map((_,i)=>apiId(i))) links.push([b.id, t, "req"]);
-    if (lb) for (const a of apis) links.push(["lb", a, "req"]);
+    // what the front parts hand requests to: each gateway, and every server no gateway sits in front of
+    const served = [...boxes.filter((b) => b.gateway).map((b) => b.id), ...processes.filter((p) => !behind.has(p) || !gws.some((g) => g.server === behind.get(p))).map(at)];
+    const firstHop = front.length ? [front[0]] : served;
+    for (const b of boxes.filter((x) => x.kind === "client")) for (const t of firstHop) links.push([b.id, t, "req"]);
+    for (let i = 0; i + 1 < front.length; i++) links.push([front[i], front[i + 1], "req"]);
+    if (front.length) for (const t of served) links.push([front.at(-1), t, "req"]);
+    for (const b of boxes.filter((x) => x.gateway)) for (const to of b.covers) if (at(to)) links.push([b.id, at(to), "req"]);
     for (const a of apis) {
       if (ids.has("cache")) links.push([a, "cache", "read"]);
       if (ids.has("db")) links.push([a, "db", "query"]);
       if (ids.has("replica")) links.push([a, "replica", "read"]);
       if (ids.has("workers")) links.push([a, "workers", "job"]);
-      if (!S.added.has("queue")) for (const b of boxes.filter((x) => x.kind === "ext")) links.push([a, b.id, "ext"]);
     }
-    if (S.added.has("queue")) for (const b of boxes.filter((x) => x.kind === "ext")) links.push(["workers", b.id, "ext"]);
-    else if (ids.has("workers")) for (const b of boxes.filter((x) => x.kind === "ext").slice(0, 1)) links.push(["workers", b.id, "ext"]);
+    // each outside or internal service is linked from the servers whose code calls it
+    const callers = callerServers();
+    for (const b of boxes.filter((x) => x.kind === "ext" || x.kind === "int")) {
+      const from = b.id === "ext:more" ? new Set(sys.externals.slice(6).flatMap((n) => [...(callers.get(n.id) || [])])) : callers.get(b.node) || new Set();
+      const srcs = S.added.has("queue") && b.kind === "ext" ? ["workers"] : [...from].map(at).filter(Boolean);
+      for (const a of srcs.length ? srcs : apis) links.push([a, b.id, "ext"]);
+    }
+    if (!S.added.has("queue") && ids.has("workers")) for (const b of boxes.filter((x) => x.kind === "ext").slice(0, 1)) links.push(["workers", b.id, "ext"]);
     // Start each long column near the top so the first viewport shows useful routes.
-    if (processes.length > 5) {
+    if (processes.length + gws.length > 5) {
       const starts = new Map();
       for (const b of boxes) starts.set(b.x, Math.min(starts.get(b.x) ?? Infinity, b.y));
       for (const b of boxes) b.y += 32 - starts.get(b.x);
     }
-    return { boxes, links };
+    return { boxes, links: links.filter((l) => ids.has(l[0]) && ids.has(l[1])) };
   }
-  const boxLoad = (b, r) => (b.kind === "api" ? Math.max(r.load.api, r.load.threads) : b.kind === "db" ? r.load.db / (b.id === "replica" ? 1 : 1) : b.kind === "cache" ? r.load.cache
-    : b.kind === "workers" ? r.load.workers : b.kind === "lb" ? r.load.api * 0.1 : b.kind === "ext" ? Math.min(1, r.load.ext / 2000) : 0);
+  function boxLoad(b, r) {
+    if (b.kind === "api") {
+      const own = r.per?.get(b.process);
+      if (own) return Math.max(own.load.api, own.load.threads);
+      if (b.gateway) return Math.max(0, ...b.covers.map((s) => r.per?.get(s)?.share || 0)) * r.load.api * 0.1;  // a proxy only forwards
+      return Math.max(r.load.api, r.load.threads);
+    }
+    return b.kind === "db" ? r.load.db : b.kind === "cache" ? r.load.cache : b.kind === "workers" ? r.load.workers
+      : b.kind === "lb" ? r.load.api * 0.1 : b.kind === "ext" || b.kind === "int" ? Math.min(1, r.load.ext / 2000) : 0;
+  }
 
   const F = window.keelFailures;
   Object.assign(S, {severity: 100, recovery: 90, repaired: false});
   function scenarios(sys, boxes) {
     const ids = list => list.map(n => n.id);
     const targets = boxes.map(b => {
-      let kind = b.id === "replica" ? "replica" : b.kind;
+      let kind = b.id === "replica" ? "replica" : b.kind === "int" ? "ext" : b.kind;
       let nodes = sys.eps;
       if (b.id === "svc") nodes = sys.eps.filter(e => sys.groups[0].ids.includes(e.id));
+      else if (b.gateway) nodes = sys.eps.filter(e => srvOf(e) === b.process || b.covers.includes(srvOf(e)));
       else if (kind === "api") nodes = sys.eps.filter(e => srvOf(e) === b.process);
-      if (["db", "replica", "cache"].includes(kind)) nodes = sys.tables;
+      if (["db", "replica", "cache"].includes(kind)) nodes = b.id === "cache" && sys.stores.length ? sys.stores : sys.tables;
+      if (b.kind === "int") nodes = sys.internals.filter(n => n.id === b.node);
       if (kind === "workers") nodes = sys.jobs;
-      if (kind === "ext") nodes = b.id === "ext:more" ? sys.externals.slice(6) : sys.externals.filter(n => n.name === b.title);
+      if (b.kind === "ext") nodes = b.id === "ext:more" ? sys.externals.slice(6) : sys.externals.filter(n => n.name === b.title);
       if (kind === "client" && sys.apps.length) {
         nodes = sys.eps.filter(e => S.clients.get(e.id)?.has(b.id.slice(4)));
       }
@@ -333,31 +445,48 @@
     const { by, into, from, issues } = graphIndex();
     const G = window.KEEL;
     let what = "", body = "";
-    if (b.kind === "api") {
+    if (b.gateway) {
+      const routes = b.gateway.routes;
+      what = `Takes requests first and forwards each path to the server behind it. ${routes.length} route${routes.length > 1 ? "s" : ""}, read from ${b.gateway.server}.`;
+      body = `<div class="ab-l"><div class="sys-t" style="font-size:11px">Routes</div><ul>${routes.map((r) => `<li><b>${esc(r.prefix)}</b> → ${r.to ? esc(r.to) : "<i>a server keel could not match</i>"}<span class="sys-s"> ${r.how === "keel.json" ? "set in keel.json" : r.how === "paths" ? "its endpoints sit under this path" : r.how === "port" ? "same port" : r.how === "name" ? "matched by name" : "set gateway.routes in keel.json"}${r.target ? " · " + esc(r.target.slice(0, 60)) : ""}</span></li>`).join("")}</ul></div>`;
+    } else if (b.kind === "api") {
       const eps = b.id === "svc" ? sys.eps.filter((e) => sys.groups[0].ids.includes(e.id)) : sys.eps.filter((e) => srvOf(e) === b.process);
       const share = new Map(sys.costs.map((x) => [x.e.id, x.w]));
       const top = [...eps].sort((a, c) => (share.get(c.id) || 0) - (share.get(a.id) || 0)).slice(0, 10);
       const untested = eps.filter((e) => !e.tests).length, open = eps.filter((e) => /No sign-in/.test(e.access || "")).length;
-      what = `The server process that answers the API. ${eps.length} endpoints run here.`;
-      body = `<div class="ab-k"><span><b>${eps.length}</b> endpoints</span><span><b>${untested}</b> with no test</span><span><b>${open}</b> with no sign-in seen</span></div>`
+      const p = profileOf(b.process, S.profile), own = window.keel.profileFor?.(b.process);
+      const where = own ? `its own size, <b>${esc(sizeLabel(own))}</b>` : window.keel.isExample?.(p.name) ? `the <b>${esc(sizeLabel(p.name))}</b> size: an example, not this server` : `the <b>${esc(sizeLabel(p.name))}</b> size`;
+      what = `A server process that answers the API. ${eps.length} endpoints run here, on their own CPU.`;
+      body = `<div class="sys-s" style="margin:0 0 8px">Runs at ${where}: ${p.cores} cores, ${p.workers} workers, ${p.dbPool} database connections.${own ? "" : ` Give it its own with <code>"server": "${esc(b.process)}"</code> in a keel.json → capacity profile.`}</div><div class="ab-k"><span><b>${eps.length}</b> endpoints</span><span><b>${untested}</b> with no test</span><span><b>${open}</b> with no sign-in seen</span></div>`
         + list("Busiest endpoints", top.map((e) => item(e, `${Math.round((share.get(e.id) || 0) * 100)}% of traffic${issues.get(e.id) ? " · ⚠ " + issues.get(e.id) : ""}`)), eps.length);
     } else if (b.kind === "db" && b.id !== "cache") {
       const rows = sys.tables.map((t) => { const es = into.get(t.id) || []; return { t, r: es.filter((e) => e.kind === "reads").length, w: es.filter((e) => e.kind === "writes").length }; })
         .sort((a, c) => c.r + c.w - a.r - a.w);
       what = b.id === "replica" ? "Copies of the database that take the reads, so the main one keeps up with writes." : `Where the data is kept: ${sys.tables.length} tables or collections.`;
       body = list("Most used tables", rows.slice(0, 10).map((x) => item(x.t, `${x.r} reads · ${x.w} writes`)), rows.length);
+    } else if (b.kind === "cache" && sys.stores.length && !S.added.has("cache")) {
+      const uses = sys.stores.flatMap((t) => into.get(t.id) || []);
+      what = `${b.title}: an in-memory store the code already uses, ${uses.length} times, for cache, sessions or queues.`;
+      body = list("Code that uses it", uses.slice(0, 10).map((e) => by.get(e.source)).filter(Boolean).map((n) => item(n, n.file ? esc(n.file.split("/").pop()) : "")), uses.length);
     } else if (b.kind === "cache") {
       what = "Keeps hot reads in memory so they skip the database.";
       body = list("Reads it would take", sys.hotReads.slice(0, 8).map((name) => { const t = sys.tables.find((x) => x.name === name); return t ? item(t) : `<li>${esc(name)}</li>`; }), sys.hotReads.length);
     } else if (b.kind === "workers") {
       what = "Background jobs that run outside the request, from a queue or a schedule.";
       body = list("Jobs", sys.jobs.slice(0, 10).map((j) => item(j, `${(into.get(j.id) || []).length} places start it`)), sys.jobs.length);
+    } else if (b.kind === "int") {
+      const n = sys.internals.find((x) => x.id === b.node);
+      const callers = (into.get(b.node) || []).map((e) => by.get(e.source)).filter(Boolean);
+      what = `One of your own services${n?.configKey ? `, reached through ${n.configKey}` : ""}. ${callers.length} places call it; if it is slow or down, those requests wait or fail.`;
+      body = list("Code that calls it", callers.slice(0, 10).map((x) => item(x, x.file ? esc(x.file.split("/").pop()) : "")), callers.length);
     } else if (b.kind === "ext") {
       const exts = b.id === "ext:more" ? sys.externals.slice(6) : sys.externals.filter((x) => x.name === b.title);
       if (b.id === "ext:more") { what = "The other outside services this system calls."; body = list("Services", exts.map((x) => item(x, `${(into.get(x.id) || []).length} callers`)), exts.length); }
       else {
         const callers = exts.flatMap((x) => (into.get(x.id) || []).map((e) => by.get(e.source))).filter(Boolean);
-        what = `An outside company or service. ${callers.length} places in the code call it; if it is slow or down, those requests wait or fail.`;
+        const ex = exts[0];
+        what = ex?.unresolved ? `Outside calls whose address is built at runtime, so keel cannot tell where they go. ${callers.length} places.`
+          : `An outside company or service${ex?.configKey ? `, reached through ${ex.configKey}. If it is one of your own services, mark it in keel.json → externals: {"${ex.configKey}": {"name": "…", "internal": true}}.` : "."} ${callers.length} places in the code call it; if it is slow or down, those requests wait or fail.`;
         body = list("Code that calls it", callers.slice(0, 10).map((n) => item(n, n.file ? esc(n.file.split("/").pop()) : "")), callers.length);
       }
     } else if (b.kind === "client") {
@@ -367,8 +496,11 @@
       for (const pg of pages) for (const e of from.get(pg.id) || []) if (e.kind === "http") calls.add(e.target);
       what = b.id === "app:clients" ? "Whatever calls the API: scripts, other services, or apps keel did not read." : `The screens people use. ${pages.length} screens.`;
       body = list("Screens", pages.slice(0, 10).map((n) => item(n, n.path ? esc(n.path) : "")), pages.length);
+    } else if (b.id === "proxy") {
+      const t = sys.infra.proxy?.timeoutMs;
+      what = `A proxy in front of the servers (keel.json → infra.proxy).${t ? ` It gives up on a request after ${fmtMs(t)}.` : ""}`;
     } else if (b.kind === "lb") {
-      what = "Spreads requests over the API servers, so one busy or broken server does not take the site down.";
+      what = "Spreads requests over the API servers, so one busy or broken server does not take the site down." + (sys.infra.loadBalancer ? ` Already in place, with ${baseCfg().servers} server${baseCfg().servers > 1 ? "s" : ""} behind it.` : "");
     }
     return `<div class="about"><div class="ab-h"><div><div class="sys-t" style="font-size:12px">${esc(b.title)}</div><div class="sys-s">${esc(what)}</div></div><button class="ab-x" data-pick="" title="close">×</button></div>
       ${body}<div class="actions"><button class="btn" data-fault-go="${esc(b.id)}">Simulate an outage here</button><button class="btn" data-open-map="${esc(b.id)}">Open in Map ↗</button></div></div>`;
@@ -401,26 +533,62 @@
   });
   const short = (text, limit) => text.length > limit ? text.slice(0,limit-1) + "…" : text;
 
+  // what the numbers in keel.json → infra say about each other: a proxy that gives up first, more database
+  // connections than the database allows, servers with no size of their own
+  function checksHtml(sys, boxes) {
+    const infra = sys.infra, out = [];
+    const servers = boxes.filter((b) => b.kind === "api" && b.process && !b.gateway).map((b) => b.process);
+    const sizes = servers.map((sv) => profileOf(sv, S.profile));
+    if (infra.proxy?.timeoutMs && sizes.length) {
+      const app = Math.max(...sizes.map((x) => x.timeoutMs || 30000));
+      out.push(infra.proxy.timeoutMs < app
+        ? ["warn", `The proxy gives up after ${fmtMs(infra.proxy.timeoutMs)}, before the servers' ${fmtMs(app)} timeout. A slow request fails at the proxy first (a 504), while the server keeps working on it.`]
+        : ["ok", `The proxy waits ${fmtMs(infra.proxy.timeoutMs)}, longer than the servers' ${fmtMs(app)} timeout.`]);
+    }
+    const pool = infra.database?.poolPerProcess;
+    if (pool && sizes.length) {
+      const per = sizes.reduce((a, x) => a + x.workers * pool * (S.servers / (x.replicas ? baseCfg().servers : 1)), 0);
+      const max = infra.database.maxConnections;
+      out.push(max ? [per > max ? "bad" : per > max * 0.8 ? "warn" : "ok", `At most ${fmt(per)} database connections (${pool} per process × every process of every server)${per > max ? `, more than the database's limit of ${fmt(max)}. New connections are refused once it is reached.` : `, within the database's limit of ${fmt(max)}.`}`]
+        : ["info", `At most ${fmt(per)} database connections (${pool} per process × every process). Add infra.database.maxConnections to check it against the database's limit.`]);
+    }
+    if (S.profile === "@servers") {
+      const own = servers.filter((sv) => window.keel.profileFor(sv));
+      if (own.length < servers.length) out.push(["info", `${servers.length - own.length} of ${servers.length} servers have no size of their own and use <b>${esc(sizeLabel(window.keel.DEFAULT_PROFILE))}</b>. Add <code>"server": "file.js"</code> to a keel.json → capacity profile, or a keel.server label in the --infra file.`]);
+    } else if (window.keel.isExample?.(S.profile)) out.push(["warn", "These are keel's example sizes, not your servers. Add yours in keel.json → capacity.profiles, or pass --infra."]);
+    const dead = window.KEEL.nodes.filter((n) => n.kind === "endpoint" && n.mounted === false).length;
+    if (dead) out.push(["info", `${dead} endpoint${dead > 1 ? "s" : ""} in route files nothing mounts are left out: they serve no traffic.`]);
+    const lost = sys.gateways.flatMap((g) => g.routes.filter((r) => !r.to));
+    if (lost.length) out.push(["warn", `The gateway sends ${lost.map((r) => r.prefix).join(", ")} to a server keel could not match. Name it in keel.json → gateway.routes.`]);
+    if (!out.length) return "";
+    const mark = { ok: "✓", info: "·", warn: "!", bad: "✕" };
+    return `<div class="checks"><div class="sys-t" style="font-size:12px">Checks</div>${out.map(([k, t]) => `<div class="chk ${k}"><span>${mark[k]}</span><span>${t}</span></div>`).join("")}</div>`;
+  }
+
   function render() {
     const h = window.keel;
     if (!h?.costOf) return;
     const whole = (S.sys ??= readSystem(h));
     const sys = focus(whole, featureIds(whole, S.feature));
     const ups = ((S.upsBy ??= {})[S.feature || "all"] ??= upgradesFor(sys));
-    const profiles = h.PROFILES;
-    S.profile ??= profiles.prod ? "prod" : Object.keys(profiles)[0];
-    const p = profiles[S.profile];
-    const ladder = (S.ladders ??= {})[`${S.profile}|${S.feature || "all"}`] ??= ladderFor(sys, ups, p);
+    const profiles = h.PROFILES, start = baseCfg();
+    // open on the sizes the team gave: each server's own when any server has one, else keel.json → capacity.default
+    // or the first profile they supplied; keel's built-in examples only when there is nothing else (I31)
+    const perServer = Object.values(profiles).some((x) => x.server);
+    if (!S.profile || (S.profile !== "@servers" && !profiles[S.profile]) || (S.profile === "@servers" && !perServer)) S.profile = perServer ? "@servers" : h.DEFAULT_PROFILE;
+    if (S.servers === null) { S.servers = start.servers; S.replicas = start.replicas; }
+    const p = profileOf(null, S.profile);
+    const ladder = (S.ladders ??= {})[`${S.profile}|${S.feature || "all"}`] ??= ladderFor(sys, ups, S.profile);
     if (S.auto) { const c = configAt(ladder, S.rps); S.added = new Set(c.added); S.servers = c.servers; S.replicas = c.replicas; }
     const mods = modsFor(ups, S.added, S.servers, S.replicas);
     const prices = window.KEEL.config?.capacity?.monthlyUSD || {};
     const price = u => Number.isFinite(prices[u.id]) && prices[u.id] >= 0 ? prices[u.id] : null;
-    const extras = ups.map(u => [u, u.count ? S[u.count] - (u.count === "servers" ? 1 : 0) : Number(S.added.has(u.id))]).filter(([,n]) => n > 0);
+    const extras = ups.map(u => [u, u.count ? S[u.count] - start[u.count] : Number(S.added.has(u.id))]).filter(([,n]) => n > 0);
     const monthly = extras.reduce((v,[u,n]) => v + (price(u) || 0) * n, 0);
-    const base = simulate(sys, p, S.rps, BASE());
-    const r = simulate(sys, p, S.rps, mods);
+    const base = simulateAll(sys, S.profile, S.rps, modsFor(ups, new Set(), start.servers, start.replicas));
+    const r = simulateAll(sys, S.profile, S.rps, mods);
     const { boxes, links } = (S.layout = layout(sys));
-    const stepLabel = (st) => st.id === "scale" ? `Run ${st.n} API servers behind a load balancer` : st.id === "replica" ? `Add read replica ${st.n}`
+    const stepLabel = (st) => st.id === "scale" ? `Run ${st.n} API servers behind ${window.KEEL.infra?.loadBalancer ? "your" : "a"} load balancer` : st.id === "replica" ? `Add read replica ${st.n}`
       : st.id === "rethink" ? "Split the data and the busiest areas into their own services" : ups.find((u) => u.id === st.id)?.title;
     const isOn = (st) => st.id === "scale" ? S.servers >= st.n : st.id === "replica" ? S.replicas >= st.n : st.id === "rethink" ? false : S.added.has(st.id);
     const firstAt = {};
@@ -462,7 +630,7 @@
     $("#system").innerHTML = `
       <div class="sys-main">
         <div class="sys-head">
-          <div><div class="sys-t">System design</div><div class="sys-s">${S.feature && S.feature !== "all" ? `Only <b>${esc(S.feature.replace(/^(area|ep):/, "").replace("ep:", ""))}</b>: its traffic and the parts of the backend it uses. ` : ""}${p.replicas ? esc(p.replicas)+" replicas · "+esc(p.cores)+" total cores per group · memory limit "+esc(p.memoryLimit || "unknown")+" per replica. " : "Inferred services."} Load is simulated across the selected endpoints. Dots are requests: green got an answer, red failed. Add an upgrade on the right to see what it changes.</div></div>
+          <div><div class="sys-t">System design</div><div class="sys-s">${S.feature && S.feature !== "all" ? `Only <b>${esc(S.feature.replace(/^(area|ep):/, "").replace("ep:", ""))}</b>: its traffic and the parts of the backend it uses. ` : ""}${S.profile === "@servers" ? "Each server runs at its own size (keel.json → capacity or --infra). " : h.isExample?.(S.profile) ? "<b>Example sizes, not your servers.</b> Add yours in keel.json → capacity.profiles or with --infra. " : `Every server at the <b>${esc(sizeLabel(S.profile))}</b> size${p.replicas ? ` (${esc(p.replicas)} replicas, ${esc(p.cores)} cores in all)` : ""}. `}Each server box has its own CPU and load. Dots are requests: green got an answer, red failed. Add an upgrade on the right to see what it changes.</div></div>
           <div class="sys-ctl">
             <div class="feat"><select id="sysfeature" title="simulate one part of the product on its own">${(() => { const o = featureOptions(whole);
               const opt = (v, l) => `<option value="${esc(v)}" ${(S.feature || "all") === v ? "selected" : ""}>${esc(l)}</option>`;
@@ -471,7 +639,7 @@
                 + (o.watched.length ? `<optgroup label="Watched flows">${o.watched.map((w) => opt("ep:" + w.ep.id, `★ ${w.name}`)).join("")}</optgroup>` : "")
                 + `<optgroup label="All endpoints">${o.busiest.map((e) => opt("ep:" + e.id, e.name.replace(" /api/", " /"))).join("")}</optgroup>`; })()}</select>
               <button class="btn" data-trace="1" title="fly through the functions one request runs, in the 3D map">▶ Trace a request</button></div>
-            <div class="seg">${Object.keys(profiles).map((k) => `<button data-sprof="${esc(k)}" class="${S.profile === k ? "on" : ""}">${esc(k)} server</button>`).join("")}</div>
+            <div class="seg">${(perServer ? ["@servers"] : []).concat(Object.keys(profiles)).map((k) => `<button data-sprof="${esc(k)}" class="${S.profile === k ? "on" : ""}" title="${k === "@servers" ? "each server at the size given for it; the rest at the default size" : profiles[k].server ? "this size for every server (it was given for " + esc(profiles[k].server) + ")" : "this size for every server"}">${k === "@servers" ? "each server's own size" : esc(sizeLabel(k)) + " size"}</button>`).join("")}</div>
             <label>Traffic <input type="range" id="sysrps" min="0" max="6" step="0.01" value="${Math.log10(S.rps)}"><b>${fmt(S.rps)} req/s</b></label>
           </div>
         </div>
@@ -489,7 +657,7 @@
             return `<g class="sbox ${S.pick === b.id ? "picked" : ""}" role="button" tabindex="0" aria-label="${esc(b.title)}: show what it does" data-box="${esc(b.id)}" transform="translate(${b.x},${b.y})"><rect width="${b.w}" height="${b.h}" rx="6" fill="rgba(10,20,17,.92)" stroke="${active === b.id ? color : col}" stroke-width="${active === b.id ? 3 : 1}"/>
               <title>${esc(b.title)} · ${esc(b.sub)}</title><text x="12" y="22" class="sb-t">${esc(short(b.title,18))}</text><text x="12" y="39" class="sb-s">${active === b.id ? (S.repaired ? "Fix simulated" : "Simulated outage") : esc(short(b.sub,21))}</text>
               ${b.kind === "client" ? "" : `<rect x="12" y="52" width="${b.w - 64}" height="7" rx="2" fill="rgba(125,255,168,.08)"/><rect x="12" y="52" width="${Math.min(1, u) * (b.w - 64)}" height="7" rx="2" fill="${col}"/>
-              <text x="${b.w - 12}" y="59" text-anchor="end" class="sb-v" fill="${col}">${b.kind === "ext" ? fmt(r.load.ext) + "/s" : u >= 2 ? fmt(u) + "× over" : Math.round(u * 100) + "%"}</text>`}</g>`; }).join("")}
+              <text x="${b.w - 12}" y="59" text-anchor="end" class="sb-v" fill="${col}">${b.kind === "ext" || b.kind === "int" ? fmt(r.load.ext) + "/s" : u >= 2 ? fmt(u) + "× over" : Math.round(u * 100) + "%"}</text>`}</g>`; }).join("")}
         </svg></div>
         </div>
         <div class="sys-foot">
@@ -499,16 +667,16 @@
           <div><span>Base latency</span><b>${r.lat >= 1000 ? (r.lat / 1000).toFixed(1) + " s" : Math.round(r.lat) + " ms"}</b></div>
         </div>
       </div>
-      <div class="sys-side">${aboutHtml(S.pick, sys, boxes)}${scenario.html}
+      <div class="sys-side">${aboutHtml(S.pick, sys, boxes)}${checksHtml(sys, boxes)}${scenario.html}
         <label class="auto"><input type="checkbox" id="sysauto" ${S.auto ? "checked" : ""}> <b>Auto</b> add each upgrade when traffic needs it</label>
         ${extras.length && Object.keys(prices).length ? `<p>Added cost · $${monthly.toFixed(2)}/month ${extras.some(([u]) => price(u) === null) ? "(partial, missing prices)" : ""}</p>` : ""}
         ${nextHtml}${pathHtml}
         <div class="sys-t" style="font-size:13px">Upgrades</div>
         <div class="sys-s" style="margin-bottom:10px">Suggested from what the map found, cheapest first. Add one to see the effect. <b>code</b> is engineering time only; $ to $$$ is rough running cost.</div>
-        ${ups.map((u) => { const alone = simulate(sys, p, S.rps, u.count === "servers" ? modsFor(ups, new Set(), 2, 0) : u.count === "replicas" ? modsFor(ups, new Set(), 1, 1) : u.apply(BASE()));
-          const on = u.count ? S[u.count] > (u.count === "servers" ? 1 : 0) : S.added.has(u.id);
+        ${ups.map((u) => { const alone = simulateAll(sys, S.profile, S.rps, u.count === "servers" ? modsFor(ups, new Set(), start.servers + 1, start.replicas) : u.count === "replicas" ? modsFor(ups, new Set(), start.servers, start.replicas + 1) : modsFor(ups, new Set([u.id]), start.servers, start.replicas));
+          const on = u.count ? S[u.count] > start[u.count] : S.added.has(u.id);
           return `<div class="up ${on ? "on" : ""}" data-up="${u.id}"><div class="up-h"><span class="up-i">${u.icon}</span><b>${esc(u.title)}</b><span class="up-c">${price(u) === null ? u.cost : "$"+price(u)+"/mo"}</span></div>
-            <div class="up-w">${esc(u.why)}${S.firstAt?.[u.id] ? `<span class="when">needed from about ${fmt(S.firstAt[u.id])} req/s</span>` : `<span class="when">not on the growth path for this server</span>`}</div><div class="up-f"><span>alone: ${fmt(base.cap)} → <b style="color:${alone.cap > base.cap * 1.2 ? C.ok : C.dim}">${fmt(alone.cap)}</b> req/s</span><button class="btn ${on ? "on" : ""}">${on ? (u.count ? `✓ ${S[u.count]}` : "✓ added") : "+ add"}</button></div></div>`; }).join("")}
+            ${u.inPlace ? `<div class="up-in">✓ ${esc(u.inPlace)}</div>` : ""}<div class="up-w">${esc(u.why)}${S.firstAt?.[u.id] ? `<span class="when">needed from about ${fmt(S.firstAt[u.id])} req/s</span>` : `<span class="when">not on the growth path for this server</span>`}</div><div class="up-f"><span>alone: ${fmt(base.cap)} → <b style="color:${alone.cap > base.cap * 1.2 ? C.ok : C.dim}">${fmt(alone.cap)}</b> req/s</span><button class="btn ${on ? "on" : ""}">${on ? (u.count ? `✓ ${S[u.count]}` : "✓ added") : "+ add"}</button></div></div>`; }).join("")}
         <div class="sys-s" style="margin-top:10px">Estimates from the code's shape and the server sizes in <code>keel.json → capacity</code>, not measurements. Confirm with a load test before you spend money.</div>
       </div>`;
     const port = $(".sys-port");
@@ -618,8 +786,9 @@
         if (up) {
           const id = up.dataset.up;
           S.auto = false;
-          if (id === "scale") S.servers = S.servers > 1 ? 1 : 2;
-          else if (id === "replica") S.replicas = S.replicas ? 0 : 1;
+          const b0 = baseCfg();
+          if (id === "scale") S.servers = S.servers > b0.servers ? b0.servers : b0.servers + 1;
+          else if (id === "replica") S.replicas = S.replicas > b0.replicas ? b0.replicas : b0.replicas + 1;
           else S.added.has(id) ? S.added.delete(id) : S.added.add(id);
           render();
         }
@@ -646,7 +815,7 @@
           document.getElementById(key)?.focus({preventScroll:true});
           return;
         }
-        if (e.target.id === "sysfeature") { S.repaired = false; S.feature = e.target.value; S.added = new Set(); S.servers = 1; S.replicas = 0; S.packets = []; render(); return; } if (e.target.id === "sysauto") { S.auto = e.target.checked; if (!S.auto) { S.added = new Set(); S.servers = 1; S.replicas = 0; } render(); } });
+        if (e.target.id === "sysfeature") { S.repaired = false; S.feature = e.target.value; S.added = new Set(); S.servers = baseCfg().servers; S.replicas = baseCfg().replicas; S.packets = []; render(); return; } if (e.target.id === "sysauto") { S.auto = e.target.checked; if (!S.auto) { S.added = new Set(); S.servers = baseCfg().servers; S.replicas = baseCfg().replicas; } render(); } });
       box.addEventListener("input", (e) => { if (e.target.id === "sysrps") { S.rps = Math.round(10 ** +e.target.value * 10) / 10; clearTimeout(S.t); S.t = setTimeout(render, 60); } });
       tick();
     }

@@ -1,5 +1,27 @@
 # Keel releases
 
+## v2.3.0
+
+The System view now matches the real setup.
+
+- **Server sizes (I31, I36).** Each server is its own box with its own CPU and load, and the system's limit is the first server to fill up.
+  - A profile with `"server": "dashboard.server.js"` sizes that one server. The view then opens on each server's own size.
+  - `--infra` workloads are tied to their server by a `keel.server` label, or by name.
+  - With sizes given, keel's built-in dev and prod are hidden. Without them, they are labelled "example". `capacity.default` picks the size the rest use.
+- **Routers (I32–I34).**
+  - `app.use('/agent', makeAgentRouter(deps))` and `router.use('/x', (req, res, next) => X(req, res, next))` are followed to the server that mounts them.
+  - Route files that no file imports get one "route not mounted" finding, and are left out of the System view and the simulator.
+- **Gateway (I35).** Proxy mounts (http-proxy-middleware, express-http-proxy, or a local wrapper) are drawn as a gateway in front of the servers. Each path goes to its server by endpoint paths, port or name, or by `keel.json → gateway.routes`. Failing the gateway fails only the servers behind it.
+- **Redis (I37).** Redis is its own box, not a database table, and its operations no longer count as database queries. The cache upgrade becomes "cache hot reads in the Redis you already have".
+- **Outside calls (I38).** `config.AI_URL + '/v1/x'` is named after `AI_URL`. `keel.json → externals` renames it, and `internal: true` draws it as one of your own services. Calls whose host is built at runtime share one "address built at runtime" box.
+- **Infrastructure (A19).** `keel.json → infra`, or Redis, database and nginx images, Ingress objects and LoadBalancer Services in the `--infra` file, add a load balancer, proxy, cache and database replicas to the board.
+  - Upgrades already in place are marked "in place" and are not offered again.
+  - A new **Checks** list flags a proxy that times out before the servers do, and more database connections than the database allows.
+
+```bash
+pipx install --force https://github.com/saheersk/keel/releases/download/v2.3.0/keel_code_map-2.3.0-py3-none-any.whl
+```
+
 ## v2.2.2
 
 - Clicking an issue frames its path. In 3D the camera centres on the issue's units at a distance that fits them between the panels, instead of zooming into empty space when the path has one or two units.

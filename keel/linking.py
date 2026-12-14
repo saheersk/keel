@@ -148,8 +148,14 @@ def link_http(nodes: dict, edges: list, calls: list) -> list:
                 edges.append({"source": c["source"], "target": hit["id"], "kind": "http", "line": c["line"]})
                 continue
             name = service or hosts.get(host, host) or c["method"] + " " + url.split("?")[0]
+            if not service and not host and url.startswith("{}"):
+                name = "address built at runtime"  # GET {}/{}: one box for every call whose host keel cannot read
             target = "ext:" + name
             nodes.setdefault(target, {"id": target, "kind": "external", "name": name, "group": "external", "lang": "ext"})
+            if service:
+                nodes[target]["configKey"] = service
+            elif name == "address built at runtime":
+                nodes[target]["unresolved"] = True
             edges.append({"source": c["source"], "target": target, "kind": "external", "line": c["line"]})
             continue
         if not has_literal(c["path"]):
