@@ -65,11 +65,21 @@ const assert=require("node:assert/strict");
     // Exercise the same watch-list interactions without bundling customer project data.
     await page.evaluate(()=>{
       const route=KEEL.nodes.find(n=>n.kind==='endpoint');
+      const table={id:'test:orders',kind:'table',name:'orders'};
+      window.keel.byId.set(table.id,table);
+      KEEL.runtime={routes:[{id:route.id,count:3,failed:0,writeAttempts:{[table.id]:2},unresolvedWrites:1}]};
       KEEL.architecture.journeys=[{name:'Order lookup',matches:1,id:route.id,tables:[]},
         {name:'Match needed',endpoint:'/orders',matches:2}];
     });
     await page.locator('[data-mode=Business]').click();
     assert.match(await page.innerText('.journeyLayout article'),/Order lookup/);
+    assert.match(await page.innerText('.traceEvidence'),/2 attempts · Outside prediction/);
+    assert.match(await page.innerText('.traceEvidence'),/without a unique table match: 1/);
+    await page.evaluate(()=>{
+      KEEL.runtime.routes[0].writeAttempts['test:orders']=3;
+      window.dispatchEvent(new Event('keel:activity'));
+    });
+    assert.match(await page.innerText('.traceEvidence'),/3 attempts/);
     await page.locator('.journeyChoices button').last().click();
     assert.match(await page.innerText('.journeyLayout article'),/More than one endpoint/);
     await page.locator('.archTools button').first().click();
