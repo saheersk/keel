@@ -202,7 +202,7 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
   const flag=(k,on)=>{body.classList.toggle(k,on);bar.querySelector('[data-tool='+k+']').setAttribute('aria-pressed',on)};
   const theme=on=>{
     flag('theme',on);window.keelAtlas?.draw();root.style.colorScheme=on?'light':'dark';
-    if(state.view==='3d'){graph.backgroundColor(on?'#edf2f7':'#0b0e15');graph.linkColor(graph.linkColor())}
+    if(state.view==='3d'){graph.backgroundColor(on?'#edf2f7':'#0b0e15');graph.linkColor(graph.linkColor());window.keel.repaint?.()}
     window.keel?.refresh?.();  // units drawn in the theme's "not the point" grey change colour too
   };
   const motion=on=>{
