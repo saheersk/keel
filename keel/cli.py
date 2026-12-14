@@ -22,10 +22,10 @@ def cmd_analyze(args) -> None:
     if args.no_cache:
         os.environ["KEEL_NO_CACHE"] = "1"
     g = pipeline.build(args.repo, args.base, args.head, args.coverage, local_paths=not args.portable, repos=args.repos)
-    if args.architecture or args.lock_snapshot:
+    if args.architecture or args.lock_snapshot or args.schema_catalog:
         from . import architecture, config
         roots, _ = pipeline.repository_roots(args.repo.resolve(), args.repos, config.load(args.repo))
-        architecture.attach(g, roots, args.head, args.lock_snapshot)
+        architecture.attach(g, roots, args.head, args.lock_snapshot, args.schema_catalog)
     from . import planning
     planning.attach(g, args.infra, args.calibration)
     if args.telemetry:
@@ -153,6 +153,7 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--head", help="git ref to map instead of the working tree (with --base: a commit range)")
     a.add_argument("--architecture", action="store_true", help="include contracts, infrastructure, messaging and schema relationships")
     a.add_argument("--lock-snapshot", type=Path, help="offline PostgreSQL blocking relationships in JSON (implies --architecture)")
+    a.add_argument("--schema-catalog", type=Path, help="read-only information_schema export in JSON, compared with source tables (implies --architecture)")
     a.add_argument("--infra", type=Path, help="Compose or Kubernetes YAML with CPU limits")
     a.add_argument("--calibration", type=Path, help="measured load points JSON by endpoint and profile")
     a.add_argument("--telemetry", type=Path, help="local OTLP JSON or HTTP log JSONL")

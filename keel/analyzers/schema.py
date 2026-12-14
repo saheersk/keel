@@ -15,20 +15,42 @@ def line(node):
     return ident.meta.get("line", 1) if ident else 1
 
 
+def names(items):
+    return tuple(x.name for x in items)
+
+
 def ddl(out, stmt):
     owner = stmt.this if isinstance(stmt.this, exp.Table) else stmt.this.this
     if not isinstance(owner, exp.Table):
         return
     name = table(owner)
     src = out.node("Table", name, line(owner))
+    for action in stmt.args.get("actions") or []:
+        if isinstance(action, exp.Drop) and str(action.args.get("kind")).upper() == "COLUMN":
+            out.drop_field(src, action.this.name)
+        elif isinstance(action, exp.RenameColumn):
+            out.rename_field(src, action.this.name, action.args["to"].name)
+        elif isinstance(action, exp.AlterRename) and isinstance(action.this, exp.Table):
+            out.rename_table(src, table(action.this), line(action))
+            return
     for col in stmt.find_all(exp.ColumnDef):
         kind = col.args.get("kind")
         flags = [type(c.args.get("kind")) for c in col.constraints]
-        suffix = " · PK" if exp.PrimaryKeyColumnConstraint in flags else ""
+        suffix = ""
+        if exp.PrimaryKeyColumnConstraint in flags:
+            suffix = " · PK"
+            out.key(src, (col.name,), "primary key")
+        elif exp.UniqueColumnConstraint in flags:
+            suffix = " · unique"
+            out.key(src, (col.name,), "unique")
         out.field(src, col.name, (kind.sql(dialect="postgres") if kind else "column") + suffix)
     for pk in stmt.find_all(exp.PrimaryKey):
         for col in pk.expressions:
             out.field(src, col.name, "PK")
+        out.key(src, names(pk.expressions), "primary key")
+    for unique in stmt.find_all(exp.UniqueColumnConstraint):
+        if isinstance(unique.this, exp.Schema):
+            out.key(src, names(unique.this.expressions), "unique")
     for ref in stmt.find_all(exp.Reference):
         target = ref.find(exp.Table)
         if not target:
@@ -39,7 +61,29 @@ def ddl(out, stmt):
         cols = [key.name] if isinstance(key, exp.ColumnDef) else [x.name for x in key.expressions]
         remote = [x.name for x in ref.this.expressions]
         detail = ", ".join(cols) + " → " + (", ".join(remote) or "primary key")
-        out.link(src, out.node("Table", table(target), line(ref), declared=False), "Foreign key", detail, line(ref))
+        dst = out.node("Table", table(target), line(ref), declared=False)
+        out.foreign_key(out.link(src, dst, "Foreign key", detail, line(ref)), src, cols)
+
+
+def index(out, stmt):
+    idx = stmt.this
+    target = idx.args.get("table") if isinstance(idx, exp.Index) else None
+    params = idx.args.get("params") if target else None
+    if not isinstance(target, exp.Table) or not params:
+        return
+    # Expression indexes such as lower(email) do not cover a plain column.
+    cols = tuple(c.this.name for c in params.args.get("columns") or [] if isinstance(c, exp.Ordered) and isinstance(c.this, exp.Column))
+    if cols:
+        src = out.node("Table", table(target), line(target), declared=False)
+        out.key(src, cols, "unique index" if stmt.args.get("unique") else "index", idx.name)
+
+
+def drop(out, stmt):
+    kind = str(stmt.args.get("kind")).upper()
+    if kind == "TABLE" and isinstance(stmt.this, exp.Table):
+        out.drop_table(table(stmt.this), line(stmt.this))
+    elif kind == "INDEX" and isinstance(stmt.this, exp.Table):
+        out.drop_index(stmt.this.name)
 
 
 def query(out, stmt):
@@ -69,8 +113,13 @@ def sql(out, text):
     # pg_dump uses psql meta commands. They are never run.
     text = "\n".join("" if row.startswith("\\") or row.startswith("SET ") else row for row in text.splitlines())
     for stmt in sqlglot.parse(text, read="postgres"):
-        if isinstance(stmt, (exp.Create, exp.Alter)) and str(stmt.args.get("kind")).upper() == "TABLE":
+        kind = str(stmt.args.get("kind")).upper() if stmt else ""
+        if isinstance(stmt, (exp.Create, exp.Alter)) and kind == "TABLE":
             ddl(out, stmt)
+        elif isinstance(stmt, exp.Create) and kind == "INDEX":
+            index(out, stmt)
+        elif isinstance(stmt, exp.Drop):
+            drop(out, stmt)
         if stmt:
             query(out, stmt)
 
@@ -98,8 +147,11 @@ def sqlalchemy(out, text):
                 call = factories[call.func.id]
             if ast.unparse(call.func).split(".")[-1] not in {"Column", "mapped_column"}:
                 continue
-            pk = any(k.arg == "primary_key" and isinstance(k.value, ast.Constant) and k.value.value is True for k in call.keywords)
+            flag = {k.arg for k in call.keywords if isinstance(k.value, ast.Constant) and k.value.value is True}
+            pk = "primary_key" in flag
             col = call.args[0].value if call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str) else key.id
+            if pk or "unique" in flag or "index" in flag:
+                out.key(src, (col,), "primary key" if pk else "unique" if "unique" in flag else "index")
             kind = "ORM"
             for arg in call.args:
                 token = arg.func if isinstance(arg, ast.Call) else arg
@@ -108,10 +160,38 @@ def sqlalchemy(out, text):
                     if label not in {"ForeignKey", "CheckConstraint"}:
                         kind = label
                         break
-            out.field(src, col, kind + (" · PK" if pk else ""))
+            out.field(src, col, kind + (" · PK" if pk else " · unique" if "unique" in flag else ""))
             for arg in call.args:
                 if isinstance(arg, ast.Call) and ast.unparse(arg.func).split(".")[-1] == "ForeignKey" and arg.args:
                     ref = arg.args[0]
                     if isinstance(ref, ast.Constant) and isinstance(ref.value, str) and "." in ref.value:
                         remote, field = ref.value.rsplit(".", 1)
-                        out.link(src, out.node("Table", remote, arg.lineno, declared=False), "Foreign key", col + " → " + field, arg.lineno, "ORM")
+                        edge = out.link(src, out.node("Table", remote, arg.lineno, declared=False), "Foreign key", col + " → " + field, arg.lineno, "ORM")
+                        out.foreign_key(edge, src, [col])
+        for key, value in assigns:
+            if isinstance(key, ast.Name) and key.id == "__table_args__" and isinstance(value, (ast.Tuple, ast.List)):
+                for item in value.elts:
+                    kind = ast.unparse(item.func).split(".")[-1] if isinstance(item, ast.Call) else ""
+                    cols = tuple(a.value for a in item.args if isinstance(a, ast.Constant) and isinstance(a.value, str)) if kind else ()
+                    if kind == "Index":
+                        unique = any(k.arg == "unique" and isinstance(k.value, ast.Constant) and k.value.value is True for k in item.keywords)
+                        out.key(src, cols[1:], "unique index" if unique else "index", cols[0] if cols else "")
+                    elif kind in {"UniqueConstraint", "PrimaryKeyConstraint"}:
+                        out.key(src, cols, "unique" if kind == "UniqueConstraint" else "primary key")
+
+
+def alembic(out, text):
+    """Indexes and unique constraints created in Alembic revisions. Revision order is not known, so drops are not applied."""
+    for call in ast.walk(ast.parse(text)):
+        if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute) or call.func.attr not in {"create_index", "create_unique_constraint"}:
+            continue
+        args = call.args[:3]
+        # Autogenerated revisions name the index with op.f("ix_..."); only the table and columns must be literal.
+        if len(args) < 3 or not isinstance(args[1], ast.Constant) or not isinstance(args[2], (ast.List, ast.Tuple)):
+            continue
+        cols = tuple(e.value for e in args[2].elts if isinstance(e, ast.Constant) and isinstance(e.value, str))
+        unique = call.func.attr == "create_unique_constraint" or any(k.arg == "unique" and isinstance(k.value, ast.Constant) and k.value.value is True for k in call.keywords)
+        if cols and isinstance(args[1].value, str):
+            src = out.node("Table", args[1].value, call.lineno, declared=False)
+            label = args[0].value if isinstance(args[0], ast.Constant) else ast.unparse(args[0])
+            out.key(src, cols, "unique index" if unique else "index", str(label))

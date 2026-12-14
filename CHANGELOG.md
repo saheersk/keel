@@ -1,5 +1,31 @@
 # Keel releases
 
+## v2.8.0
+
+**Schema and event lineage, with team corrections.** Everything in Architecture is now Community; the Enterprise preview label is gone.
+
+- **Schema:** reads primary keys, unique constraints and indexes, from SQL, SQLAlchemy and Alembic. Each foreign key is labelled one-to-one or many-to-one.
+- **Migrations:** SQL files are read in natural order (`V2` before `V10`). Dropped columns, renamed columns and tables, dropped tables and dropped indexes are applied in that order.
+- **Database drift:** `--schema-catalog export.json` compares source with a read-only `information_schema` export. It shows tables and columns that exist only in the database, or only in source.
+- **Messaging:**
+  - Kafka consumer groups appear on each subscription.
+  - Dead-letter and retry topics are linked to their source topic.
+  - RabbitMQ dead-letter exchanges are read from `queue_declare` and `assertQueue`.
+  - Debezium connectors show their snapshot mode.
+- **Findings:**
+  - foreign keys with no index
+  - dead-letter topics nothing reads
+  - channels with no publisher or no consumer in the mapped repositories
+  - database drift
+
+  Each finding keeps its file and evidence, and appears on the resource, in **Portfolio** and in the report.
+- **Team corrections in `keel.json`:** `architecture.confirm` marks a link "Confirmed by team". `architecture.ignore` removes a wrong link or hides a finding by its id. Rules that match nothing are listed.
+- The open section's own relationships come first, so Locks leads with lock links.
+
+```bash
+pipx install --force "keel_code_map[architecture] @ https://github.com/saheersk/keel/releases/download/v2.8.0/keel_code_map-2.8.0-py3-none-any.whl"
+```
+
 ## v2.7.0
 
 **Architecture intelligence preview (opt-in).** `keel analyze <repo> [<repo>...] --architecture` reads source files, with no database, broker or cluster connection, and links what the code map alone cannot see:
