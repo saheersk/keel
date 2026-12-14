@@ -134,19 +134,20 @@
 <div class="wrap">
 
   <header class="bar hud">
-    <a class="brand" href="#"><span class="reactor"></span><span><b>KEEL</b><small>see how your code flows</small></span></a>
-    <nav class="views"><a class="on" href="#demo">Demo</a><a href="#what">Features</a><a href="#live">Live map</a><a href="#why">Use cases</a><a href="#start">Quickstart</a></nav>
+    <a class="brand" href="#"><span class="reactor"></span><span><b>Keel</b><small>see how your code flows</small></span></a>
+    <nav class="views"><a class="on" href="#demo">Video</a><a href="#what">Features</a><a href="#live">Live map</a><a href="#why">Use cases</a><a href="#start">Quickstart</a></nav>
     <a class="gh" href="https://github.com/saheersk/keel">GitHub ↗</a>
   </header>
 
   <div class="hero">
     <div>
-      <div class="eyebrow">● &nbsp; Open source &nbsp; / &nbsp; Runs locally &nbsp; / &nbsp; <a href="https://github.com/saheersk/keel/releases/tag/v2.3.0" style="color:inherit">v2.3.0</a></div>
-      <h1>Change code.<em>See the ripple.</em></h1>
-      <p class="lead">Keel maps the path from a click to a database write. See which screens depend on your change and which tests to run before you merge.</p>
-      <div class="cta"><a class="btn solid" href="demo/">Explore the demo ↗</a><a class="btn" href="#start">Map my code</a></div>
+      <div class="eyebrow">● &nbsp; Open source &nbsp; · &nbsp; Local first &nbsp; / &nbsp; <a href="https://github.com/saheersk/keel/releases/tag/v2.4.0" style="color:inherit">v2.4.0</a></div>
+      <h1>Know what changes<em>before you merge.</em></h1>
+      <p class="lead">Trace requests from screen to database. See affected features, find gaps in your tests and replay failures in one local workspace.</p>
+      <div class="cta"><a class="btn solid" href="demo/">Explore live demo ↗</a><a class="btn" href="#start">Map my code</a></div>
     </div>
-    <div class="stage" id="demo">
+    <a class="previewShot" href="demo/"><img src="media/workspace.jpg" alt="Keel workspace showing how checkout reaches orders and inventory"></a></div>
+  <div class="stage" id="demo">
       <div class="floors">
         <div class="fl hud"><i>1</i>Screens</div>
         <div class="fl hud"><i>2</i>App logic</div>
@@ -160,7 +161,6 @@
         <div class="cap"><span>● &nbsp; EXAMPLE SHOP</span><span>30s &nbsp; / &nbsp; Checkout · Test gaps · Failure and repair</span></div>
       </div>
     </div>
-  </div>
 
   <div class="trace"><small>TRACE A CHECKOUT</small><a href="demo/#ts%3Aweb%2Fsrc%2Fpages%2FCheckout.tsx%23CheckoutPage">Checkout</a><i>→</i><a href="checkout/">POST /api/orders/checkout</a><i>→</i><a href="demo/#table%3Aorders">orders</a><i>→</i><a href="demo/?tab=tests">Review test gaps ↗</a></div>
   <section id="what">
@@ -309,7 +309,7 @@
     <div class="sh"><i>04</i><h2>Get started</h2></div>
     <p class="sub">Two minutes. Needs Python 3.10+, Node 18+ and git.</p>
 <pre class="code hud">brew install pipx && pipx ensurepath                  <i># once; or python3 -m pip install --user pipx</i>
-pipx install https://github.com/saheersk/keel/releases/download/v2.3.0/keel_code_map-2.3.0-py3-none-any.whl
+pipx install https://github.com/saheersk/keel/releases/download/v2.4.0/keel_code_map-2.4.0-py3-none-any.whl
 
 keel analyze /path/to/your/repo --serve        <i># open the map in your browser</i>
 keel watch /path/to/your/repo                  <i># live map that updates on every save</i>

@@ -8,7 +8,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import brief, cache, config, coverage, diff, findings, git, graph, identity, reach, system, team
+from . import brief, cache, config, coverage, diff, findings, git, graph, identity, progress, reach, system, team
 from .analyzers import analyze_tree, combine
 
 # keel watch keeps parsed files in memory and re-analyzes on every save: writing each working-tree
@@ -36,6 +36,15 @@ def analyze_ref(repo: Path, ref: str | None, defer=False) -> dict:
     cache.put(key, copy.deepcopy(result))
     result["_cacheKey"] = key
     return result
+
+
+def _totals(nodes, found) -> dict:
+    """What one side of a comparison holds, for the PR map's before / after columns."""
+    nodes = list(nodes)
+    kinds = [n.get("kind") for n in nodes]
+    return {"units": len(nodes), "endpoints": kinds.count("endpoint"), "screens": kinds.count("page"),
+            "tables": kinds.count("table"), "tests": kinds.count("test"), "issues": len(found),
+            "high": sum(f.get("severity") == "high" for f in found)}
 
 
 def build(repo: Path, base: str | None = None, head: str | None = None, measured: Path | None = None, local_paths: bool = True, repos=()) -> dict:
@@ -69,9 +78,11 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
         combined["_cacheKey"] = cache_id
         return combined
 
+    progress.stage(f"mapping {head or 'the working tree'}")
     cur = snapshot(head)
     change = None
     if base:
+        progress.stage(f"mapping {base} to compare")
         before = snapshot(base)
         config.apply(before, cfg)
         config.apply(cur, cfg)
@@ -88,6 +99,7 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
     system.externals(nodes, cfg)
     graph.set_degrees(nodes, edges)
     cov = coverage.compute(nodes, edges, measured)
+    progress.stage("checking for issues")
     found = _findings(cur, cfg)
     assignments = cfg.get("owners") or {}
     blamed = _blame(roots, found)
@@ -100,7 +112,12 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
         issue["ownerSource"] = "assigned" if assigned else "line" if line_owner else "history" if owners else "unassigned"
     findings.mark(nodes, found)
     if change is not None:
-        change["newFindings"] = identity.introduced(_findings(before, cfg), found)
+        old = _findings(before, cfg)
+        change["newFindings"] = identity.introduced(old, found)
+        fixed = set(identity.introduced(found, old))
+        change["fixedFindings"] = [{k: f.get(k) for k in ("title", "severity", "category", "file")} for f in old if f["id"] in fixed][:200]
+        change["totals"] = {"before": _totals(before["nodes"].values(), old),
+                            "after": _totals([n for n in nodes.values() if n.get("change") != "removed"], found)}
     g = {
         "meta": {
             "name": repo.name,
@@ -143,6 +160,7 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
     )
     team.reconcile(g, repo)
     g["brief"] = brief.build(g)
+    progress.end()
     return g
 
 

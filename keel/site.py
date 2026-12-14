@@ -7,13 +7,14 @@ import http.server
 import json
 import shutil
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
 VIEWER = Path(__file__).resolve().parent.parent / "viewer"
 if Path(__file__).with_name("viewer").is_dir():
     VIEWER = Path(__file__).with_name("viewer")
-VIEWER_FILES = ("index.html", "app.js", "system.js", "failures.js", "atlas.js", "work.js", "vendor.js")
+VIEWER_FILES = ("index.html", "app.js", "system.js", "failures.js", "atlas.js", "work.js", "workspace.js", "workspace.css", "vendor.js")
 
 
 def write(g: dict, out: Path) -> None:
@@ -93,7 +94,19 @@ def _graph_js(g: dict, out: Path) -> str:
 
 
 class _Fresh(http.server.SimpleHTTPRequestHandler):
-    """Always the latest files (keel watch rewrites them), and no request log in the terminal."""
+    """Always the latest files (keel watch rewrites them), and no request log in the terminal.
+
+    When the server was started from a repository it also answers two local requests, so the
+    PR map can compare branches without a terminal:
+      GET  /__keel/refs     the branches and tags to choose from
+      POST /__keel/compare  {"base": ref, "head": ref}  builds reviews/<key>/ and returns it
+      GET  /__keel/compare/status  what that build is doing now, for the picker's progress line
+    """
+
+    repo: Path | None = None
+    out: Path | None = None
+    lock = threading.Lock()
+    status: dict = {"busy": False}
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
@@ -102,10 +115,80 @@ class _Fresh(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def _json(self, code: int, body: object) -> None:
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
-def start(out: Path, port: int, open_browser: bool = True) -> http.server.ThreadingHTTPServer:
+    def _local(self) -> bool:
+        # Only this machine's pages may ask: a page elsewhere cannot make the server run git.
+        host = (self.headers.get("Host") or "").split(":")[0]
+        origin = self.headers.get("Origin")
+        ok = host in ("127.0.0.1", "localhost") and (not origin or origin.split("//")[-1].split(":")[0] in ("127.0.0.1", "localhost"))
+        if not ok:
+            self._json(403, {"error": "local requests only"})
+        return ok
+
+    def do_GET(self):
+        if self.path.split("?")[0] == "/__keel/refs":
+            if not self._local():
+                return
+            if not self.repo:
+                return self._json(404, {"error": "this map was not served from a repository"})
+            return self._json(200, refs(self.repo))
+        if self.path.split("?")[0] == "/__keel/compare/status":
+            if not self._local():
+                return
+            return self._json(200, dict(_Fresh.status))
+        return super().do_GET()
+
+    def do_POST(self):
+        if self.path.split("?")[0] != "/__keel/compare":
+            return self._json(404, {"error": "not found"})
+        if not self._local():
+            return
+        if not self.repo or not self.out:
+            return self._json(404, {"error": "this map was not served from a repository"})
+        try:
+            size = min(int(self.headers.get("Content-Length") or 0), 4096)
+            ask = json.loads(self.rfile.read(size) or b"{}")
+            base, head = str(ask.get("base") or ""), str(ask.get("head") or "")
+            if not base or not head or base.startswith("-") or head.startswith("-"):
+                raise ValueError("Choose two revisions.")
+        except (ValueError, json.JSONDecodeError) as e:
+            return self._json(400, {"error": str(e)})
+        from . import branch_maps, progress
+        with self.lock:  # one comparison at a time; each one maps the repository twice
+            _Fresh.status = {"busy": True, "text": "starting", "started": time.time()}
+            progress.listen(lambda text, done, total: _Fresh.status.update(text=text, done=done, total=total))
+            try:
+                pair = branch_maps.add_pair(self.repo, self.out, base, head)
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            finally:
+                progress.listen(None)
+                _Fresh.status = {"busy": False}
+        return self._json(200, pair)
+
+
+def refs(repo: Path) -> dict:
+    """Branches (local first, then remote) and the newest tags, for the PR map's pickers."""
+    from . import git
+    def names(*pattern: str) -> list[str]:
+        out = git.run(repo, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", *pattern) or ""
+        return [n for n in out.splitlines() if n and not n.endswith("/HEAD")]
+    current = git.run(repo, "rev-parse", "--abbrev-ref", "HEAD") or ""
+    return {"current": current if current != "HEAD" else "", "branches": names("refs/heads", "refs/remotes")[:200],
+            "tags": names("refs/tags")[:50]}
+
+
+def start(out: Path, port: int, open_browser: bool = True, repo: Path | None = None) -> http.server.ThreadingHTTPServer:
     """Serve `out` on 127.0.0.1 in a background thread."""
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(_Fresh, directory=str(out)))
+    handler = type("_Served", (_Fresh,), {"repo": repo, "out": out})
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(handler, directory=str(out)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{port}/"
     print(f"serving {url}  (ctrl-c to stop)")
@@ -114,8 +197,8 @@ def start(out: Path, port: int, open_browser: bool = True) -> http.server.Thread
     return server
 
 
-def serve(out: Path, port: int, open_browser: bool = True) -> None:
-    server = start(out, port, open_browser)
+def serve(out: Path, port: int, open_browser: bool = True, repo: Path | None = None) -> None:
+    server = start(out, port, open_browser, repo)
     try:
         threading.Event().wait()
     except KeyboardInterrupt:

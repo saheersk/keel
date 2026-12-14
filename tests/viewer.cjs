@@ -20,6 +20,7 @@ const fs = require("node:fs");
     };
     await page.addInitScript(() => {
       localStorage.setItem("keel.view","game");
+      localStorage.setItem("keel.introSeen","1");  // the first-run guide is checked by hand; keep it out of these clicks
       // Augment the small demo with a dense deployment and deterministic ownership.
       Object.defineProperty(window,"KEEL",{set(g) {
         g.servers=Array.from({length:40},(_,i)=>"billing-worker-"+i);
@@ -41,6 +42,17 @@ const fs = require("node:fs");
     await page.click('[data-box=api40]');
     assert(await page.locator(".sys-port").evaluate(el=>el.scrollTop>1000));
     await page.click('button[data-view=3d]'.replace("=3d",'="3d"'));
+    await page.click('[data-tool=focus]');
+    await page.mouse.move(820,440);
+    await page.mouse.wheel(0,-450);
+    await page.waitForTimeout(450);
+    assert.equal(await page.evaluate(()=>keel.graph.camera().view.offsetX),0);
+    assert(await page.locator('#floors .fl:visible').count()>=4);
+    assert(await page.locator('#floors .fl').evaluateAll(els=>els.every(el=>{
+      const box=el.getBoundingClientRect();
+      return box.left>=0 && box.right<=innerWidth && box.top>=0 && box.bottom<=innerHeight;
+    })));
+    await page.keyboard.press("Escape");
     if (await page.locator('[data-tab=evidence]').count()) {
       await page.click('[data-tab=evidence]');
       await page.locator('#list [data-dtab=load]:visible').first().click();
@@ -51,7 +63,11 @@ const fs = require("node:fs");
     }
     if (await page.locator("[data-tab=work]").count()) {
       await page.click("[data-tab=work]");
-      const input = page.locator(".work input").first();
+      await page.click(".chooseCards summary");
+      await page.uncheck('[data-card="tests"]');
+      assert.equal(await page.locator('.work [data-goto=tests]').count(),0);
+      await page.check('[data-card="tests"]');
+      const input = page.locator(".work article input").first();
       await input.fill("Orders");
       await input.press("Tab");
       await page.locator(".work article select").first().selectOption("Review");
@@ -73,6 +89,93 @@ const fs = require("node:fs");
     await capture("people");
     await page.locator(".person-issue").first().click();
     await page.waitForSelector("#right.open");
+    await page.keyboard.press("Escape");
+    await page.click("[data-tab=routes]");
+    await page.waitForSelector("#walkNow");
+    await page.click("#walkNow");
+    await page.click("[data-t=next]");
+    // Steps view by default: where the step came from, the step itself and what runs next
+    await page.waitForSelector("#tour .tb-card.now");
+    assert.equal(await page.locator("#tour .tb-group").count(),3);
+    await page.waitForFunction(()=>document.querySelectorAll("#tour .tb-stage svg path").length>=1);
+    assert.equal(await page.locator(".reader-controls select").inputValue(),"2000");
+    await page.locator("#tour .tb-card.done").first().click();
+    assert.equal(await page.locator(".reader-controls .position").textContent(),"Step 1 of "+(await page.locator("#tour .steps [data-step]").count()));
+    await page.click("[data-t=next]");
+    await page.setViewportSize({width:390,height:844});
+    assert(await page.evaluate(()=>document.querySelector("#tour").scrollWidth<=innerWidth));
+    await page.setViewportSize({width:1440,height:900});
+    // 3D is one click away and remembered
+    await page.click("#tour [data-mode='3d']");
+    await page.waitForSelector("#graph canvas:visible");
+    assert.equal(await page.locator(".tourTrail button").count(),3);
+    await page.click("#tour [data-mode=path]");
+    await page.waitForSelector("#tour .tb-card.now");
+    await page.click("[data-t=stop]");
+    await page.keyboard.press("Escape");
+    await page.click("[data-tool=theme]");
+    await page.click("[data-tool=motion]");
+    await page.keyboard.press("Control+k");
+    await page.fill("#palette input","Health");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".work");
+    await page.waitForFunction(()=>window.keelAtlas.state.cam.k > .01);
+    await page.click("[data-tool=focus]");
+    assert.equal(await page.locator("#tabs").isVisible(), false);
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({width:390,height:844});
+    assert(await page.locator("#tools").isVisible());
+    await page.setViewportSize({width:1440,height:900});
+    // The UI pass: detail sections, fly along, share links, help, the Map for keyboards, Issues chart, guide
+    await page.click('button[data-view="3d"]');
+    const ep = await page.evaluate(()=>{const f=new Set((KEEL.findings||[]).flatMap(x=>[x.node,x.cause]));const eps=KEEL.nodes.filter(n=>(n.k||n.kind)==="endpoint");return (eps.find(n=>f.has(n.id))||eps[0]).id});
+    await page.evaluate(id=>keel.select(id,{dtab:"issues"}),ep);
+    await page.waitForSelector("#right.open [data-sec=risk][open]");
+    assert.deepEqual(await page.locator("#right .dtabs button").allInnerTexts().then(t=>t.map(x=>x.split(" ")[0])),["Overview","Load","Tests"]);
+    assert(await page.locator("#right .dfoot button").count()>=2);  // the main action stays pinned
+    assert((await page.evaluate(()=>keel.link())).includes("#"));
+    await page.click("#right [data-act=fly]");
+    await page.waitForSelector("#flyBar");
+    const flyStep = async()=>page.locator("#flyBar small").innerText();
+    const first = await flyStep();
+    await page.keyboard.press("ArrowRight");
+    assert.notEqual(await flyStep(), first);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#flyBar").count(),0);
+    await page.click("#bar .viewSet summary");
+    assert(await page.locator("#bar .viewPop").isVisible());
+    await page.click("#bar .viewSet summary");
+    await page.keyboard.press("Escape");
+    await page.locator("body").press("?");
+    await page.waitForSelector(".helpDialog[open]");
+    await page.keyboard.press("Escape");
+    await page.click('button[data-view="map"]');
+    await page.waitForFunction(()=>document.querySelectorAll("#atlas-list button").length>0);
+    const where = await page.locator("#atlas-list").getAttribute("aria-label");
+    await page.waitForFunction(()=>!keelAtlas.state.anim);
+    const inside = page.locator("#atlas-list button", {hasText:"go inside"}).first();
+    if (await inside.count()) {
+      await inside.focus();
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(w=>document.querySelector("#atlas-list").getAttribute("aria-label")!==w, where);
+    } else {  // deep in the map: Enter on a unit opens its details
+      await page.locator("#atlas-list button", {hasText:"Enter for details"}).first().focus();
+      await page.keyboard.press("Enter");
+      await page.waitForSelector("#right.open");
+      await page.keyboard.press("Escape");
+    }
+    await page.click("[data-tab=issues]");
+    const all = await page.locator("#list [data-fid]").count();
+    await page.locator(".sevKey [data-sev]:not([disabled])").first().click();
+    assert(await page.locator("#list [data-fid]").count()<=all);
+    await page.click("[data-igroup=feature]");
+    await page.click("[data-igroup=rule]");
+    await page.evaluate(()=>keelGuide());
+    await page.waitForSelector(".coach");
+    await page.locator(".coach .cx").click();
+    await page.setViewportSize({width:390,height:844});
+    assert(await page.evaluate(()=>{const r=document.querySelector("#tabs").getBoundingClientRect();return r.bottom>=innerHeight-2&&document.documentElement.scrollWidth<=innerWidth}));
+    await page.setViewportSize({width:1440,height:900});
     assert.deepEqual(errors,[]);
     console.log("All views and People checks passed");
   } finally { await browser.close(); }

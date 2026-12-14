@@ -886,7 +886,10 @@ export function frameworks({
     const id = add("ep:" + name + (byId.has("ep:" + name) ? "@" + p.r : ""),name,"endpoint",p,stmt,
       {method:"ANY",path,server:route[1].replace(/\/$/,"") || "next",framework:"next-pages"});
     const target = p.decls.get(stmt.expression?.text || stmt.name?.text || "default");
-    if (target) link(id,target,"handles",stmt);
+    if (target) {
+      if (byId.has(target)) byId.get(target).kind = "handler";
+      link(id, target, "handles", stmt);
+    }
   }
   // Next.js App Router. Route groups do not appear in the URL.
   for (const p of parsed) {
@@ -906,7 +909,10 @@ export function frameworks({
         const init = decl.initializer;
         const fn = init && ts.isCallExpression(init) && init.arguments.find(ts.isIdentifier);
         const target = (fn && p.decls.get(fn.text)) || p.decls.get(method);
-        if (target) link(id, target, "handles", decl);
+        if (target) {
+          if (byId.has(target)) byId.get(target).kind = "handler";
+          link(id, target, "handles", decl);
+        }
       }
     }
   }

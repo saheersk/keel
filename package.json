@@ -6,7 +6,7 @@
   "scripts": {
     "build": "esbuild viewer/src/vendor-entry.js --bundle --minify --format=iife --outfile=viewer/vendor.js",
     "postinstall": "npm run build",
-    "check": "node --check viewer/work.js && node --check viewer/app.js && node --check viewer/system.js && node --check viewer/atlas.js && node --test tests/failures.test.cjs tests/work.test.cjs && node --check keel/analyzers/typescript.mjs && node --check keel/analyzers/frameworks.mjs && node --check keel/analyzers/taint.mjs"
+    "check": "node --check viewer/workspace.js && node --check viewer/work.js && node --check viewer/app.js && node --check viewer/system.js && node --check viewer/atlas.js && node --test tests/failures.test.cjs tests/work.test.cjs && node --check keel/analyzers/typescript.mjs && node --check keel/analyzers/frameworks.mjs && node --check keel/analyzers/taint.mjs"
   },
   "dependencies": {
     "3d-force-graph": "^1.80.3",
