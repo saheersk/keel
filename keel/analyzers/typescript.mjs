@@ -14,6 +14,7 @@ const EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"];
 const HTTP_VERBS = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", del: "DELETE", delete: "DELETE", upload: "POST" };
 const STATIC_FILE = /\.(mp3|wav|ogg|png|jpe?g|gif|svg|ico|webp|avif|css|woff2?|ttf|otf|mp4|webm|pdf|txt)(\?|$)/i;
 const HTTP_CLIENTS = new Set(["api", "http", "client", "axios", "apiClient", "request"]);
+const TRPC_CALLS = new Set(["useQuery", "useMutation", "useSuspenseQuery", "useInfiniteQuery", "useSuspenseInfiniteQuery", "query", "mutate", "mutateAsync", "fetch", "prefetch", "ensureData", "invalidate"]);
 
 import { frameworks } from "./frameworks.mjs";
 // Parsed files, kept between runs in `--serve` mode (keel watch): a run after an edit re-reads only the changed files.
@@ -133,6 +134,44 @@ function tsconfigFor(fromFile) {
   tsconfigs.set(d, o);
   return o;
 }
+// monorepo packages: each package.json "name" -> its folder, for imports like '@acme/features/bookings/x'
+let workspacePkgs = null;
+function packageTargets(spec) {
+  if (!workspacePkgs) {
+    workspacePkgs = new Map();
+    for (const dir of new Set(files.map((f) => appOf(f)).filter(Boolean))) {
+      const json = readJsonc(path.join(repo, dir, "package.json"));
+      if (json && typeof json.name === "string" && !workspacePkgs.has(json.name)) workspacePkgs.set(json.name, { dir: path.join(repo, dir), json });
+    }
+  }
+  let name = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0];
+  const pkg = workspacePkgs.get(name);
+  if (!pkg) return [];
+  const sub = spec.slice(name.length).replace(/^\//, "");
+  const out = [];
+  // "exports": { ".": "./src/index.ts", "./*": "./src/*.ts" } or { "./x": { "import": "./x.js" } }
+  const pick = (t) => typeof t === "string" ? t : t && typeof t === "object" ? pick(t.source ?? t.import ?? t.default ?? t.require ?? t.types) : null;
+  const exp = pkg.json.exports;
+  if (exp && typeof exp === "object" && !Array.isArray(exp)) {
+    const want = sub ? "./" + sub : ".";
+    for (const [key, target] of Object.entries(exp)) {
+      const t = pick(target);
+      if (!t) continue;
+      const star = key.indexOf("*");
+      if (star < 0 ? key === want : want.startsWith(key.slice(0, star)) && want.endsWith(key.slice(star + 1)))
+      {
+        const built = path.resolve(pkg.dir, star < 0 ? t : t.replace("*", want.slice(star, want.length - (key.length - star - 1)))).replace(/\.d\.ts$|\.[mc]?js$/, "");
+        // a package published from dist/ is read from its sources: dist/x -> src/x, then x
+        out.push(built, ...(built.includes(path.sep + "dist" + path.sep) ? [built.replace(path.sep + "dist" + path.sep, path.sep + "src" + path.sep), built.replace(path.sep + "dist" + path.sep, path.sep)] : []));
+      }
+    }
+  } else if (typeof exp === "string" && !sub) out.push(path.resolve(pkg.dir, exp).replace(/\.[mc]?js$/, ""));
+  if (sub) out.push(path.join(pkg.dir, sub), path.join(pkg.dir, "src", sub));
+  else for (const f of [pkg.json.source, pkg.json.module, pkg.json.main, pkg.json.types].filter((x) => typeof x === "string"))
+    out.push(path.resolve(pkg.dir, f).replace(/\.d\.ts$|\.[mc]?js$/, ""));
+  if (!sub) out.push(path.join(pkg.dir, "index"), path.join(pkg.dir, "src", "index"));
+  return out;
+}
 function importBases(fromFile, spec) {
   if (spec.startsWith(".")) return [path.resolve(path.dirname(fromFile), spec)];
   const out = [];
@@ -144,6 +183,7 @@ function importBases(fromFile, spec) {
   }
   if (o.baseUrl) out.push(path.resolve(o.baseUrl, spec));
   if (spec.startsWith("@/") || spec.startsWith("~/")) out.push(path.join(repo, appOf(fromFile), "src", spec.slice(2)));
+  out.push(...packageTargets(spec));
   return out;
 }
 function resolveImport(fromFile, spec) {
@@ -221,6 +261,30 @@ function classFields(node, into) {
 const nodes = [];
 const edges = [];
 const fileDecls = new Map(); // file -> Map(name -> id)
+// the URL a file-based screen answers on: app/(group)/bookings/[status]/page.tsx -> /bookings/[status]
+const GENERIC_PAGE = /^(page|server_?page|client_?page|index|index_?page|default|default_?page|component|screen|route|root|main|wrapper|view)$/i;
+function routeOf(r) {
+  const m = r.match(/(?:^|\/)(pages|app|routes|screens|views)\/(.+)$/);
+  if (!m) return null;
+  const all = m[2].replace(/\.[^./]+$/, "").split("/");
+  const layout = /^(_layout|layout|__root|_root|root)$/.test(all.at(-1));
+  const parts = all.filter((x) => !/^\(.*\)$/.test(x) && !x.startsWith("@") && !x.startsWith("_"));
+  if (/^(page|index|layout|route|default|root)$/.test(parts.at(-1) ?? "")) parts.pop();
+  return "/" + parts.join("/") + (layout ? " layout" : "");
+}
+// classes by name, and what functions say they return: `const s = getService(); s.create()` -> Service.create
+const classes = new Map(); // name -> [{file, name, parent, fields: Map(field -> class name)}]
+const returns = new Map(); // function id -> {name: class name, file: where the function is}
+const renamed = new Map(); // file -> Map(local name -> imported name), for `import { A as B }` then `extends B`
+const typeName = (t) => {
+  if (!t) return null;
+  if (ts.isTypeReferenceNode(t)) {
+    const n = t.typeName.getText();
+    return n === "Promise" && t.typeArguments?.length ? typeName(t.typeArguments[0]) : /^[A-Z]\w*$/.test(n) ? n : null;
+  }
+  return null;
+};
+const newName = (e) => e && ts.isNewExpression(e) && ts.isIdentifier(e.expression) ? e.expression.text : null;
 const parsed = [];
 const parseErrors = [];
 
@@ -232,6 +296,11 @@ for (const file of files) {
   const app = appOf(file);
   const decls = new Map();
   const tops = [];
+  const aliases = new Map();
+  for (const st of sf.statements)
+    if (ts.isImportDeclaration(st) && st.importClause?.namedBindings && ts.isNamedImports(st.importClause.namedBindings))
+      for (const el of st.importClause.namedBindings.elements) if (el.propertyName) aliases.set(el.name.text, el.propertyName.text);
+  renamed.set(file, aliases);
   const lineOf = (n) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
   const endOf = (n) => sf.getLineAndCharacterOfPosition(n.getEnd()).line + 1;
   const isPageFile = !/(^|\/)pages\/api\/|(^|\/)app\/api\//.test(r) && /(^|\/)(pages|app|routes|screens|views)\//.test(r);
@@ -239,6 +308,9 @@ for (const file of files) {
 
   const addDecl = (name, node, body, exported) => {
     const id = `ts:${r}#${name}`;
+    const fn = ts.isFunctionLike(body) ? body : null;
+    const ret = fn && typeName(fn.type);
+    if (ret) returns.set(id, { name: ret, file });
     const usesJsx = (function has(n) { return ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxFragment(n) || ts.forEachChild(n, has); })(body);
     let kind = "function";
     if (/^use[A-Z]/.test(name)) kind = "hook";
@@ -273,10 +345,16 @@ for (const file of files) {
         nodes.at(-1).kind = "component";
         tops.pop();
       }
+      const info = { file, name, parent: st.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression.getText(sf) ?? null, fields: new Map() };
       for (const m of st.members) {
         if (m.name && (m.body || (m.initializer && ts.isArrowFunction(m.initializer))))
           addDecl(name+"."+m.name.getText(sf), m, m, exported);
+        if (ts.isPropertyDeclaration(m) && ts.isIdentifier(m.name)) { const c = typeName(m.type) ?? newName(m.initializer); if (c) info.fields.set(m.name.text, c); }
+        if (ts.isConstructorDeclaration(m)) for (const prm of m.parameters)
+          if (prm.modifiers?.length && ts.isIdentifier(prm.name) && typeName(prm.type)) info.fields.set(prm.name.text, typeName(prm.type));
       }
+      if (!classes.has(name)) classes.set(name, []);
+      classes.get(name).push(info);
     }
   }
   if (defaultName) decls.set("default", decls.get(defaultName));
@@ -284,6 +362,14 @@ for (const file of files) {
   if (defaultName && isPageFile) {
     const n = nodes.find((x) => x.id === decls.get(defaultName));
     if (n && (n.kind === "component" || n.kind === "function")) n.kind = "page";
+  }
+  // a screen called Page, ServerPage or index says nothing: name it by its route (/bookings/[status])
+  const route = isPageFile && routeOf(r);
+  if (route) for (const t of tops) {
+    const n = nodes.find((x) => x.id === t.id);
+    if (n?.kind !== "page") continue;
+    n.route = route;
+    if (GENERIC_PAGE.test(n.name)) { n.symbol = n.name; n.name = route; }
   }
   fileDecls.set(file, decls);
   parsed.push({ file, sf, r, tops, decls });
@@ -309,6 +395,51 @@ function exportsOf(file, seen = new Set()) {
   }
   exportCache.set(file, out);
   return out;
+}
+
+// which files each file imports (type imports too), to tell apart two classes with the same name
+const fileImports = new Map();
+for (const p of parsed) {
+  const set = new Set();
+  for (const st of p.sf.statements)
+    if ((ts.isImportDeclaration(st) || ts.isExportDeclaration(st)) && st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier)) { const f = resolveImport(p.file, st.moduleSpecifier.text); if (f) set.add(f); }
+  fileImports.set(p.file, set);
+}
+// the class `name` as seen from `fromFile`: the only one, or the one its imports reach first (within a few hops)
+// names a file imports from outside the repo (npm packages): `GalleryRef` from 'ng-gallery' is never a class of ours,
+// even when a mock of it with the same name sits in the repo
+const outsideNames = new Map();
+function importedFromOutside(file, name) {
+  if (!outsideNames.has(file)) {
+    const set = new Set();
+    for (const st of modules.get(file)?.sf.statements ?? []) {
+      if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || resolveImport(file, st.moduleSpecifier.text)) continue;
+      const clause = st.importClause, nb = clause?.namedBindings;
+      if (clause?.name) set.add(clause.name.text);
+      if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) set.add(el.name.text);
+    }
+    outsideNames.set(file, set);
+  }
+  return outsideNames.get(file).has(name);
+}
+const MOCK = /(^|\/)(mocks?|__mocks__|stubs?|fakes?)\/|\.(mock|stub|fake)\.[jt]sx?$/;
+function classFor(name, fromFile, not = null) {
+  if (!name || importedFromOutside(fromFile, name)) return null;
+  const mockCaller = MOCK.test(rel(fromFile));
+  const all = classes.get(name)?.filter((c) => c !== not && (mockCaller || !MOCK.test(rel(c.file))));
+  if (!all?.length) return null;
+  if (all.length === 1) return all[0];
+  let level = new Set([fromFile]);
+  const seen = new Set(level);
+  for (let hop = 0; hop < 4 && level.size; hop++) {
+    const hits = all.filter((c) => level.has(c.file));
+    if (hits.length === 1) return hits[0];
+    if (hits.length > 1) return null;
+    const next = new Set();
+    for (const f of level) for (const g of fileImports.get(f) ?? []) if (!seen.has(g)) { seen.add(g); next.add(g); }
+    level = next;
+  }
+  return null;
 }
 
 // pass 2: imports, calls, renders, http
@@ -337,6 +468,23 @@ for (const { file, sf, r, tops, decls } of parsed) {
     if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) imports.set(el.name.text, tdecls.get((el.propertyName ?? el.name).text));
     if (nb && ts.isNamespaceImport(nb)) imports.set(nb.name.text, { ns: tdecls });
   }
+  (function dynamicImports(n) {
+    if (ts.isVariableDeclaration(n) && n.initializer) {
+      let init = n.initializer;
+      while (ts.isAwaitExpression(init) || ts.isParenthesizedExpression(init)) init = init.expression;
+      if (ts.isCallExpression(init) && init.expression.kind === ts.SyntaxKind.ImportKeyword && init.arguments[0] && ts.isStringLiteral(init.arguments[0])) {
+        const target = resolveImport(file, init.arguments[0].text);
+        const tdecls = target && exportsOf(target);
+        if (tdecls && ts.isObjectBindingPattern(n.name))
+          for (const el of n.name.elements) {
+            const from = el.propertyName ?? el.name;
+            if (ts.isIdentifier(from) && ts.isIdentifier(el.name) && !imports.has(el.name.text) && tdecls.get(from.text)) imports.set(el.name.text, tdecls.get(from.text));
+          }
+        else if (tdecls && ts.isIdentifier(n.name) && !imports.has(n.name.text)) imports.set(n.name.text, { ns: tdecls });
+      }
+    }
+    ts.forEachChild(n, dynamicImports);
+  })(sf);
   const resolve = (name) => decls.get(name) ?? (typeof imports.get(name) === "string" ? imports.get(name) : null);
   const lineOf = (n) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
 
@@ -351,8 +499,43 @@ for (const { file, sf, r, tops, decls } of parsed) {
   }
   const fileConsts = new Map();
   for (const st of sf.statements) if (ts.isVariableStatement(st)) stringConsts(st, fileConsts);
+  const methodOf = (cls, m, depth = 0) => {
+    if (!cls || depth > 5) return null;
+    const id = fileDecls.get(cls.file)?.get(cls.name + "." + m);
+    const parent = cls.parent && (renamed.get(cls.file)?.get(cls.parent) ?? cls.parent);
+    return id ?? (parent ? methodOf(classFor(parent, cls.file, cls), m, depth + 1) : null);
+  };
+  // `regularBookingService` or `this.bookingService` -> the one class named RegularBookingService / BookingService
+  const byVarName = (v) => {
+    if (!/(Service|Repository|Client|Manager|Controller|Provider|Gateway|Adapter|Handler|Store|Processor)$/.test(v)) return null;
+    return classFor(v[0].toUpperCase() + v.slice(1), file);
+  };
   for (const t of tops) {
     const consts = stringConsts(t.node, classFields(t.node, new Map(fileConsts)));
+    const own = t.name.includes(".") ? classFor(t.name.split(".")[0], file) : null;
+    const locals = new Map(); // variable -> its class
+    (function bind(n) {
+      if ((ts.isVariableDeclaration(n) || ts.isParameter(n)) && ts.isIdentifier(n.name)) {
+        let init = n.initializer;
+        while (init && (ts.isAwaitExpression(init) || ts.isParenthesizedExpression(init) || ts.isAsExpression(init))) init = init.expression;
+        const called = init && ts.isCallExpression(init) ? init : null;
+        const named = typeName(n.type) ?? newName(init) ?? (called && typeName(called.typeArguments?.[0]));
+        const ret = !named && called && ts.isIdentifier(called.expression) ? returns.get(resolve(called.expression.text)) : null;
+        const c = named ? classFor(named, file) : ret ? classFor(ret.name, ret.file) : null;
+        if (c) locals.set(n.name.text, c);
+      }
+      ts.forEachChild(n, bind);
+    })(t.node);
+    const receiver = (obj) => {
+      if (obj.kind === ts.SyntaxKind.ThisKeyword) return own;
+      if (ts.isIdentifier(obj)) return locals.has(obj.text) ? locals.get(obj.text) : imports.has(obj.text) || decls.has(obj.text) ? null : byVarName(obj.text);
+      if (ts.isPropertyAccessExpression(obj) && obj.expression.kind === ts.SyntaxKind.ThisKeyword) {
+        const f = obj.name.text, typed = own?.fields.get(f);
+        return typed ? classFor(typed, own.file) : byVarName(f);
+      }
+      if (ts.isNewExpression(obj) && ts.isIdentifier(obj.expression)) return classFor(obj.expression.text, file);
+      return null;
+    };
     const seen = new Set();
     let at = null; // line of the node being visited
     const link = (target, kind) => {
@@ -368,6 +551,11 @@ for (const { file, sf, r, tops, decls } of parsed) {
         const callee = n.expression;
         if (ts.isIdentifier(callee)) {
           link(resolve(callee.text), "calls");
+          // an imported HTTP helper: post("/api/book/event", data), get(`/api/users/${id}`)
+          if (HTTP_VERBS[callee.text] && imports.has(callee.text)) {
+            const p = pathOfArg(n.arguments[0], consts);
+            if (p && p.startsWith("/") && !STATIC_FILE.test(p)) httpCalls.push({ source: t.id, method: HTTP_VERBS[callee.text], path: p, line: lineOf(n) });
+          }
           if (callee.text === "fetch" || callee.text === "api") {
             const p = pathOfArg(n.arguments[0], consts);
             if (p && p.startsWith("/") && !STATIC_FILE.test(p)) httpCalls.push({ source: t.id, method: n.arguments[1]?.getText().match(/method\s*:\s*['"]([A-Z]+)/)?.[1] || "GET", path: p, line: lineOf(n) });
@@ -375,6 +563,16 @@ for (const { file, sf, r, tops, decls } of parsed) {
         } else if (ts.isPropertyAccessExpression(callee)) {
           const obj = callee.expression;
           const prop = callee.name.text;
+          if (["bind", "call", "apply"].includes(prop) && ts.isIdentifier(obj)) link(resolve(obj.text), "calls");
+          // tRPC client: trpc.viewer.bookings.confirm.useMutation(), api.post.list.useQuery(), client.user.get.query()
+          if (TRPC_CALLS.has(prop)) {
+            const chain = [];
+            let e = obj;
+            while (ts.isPropertyAccessExpression(e)) { chain.unshift(e.name.text); e = e.expression; }
+            if (ts.isIdentifier(e) && /^(trpc|api|trpcClient|client)$/.test(e.text) && chain.length >= 2 && (e.text !== "api" && e.text !== "client" || /^use/.test(prop) || prop === "mutate" || prop === "query"))
+              httpCalls.push({ source: t.id, method: "ANY", path: "/trpc/" + chain.join("."), trpc: chain, line: lineOf(n) });
+          }
+          else { const cls = receiver(obj); if (cls) link(methodOf(cls, prop), "calls"); }
           if (ts.isIdentifier(obj)) {
             const imp = imports.get(obj.text);
             if (imp && typeof imp === "object" && imp.ns) link(imp.ns.get(prop), "calls");

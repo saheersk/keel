@@ -1,5 +1,11 @@
 # Keel releases
 
+## v2.16.0
+
+- A pull request opens on what it touches: a risk verdict, affected customer actions or entry points, tables, untested code and new problems, with a button that copies the summary as a pull request comment.
+- TypeScript monorepos map end to end: workspace package imports, calls on class instances, dynamic imports, wrapped Pages Router handlers, imported HTTP helpers and tRPC client calls. On a cal.com booking change, keel now finds 12 APIs and 8 screens where it found none.
+- A clean change that reaches 10 or more entry points is now medium risk. Screens named Page or Index are named by their route.
+
 ## v2.15.0
 
 - Executive reliability targets, configurable exposure estimates, shared dependencies and exportable briefs.

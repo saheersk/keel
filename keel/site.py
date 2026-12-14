@@ -14,7 +14,7 @@ from pathlib import Path
 VIEWER = Path(__file__).resolve().parent.parent / "viewer"
 if Path(__file__).with_name("viewer").is_dir():
     VIEWER = Path(__file__).with_name("viewer")
-VIEWER_FILES = ("index.html", "app.js", "system.js", "failures.js", "atlas.js", "work.js", "workspace.js", "architecture.js", "insights.js", "workspace.css", "vendor.js")
+VIEWER_FILES = ("index.html", "app.js", "system.js", "failures.js", "atlas.js", "work.js", "workspace.js", "change.js", "architecture.js", "insights.js", "workspace.css", "vendor.js")
 
 
 def write(g: dict, out: Path) -> None:

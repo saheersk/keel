@@ -94,6 +94,13 @@ const assert=require("node:assert/strict");
       // a comparison: the PR map lists breaking and risky changes, the focus card marks changed columns
       await page.setViewportSize({width:1370,height:870});
       await page.goto(pathToFileURL(path.resolve(process.argv[3],"index.html")).href);
+      // a comparison opens on the change screen: its verdict counts the breaking changes, and it gets out of the way
+      const home=page.locator("#changeHome");
+      await home.locator(".ch-verdict").waitFor();
+      assert.match(await home.locator(".ch-verdict").innerText(),/High risk/i);
+      assert.match(await home.innerText(),/Breaking:/);
+      await home.locator("[data-act=close]").click();
+      await home.waitFor({state:"hidden"});
       const card=page.locator(".imCard[data-im=contracts]");
       await card.waitFor();
       assert.equal(await card.getAttribute("open"),"");
