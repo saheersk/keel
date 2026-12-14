@@ -24,7 +24,7 @@ Install the release wheel with [pipx](https://pipx.pypa.io), which gives keel it
 `keel` command on your PATH. The unrelated PyPI package named `keel` is a different tool.
 
 ```bash
-pipx install https://github.com/saheersk/keel/releases/download/v2.5.1/keel_code_map-2.5.1-py3-none-any.whl
+pipx install https://github.com/saheersk/keel/releases/download/v2.6.0/keel_code_map-2.6.0-py3-none-any.whl
 keel --version
 ```
 
@@ -36,7 +36,7 @@ Or inside a virtual environment of your own (plain `pip install` outside one is 
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.5.1/keel_code_map-2.5.1-py3-none-any.whl
+python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.6.0/keel_code_map-2.6.0-py3-none-any.whl
 ```
 
 The wheel includes the viewer and TypeScript library. Pip installs a third-party
@@ -200,7 +200,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: saheersk/keel@v2.5.1
+      - uses: saheersk/keel@v2.6.0
 ```
 
 ## Activity, history and infrastructure costs
@@ -276,3 +276,14 @@ to merge an override into the `owners` object of `keel.json`. Keys can be findin
 or unit IDs. Unit IDs are preferable for long-lived assignments. Regenerate the map.
 **Share handoff** opens the system share dialog when available or copies a draft.
 Review the file location and suggestion before sharing. Keel does not send it automatically.
+
+### From request errors to business impact
+
+Open **Monitor** to inspect traffic, trace samples, release history or an existing SARIF report.
+Use repository-relative paths and source line numbers to link report entries to the map.
+The browser keeps the report in memory until you reload.
+
+With telemetry loaded, open **Business view**, choose a request path and enter the percentage
+of failed calls that could become distinct successful outcomes and the value per outcome in USD.
+The scenario multiplies those inputs by errors in the sample. Allow for retries, client errors
+and multiple requests per customer. The result cannot establish actual lost revenue.
