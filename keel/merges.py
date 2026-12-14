@@ -53,9 +53,14 @@ def describe(subject: str, body: str) -> dict | None:
 
 
 def recent(repo: Path, ref: str = "HEAD", limit: int = 15, scan: int = 400) -> list[dict]:
-    """The latest merges into `ref`, newest first. Empty when the folder is not a git repository."""
+    """The latest merges into `ref`, newest first. Empty when the folder is not a git repository.
+
+    When the mapped folder is part of a larger repository, only merges that changed files inside it count.
+    """
     if ref.startswith("-"):
         return []
+    inside = bool(git.run(repo, "rev-parse", "--show-prefix"))  # a folder below the repository's top
+    only_here = ["--", "."] if inside else []
     log = git.run(repo, "log", "--first-parent", f"-n{scan}", "--format=%H%x1f%P%x1f%an%x1f%aI%x1f%s%x1f%b%x1e", "--end-of-options", ref)
     into = "" if ref == "HEAD" or re.fullmatch(r"[0-9a-f]{7,40}", ref) else _strip_remote(ref)
     if ref == "HEAD":
@@ -73,7 +78,9 @@ def recent(repo: Path, ref: str = "HEAD", limit: int = 15, scan: int = 400) -> l
             continue  # an ordinary commit on the branch itself
         info = info or {"pr": None, "branch": "", "title": subject}
         base = parents[0]
-        stat = git.run(repo, "diff", "--shortstat", base, sha)
+        stat = git.run(repo, "diff", "--shortstat", base, sha, *only_here)
+        if inside and not stat:
+            continue  # this merge changed nothing in the mapped folder
         files = int(m.group(1)) if (m := re.search(r"(\d+) files? changed", stat)) else 0
         added = int(m.group(1)) if (m := re.search(r"(\d+) insertions?", stat)) else 0
         removed = int(m.group(1)) if (m := re.search(r"(\d+) deletions?", stat)) else 0
