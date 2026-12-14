@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 from pathlib import Path
 
 from . import git, pipeline, site
@@ -30,6 +31,7 @@ def build_maps(repo: Path, out: Path, bases, heads):
     root = pipeline.build(repo, local_paths=False)
     root["reviews"] = pairs
     site.write(root, out)
+    (out / "reviews.json").write_text(json.dumps(pairs, indent=1))
     for pair in pairs:
         base, head = pair["base"], pair["head"]
         result = pipeline.build(repo, base=refs[base], head=refs[head], local_paths=False)
@@ -38,6 +40,28 @@ def build_maps(repo: Path, out: Path, bases, heads):
         result["meta"]["branch"] = head
         site.write(result, out / "reviews" / pair["key"])
     return pairs
+
+
+def add_pair(repo: Path, out: Path, base: str, head: str) -> dict:
+    """Build one comparison next to an existing map and list it in every map's reviews.
+
+    Used by the local server when someone picks two branches in the PR map.
+    """
+    a, b = revision(repo, base), revision(repo, head)
+    if a == b:
+        raise ValueError("Those two point at the same commit: nothing changed.")
+    key = hashlib.sha256(f"{a}/{b}".encode()).hexdigest()[:16]
+    pair = dict(base=base, head=head, before=a[:10], after=b[:10], key=key)
+    listed = out / "reviews.json"
+    pairs = [p for p in (json.loads(listed.read_text()) if listed.exists() else []) if p.get("key") != key]
+    if not (out / "reviews" / key / "graph.js").exists():
+        result = pipeline.build(repo, base=a, head=b, local_paths=False)
+        result["diff"].update(pair)
+        result["meta"]["branch"] = head
+        result["reviews"] = [*pairs, pair]
+        site.write(result, out / "reviews" / key)
+    listed.write_text(json.dumps([*pairs, pair], indent=1))
+    return pair
 
 
 def main():

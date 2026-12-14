@@ -6,8 +6,19 @@
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const FLOORS = G.meta.layers.map(l=>l.name||l);
-  const FC = ["#83baff","#b09bff","#62e8c5","#f5bb73","#77ceef","#b4de7e"];
-  const SEV = ["", "#9fb8ad", "#ff8a1f", "#ff4545"];
+  // colours come from the design tokens in workspace.css, re-read when the theme changes
+  const tok = (n) => getComputedStyle(document.body).getPropertyValue(n).trim();
+  const T = {};
+  const FC = [], SEV = [];
+  function readTokens() {
+    for (const [k, v] of Object.entries({ text: "--text", text2: "--text-2", text3: "--text-3", card: "--card", s3: "--surface-3",
+      border: "--border", strong: "--border-strong", accent: "--accent", soft: "--accent-soft", warn: "--warn", bad: "--bad", bg: "--bg" })) T[k] = tok(v);
+    FC.splice(0, 6, ...[1, 2, 3, 4, 5, 6].map((i) => tok("--f" + i)));
+    SEV.splice(0, 4, "", tok("--sev-low"), tok("--sev-medium"), tok("--sev-high"));
+    T.light = document.body.classList.contains("theme");
+  }
+  readTokens();
+  new MutationObserver(() => { if (document.body.classList.contains("theme") !== T.light) { readTokens(); draw(); } }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   const SEVR = { low: 1, medium: 2, high: 3 };
   const EC = { http: "#7dffa8", calls: "#8fb8a8", renders: "#a9ead0", handles: "#7dffa8", depends: "#5c7a6e", reads: "#e1e8a8",
     writes: "#ff8a1f", enqueues: "#ffc23d", runs: "#ffc23d", external: "#e8f0ea", tests: "#c6ff8a" };
@@ -229,14 +240,16 @@
   }
 
   // ------------------------------------------------------------ layout: boxes in floor rows, screens on top, data at the bottom
-  const LABEL_W = 150, GAP = 16, ROW_GAP = 46, W = 1500;  // W: where a row wraps
+  let LABEL_W = 150;  // the floor names' column; narrow on a phone
+  const GAP = 16, ROW_GAP = 46, W = 1500;  // W: where a row wraps
   function place(items, ghosts, view) {
+    LABEL_W = cv && vw() < 520 ? 24 : 150;
     for (const it of items) {
       if (it.g) {
         const c = it.g.count;
-        it.w = Math.max(188,Math.min(350,Math.ceil(it.g.name.length*8.6+50)),Math.round(182+Math.min(120,Math.sqrt(c)*5))); it.h = 88;
+        it.w = Math.max(220,Math.min(380,Math.ceil(it.g.name.length*8.6+96)),Math.round(214+Math.min(120,Math.sqrt(c)*5))); it.h = 88;
         it.floor = it.g.floor;
-      } else { it.w = Math.min(400,Math.max(220,it.u.name.length*8+32)); it.h = 64; it.floor = floorOf(it.u); }
+      } else { it.w = Math.min(420,Math.max(230,(it.u.kind==="endpoint"?(it.u.path||"").length:it.u.name.length)*8+80)); it.h = 66; it.floor = floorOf(it.u); }
     }
     const area = items.reduce((a, it) => a + (it.w + GAP) * (it.h + GAP), 0);
     const aspect = cv ? Math.max(1, vw() / Math.max(1, vh())) : 1.5;
@@ -350,11 +363,31 @@
     draw();
   }
 
+  // The same line icons as the Flows cards, drawn on the canvas.
+  const ICONS = Object.fromEntries(Object.entries({
+    screen: "M3 4h18v13H3zM8 21h8m-4 0v-4", api: "M8 8l-5 4 5 4m8-8 5 4-5 4M14 4l-4 16",
+    routes: "M5 5h3a4 4 0 0 1 4 4v6a4 4 0 0 0 4 4h3M12 12l7-7M15 5h4v4M3 3h4v4H3z", server: "M3 4h18v6H3zM3 14h18v6H3zM6 7h1m-1 10h1",
+    data: "M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0", tests: "M8 3h8M10 3v7L4 20h16l-6-10V3M8 14h8",
+    folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", file: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6m-6 4h6",
+    outside: "M7 17 17 7M9 7h8v8M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0", missing: "M12 8v5m0 3v.5M10.3 3.9 2.5 18a2 2 0 0 0 1.7 3h15.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
+  }).map(([k, d]) => [k, typeof Path2D === "function" ? new Path2D(d) : null]));
+  const FLOOR_ICON = ["screen", "api", "routes", "server", "data", "tests"];
+  function iconFor(it) {
+    if (it.g) return it.g.kind === "file" ? "file" : it.g.kind === "outside" ? "outside" : it.g.kind === "data" ? "data" : "folder";
+    const k = it.u.kind;
+    return k === "missing_endpoint" ? "missing" : k === "external" ? "outside" : k === "table" ? "data" : k === "test" ? "tests" : FLOOR_ICON[it.floor];
+  }
+  function glyph(name, x, y, size, color) {
+    const p = ICONS[name]; if (!p) return;
+    ctx.save(); ctx.translate(x, y); ctx.scale(size / 24, size / 24);
+    ctx.strokeStyle = color; ctx.lineWidth = 1.7; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(p); ctx.restore();
+  }
+  const mix = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, "0");
   function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
   function text(s, x, y, px, color, weight = 400, maxW) {
     if (px < 6.5) return;
     ctx.font = `${weight} ${px}px system-ui`;
-    ctx.fillStyle = document.body.classList.contains("theme") ? (weight>=500?"#182e47":"#445f77") : color;
+    ctx.fillStyle = color;
     // a list of stats ("214 units · 11 issues · …") loses whole items from the end, never half a word
     if (maxW && s.includes(" · ")) {
       const parts = s.split(" · ");
@@ -389,10 +422,12 @@
     // floor bands
     for (const r of rows) {
       const [x0, y0] = toScreen(0, r.top), [x1, y1] = toScreen(r.right, r.bottom);
-      ctx.fillStyle = FC[r.f] + "0b"; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-      ctx.strokeStyle = FC[r.f] + "30"; ctx.lineWidth = 1; ctx.strokeRect(x0 + .5, y0 + .5, x1 - x0, y1 - y0);
-      text(`${r.f + 1} ${FLOORS[r.f]}`, x0 + 12 * k, y0 + 30 * k, 13 * k, FC[r.f], 700, (LABEL_W - 16) * k);
-      text(`${r.n} ${r.n===1?"item":"items"}`, x0 + 12 * k, y0 + 50 * k, 12.5 * k, "#92a4bc");
+      rr(x0, y0, x1 - x0, y1 - y0, 16 * k); ctx.fillStyle = mix(FC[r.f], T.light ? .05 : .04); ctx.fill();
+      ctx.fillStyle = FC[r.f]; rr(x0, y0 + 14 * k, 3 * k, Math.min(y1 - y0 - 28 * k, 44 * k), 2 * k); ctx.fill();
+      if (LABEL_W > 100) {  // on a phone the cards' own labels name the floor
+        text(`${r.f + 1} · ${FLOORS[r.f].toUpperCase()}`, x0 + 14 * k, y0 + 30 * k, 11.5 * k, FC[r.f], 700, (LABEL_W - 20) * k);
+        text(`${r.n} ${r.n===1?"item":"items"}`, x0 + 14 * k, y0 + 48 * k, 12 * k, T.text3);
+      }
     }
     // links: curved, thicker when more calls go that way; the hovered box keeps its links bright
     const hi = S.hover;
@@ -402,35 +437,35 @@
       const [ax, ay] = toScreen(a.x + a.w / 2, a.y + (b.y > a.y ? a.h : b.y < a.y ? 0 : a.h / 2));
       const [bx, by] = toScreen(b.x + b.w / 2, b.y + (b.y > a.y ? 0 : b.y < a.y ? b.h : b.h / 2));
       if (Math.max(ax, bx) < 0 || Math.min(ax, bx) > w || Math.max(ay, by) < 0 || Math.min(ay, by) > h) continue;
-      ctx.strokeStyle = document.body.classList.contains("theme")?"#176b80":EC[l.kind] || "#8fb8a8";
-      ctx.globalAlpha = S.alpha * (hi ? (on ? .95 : .05) : links.length > 40 ? .16 : .38);
-      ctx.lineWidth = Math.max(.6, Math.min(6, (1 + Math.log2(l.n)) * Math.sqrt(k)));
+      ctx.strokeStyle = FC[a.floor] || T.strong;
+      ctx.globalAlpha = S.alpha * (hi ? (on ? .95 : .05) : links.length > 40 ? .22 : .55);
+      ctx.lineWidth = Math.max(.8, Math.min(3, (1 + Math.log2(l.n) * .45) * Math.sqrt(k)));
       const dy = (by - ay) * .5 || 40 * k;
       ctx.beginPath(); ctx.moveTo(ax, ay); ctx.bezierCurveTo(ax, ay + dy, bx, by - dy, bx, by); ctx.stroke();
-      // arrowhead: which way the call goes
-      if (k > .35 && (on || !hi)) {
-        const ang = Math.atan2(by - (by - dy), bx - bx) || Math.PI / 2, s = Math.min(9, 6 * Math.sqrt(k) + ctx.lineWidth);
-        ctx.beginPath(); ctx.moveTo(bx, by);
-        ctx.lineTo(bx - s * Math.cos(ang - .45), by - s * Math.sin(ang - .45));
-        ctx.lineTo(bx - s * Math.cos(ang + .45), by - s * Math.sin(ang + .45));
-        ctx.closePath(); ctx.fillStyle = ctx.strokeStyle; ctx.fill();
+      // a dot where the call leaves and where it lands, as on the Flows cards
+      if (k > .3 && (on || !hi)) {
+        const r = Math.max(2, Math.min(4, 3 * Math.sqrt(k)));
+        ctx.fillStyle = ctx.strokeStyle;
+        for (const [px, py] of [[ax, ay], [bx, by]]) { ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill(); }
       }
     }
     ctx.globalAlpha = S.alpha;
     // ghosts: places outside this level that it talks to
     if (ghosts.length) {
       const [gx, gy] = toScreen(S.L.ghostX, -16);
-      text("TALKS TO, OUTSIDE THIS LEVEL", gx, gy, 12 * k, "#92a4bc", 600);
+      text("TALKS TO, OUTSIDE THIS LEVEL", gx, gy, 12 * k, T.text3, 600);
     }
     for (const gh of ghosts) {
       if (!visible(gh.x, gh.y, gh.w, gh.h)) continue;
       const [x, y] = toScreen(gh.x, gh.y);
-      rr(x, y, gh.w * k, gh.h * k, 6 * k);
-      const light = document.body.classList.contains("theme");
-      ctx.fillStyle = light ? (hi === gh ? "#e2f6f0" : "#f4f8fb") : hi === gh ? "rgba(125,255,168,.10)" : "rgba(13,24,20,.55)"; ctx.fill();
-      ctx.setLineDash([4 * k, 3 * k]); ctx.strokeStyle = light ? "#8fb3c4" : "rgba(125,255,168,.35)"; ctx.stroke(); ctx.setLineDash([]);
-      text("↗ " + gh.g.name, x + 12 * k, y + 22 * k, 13.5 * k, "#d3e9de", 600, (gh.w - 24) * k);
-      text(`${gh.out ? gh.out + " calls out" : ""}${gh.out && gh.in ? " · " : ""}${gh.in ? gh.in + " calls in" : ""}`, x + 12 * k, y + 41 * k, 11.5 * k, "#92a4bc");
+      const gc = FC[gh.g.floor] || T.strong;
+      rr(x, y, gh.w * k, gh.h * k, 11 * k);
+      ctx.fillStyle = hi === gh ? T.soft : T.card; ctx.fill();
+      ctx.setLineDash([4 * k, 3 * k]); ctx.strokeStyle = mix(gc, .5); ctx.stroke(); ctx.setLineDash([]);
+      if (k > .45) { rr(x + 10 * k, y + 11 * k, 34 * k, 34 * k, 9 * k); ctx.fillStyle = mix(gc, .12); ctx.fill(); glyph("outside", x + 18 * k, y + 19 * k, 18 * k, gc); }
+      const gx0 = x + (k > .45 ? 54 : 12) * k;
+      text(gh.g.name, gx0, y + 25 * k, 13.5 * k, T.text, 600, (gh.w - 66) * k);
+      text(`${gh.out ? gh.out + " calls out" : ""}${gh.out && gh.in ? " · " : ""}${gh.in ? gh.in + " calls in" : ""}`, gx0, y + 42 * k, 11.5 * k, T.text3);
     }
     // boxes
     for (const it of items) {
@@ -443,40 +478,50 @@
       const ch = it.g ? it.g.changed : changed.has(it.u.id) ? 1 : 0, im = it.g ? it.g.impacted : impacted.has(it.u.id) ? 1 : 0;
       const prFade = S.pr && !ch && !im;
       ctx.globalAlpha = S.alpha * (prFade ? .25 : 1);
-      rr(x, y, bw, bh, 7 * k);
-      ctx.fillStyle = document.body.classList.contains("theme")?(focus||isHi?"#cff7ee":"#ffffff"):focus ? "rgba(125,255,168,.16)" : isHi ? "rgba(125,255,168,.10)" : "#151d29";
-      ctx.fill();
-      ctx.lineWidth = focus || isHi ? 2 : 1;
-      ctx.strokeStyle = pulse ? `rgba(125,255,168,${.4 + pulse * .6})` : focus ? "#7dffa8" : (FC[it.floor] + (isHi ? "ff" : "66"));
+      const fc = FC[it.floor] || T.strong;
+      rr(x, y, bw, bh, 11 * k);
+      const grad = ctx.createLinearGradient(x, y, x + bw, y + bh);
+      grad.addColorStop(0, focus ? T.soft : mix(fc, isHi ? .13 : T.light ? .05 : .065)); grad.addColorStop(.55, T.card);
+      ctx.fillStyle = grad; ctx.fill();
+      ctx.lineWidth = focus || isHi ? 1.6 : 1;
+      ctx.strokeStyle = pulse ? `rgba(125,255,168,${.4 + pulse * .6})` : focus ? T.accent : mix(fc, isHi ? 1 : .38);
       ctx.stroke();
-      if (S.pr && (ch || im)) { rr(x, y, bw, bh, 7 * k); ctx.lineWidth = ch ? 2.5 : 1.5; ctx.strokeStyle = ch ? "#ffc23d" : "rgba(255,194,61,.5)"; ctx.setLineDash(ch ? [] : [5, 4]); ctx.stroke(); ctx.setLineDash([]); }
-      if (pulse) { rr(x - 6 * pulse * k, y - 6 * pulse * k, bw + 12 * pulse * k, bh + 12 * pulse * k, 9 * k); ctx.strokeStyle = `rgba(125,255,168,${pulse * .5})`; ctx.stroke(); }
-      if (sev >= 2) { ctx.fillStyle = SEV[sev]; ctx.fillRect(x, y + 6 * k, 3 * k, bh - 12 * k); }
+      if (S.pr && (ch || im)) { rr(x, y, bw, bh, 11 * k); ctx.lineWidth = ch ? 2.5 : 1.5; ctx.strokeStyle = ch ? T.warn : T.warn + "80"; ctx.setLineDash(ch ? [] : [5, 4]); ctx.stroke(); ctx.setLineDash([]); }
+      if (pulse) { rr(x - 6 * pulse * k, y - 6 * pulse * k, bw + 12 * pulse * k, bh + 12 * pulse * k, 13 * k); ctx.strokeStyle = `rgba(125,255,168,${pulse * .5})`; ctx.stroke(); }
+      if (sev >= 2) { ctx.fillStyle = SEV[sev]; rr(x + 1, y + 10 * k, 3 * k, bh - 20 * k, 2 * k); ctx.fill(); }
       if (bw < 38) continue;
+      // icon tile, then a coloured type label over the name; more appears as you zoom in
+      const tile = 34 * k, tx = x + 12 * k, ty = it.g ? y + 14 * k : y + (bh - tile) / 2, big = k > .45;
+      if (big) {
+        rr(tx, ty, tile, tile, 9 * k); ctx.fillStyle = mix(fc, T.light ? .12 : .13); ctx.fill();
+        glyph(iconFor(it), tx + 8 * k, ty + 8 * k, 18 * k, fc);
+      }
+      const lx = big ? tx + tile + 11 * k : x + 12 * k, lw = x + bw - lx - 12 * k;
       if (it.g) {
         const g = it.g;
-        const icon = g.kind === "file" ? "▤ " : g.kind === "range" ? "⋯ " : g.kind === "data" ? "⛁ " : g.kind === "outside" ? "↗ " : "▸ ";
-        text((k>.75?icon:"") + g.name, x + 12 * k, y + (k>.64?25:45) * k, Math.max(10,15 * k), "#e4f3ea", 600, bw - 24 * k);
+        const kind = g.kind === "file" ? "File" : g.kind === "outside" ? "Outside" : g.kind === "data" ? "Data" : S.lens === "api" && !S.view.flow ? "Feature" : FLOORS[it.floor] || "Folder";
+        text(kind.toUpperCase(), lx, y + 26 * k, 11 * k, fc, 700, lw);
+        text(g.name, lx, y + 45 * k, Math.max(10, 15 * k), T.text, 600, lw);
         const parts = [`${fmt(g.count)} ${g.count===1?"unit":"units"}`, g.eps ? `${fmt(g.eps)} API` : "", g.issues ? `${fmt(g.issues)} issues` : "", g.changed ? `Δ ${g.changed} changed` : "", S.pr && g.impacted ? `${g.impacted} affected` : ""].filter(Boolean);
-        if(k>.64)text(parts.join(" · "), x + 12 * k, y + 46 * k, 12.5 * k, "#8aa89a", 400, bw - 24 * k);
+        if (k > .64) text(parts.join(" · "), x + 12 * k, y + 68 * k, 12 * k, T.text3, 400, bw - 24 * k);
         // floor mix: what this part of the code is made of
-        let fx = x + 12 * k; const fw = bw - 24 * k, fy = y + bh - 14 * k;
+        let fx = x + 12 * k; const fw = bw - 24 * k, fy = y + bh - 10 * k;
         for (let f = 0; f < 6; f++) {
           if (!g.floors[f]) continue;
           const sw = fw * g.floors[f] / g.count;
-          ctx.fillStyle = FC[f]; ctx.fillRect(fx, fy, Math.max(1, sw - 1), 6 * k); fx += sw;
+          ctx.fillStyle = FC[f]; ctx.fillRect(fx, fy, Math.max(1, sw - 1), 3 * k); fx += sw;
         }
-        if (k>.76 && g.untested && g.eps) text(`${g.untested} untested API`, x + 12 * k, y + bh - 24 * k, 11.5 * k, "#ff8a1f");
+        if (k > 1.1 && g.untested && g.eps) text(`${g.untested} untested API`, x + bw - 12 * k - ctx.measureText(`${g.untested} untested API`).width, y + 26 * k, 11 * k, T.warn);
       } else {
         const u = it.u;
-        text((u.method ? u.method + " " : (TAG[u.kind] || u.kind.toUpperCase()) + " "), x + 12 * k, y + 20 * k, 11 * k, FC[it.floor], 700);
-        text(u.kind === "endpoint" ? u.path || u.name : u.name, x + 12 * k, y + 40 * k, Math.max(10,13.5 * k), "#e4f3ea", 500, bw - 24 * k);
+        text(u.method || TAG[u.kind] || u.kind.toUpperCase(), lx, y + bh / 2 - 4 * k, 11 * k, fc, 700, lw * .6);
+        text(u.kind === "endpoint" ? u.path || u.name : u.name, lx, y + bh / 2 + 14 * k, Math.max(10, 14 * k), T.text, 560, lw);
         const n = issuesOf.get(u.id);
-        if(k>1.2 && u.file)text(u.file.split("/").pop(),x+12*k,y+55*k,10*k,"#abbcd2",400,bw-64*k);
-        if (n && k>.7) text(`⚠ ${n}`, x + bw - 42 * k, y + bh - 8 * k, 11 * k, SEV[sev] || "#9fb8ad", 600);
-        if (changed.has(u.id)) text(`Δ ${u.change || "changed"}`, x + bw - 92 * k, y + 20 * k, 10.5 * k, "#ffc23d", 700);
-        else if (S.pr && impacted.has(u.id)) text("affected", x + bw - 78 * k, y + 20 * k, 10.5 * k, "rgba(255,194,61,.8)", 600);
-        if (S.view.flow && !changed.has(u.id) && !im && bw > 100) text(it.step > 0 ? `Downstream · ${it.step}` : it.step < 0 ? "Caller" : "Selected", x + bw - (it.step > 0 ? 95 : 64) * k, y + 20 * k, 10.5 * k, it.step > 0 ? "#7dffa8" : "#92a4bc", 600);
+        if (k > 1.25 && u.file) text(u.file.split("/").pop() + (u.line ? ":" + u.line : ""), lx, y + bh / 2 + 30 * k, 10.5 * k, T.text3, 400, lw);
+        if (n && k > .7) text(`⚠ ${n}`, x + bw - 34 * k, y + 20 * k, 11 * k, SEV[sev] || T.text3, 600);
+        if (changed.has(u.id)) text(`Δ ${u.change || "changed"}`, x + bw - 92 * k, y + 20 * k, 10.5 * k, T.warn, 700);
+        else if (S.pr && impacted.has(u.id)) text("affected", x + bw - 78 * k, y + 20 * k, 10.5 * k, T.warn, 600);
+        if (S.view.flow && !changed.has(u.id) && !im && bw > 160 && !n) text(it.step > 0 ? `Downstream · ${it.step}` : it.step < 0 ? "Caller" : "Selected", x + bw - (it.step > 0 ? 95 : 64) * k, y + 18 * k, 10 * k, it.step > 0 ? T.accent : T.text3, 600);
       }
     }
     ctx.globalAlpha = 1;
@@ -659,7 +704,7 @@
         const image=document.createElement("canvas");
         image.width=cv.width;image.height=cv.height;
         const pen=image.getContext("2d");
-        pen.fillStyle=document.body.classList.contains("theme")?"#eef4fa":"#0b1019";
+        pen.fillStyle=T.bg;
         pen.fillRect(0,0,image.width,image.height);pen.drawImage(cv,0,0);
         image.toBlob(blob=>{
           if(!blob)return;

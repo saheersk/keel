@@ -20,6 +20,7 @@ const fs = require("node:fs");
     };
     await page.addInitScript(() => {
       localStorage.setItem("keel.view","game");
+      localStorage.setItem("keel.introSeen","1");  // the first-run guide is checked by hand; keep it out of these clicks
       // Augment the small demo with a dense deployment and deterministic ownership.
       Object.defineProperty(window,"KEEL",{set(g) {
         g.servers=Array.from({length:40},(_,i)=>"billing-worker-"+i);

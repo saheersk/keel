@@ -5,7 +5,19 @@
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const fmt = (x) => (x >= 1e4 ? Math.round(x / 1e3) + "k" : x >= 1000 ? (x / 1e3).toFixed(1) + "k" : x >= 10 ? Math.round(x) : x.toFixed(1));
-  const C = { ok: "#7dffa8", warn: "#ffc23d", bad: "#ff4545", dim: "#5c7a6e", edge: "rgba(125,255,168,.25)" };
+  // colours come from the design tokens in workspace.css
+  const tok = (n) => getComputedStyle(document.body).getPropertyValue(n).trim();
+  const C = {};
+  const readTokens = () => Object.assign(C, { ok: tok("--ok"), warn: tok("--warn"), bad: tok("--bad"), dim: tok("--text-3"), edge: tok("--border-strong"),
+    card: tok("--card"), grid: tok("--border"), track: tok("--surface-3"), f: [1, 2, 3, 4, 5, 6].map((i) => tok("--f" + i)), light: document.body.classList.contains("theme") });
+  readTokens();
+  let lastTheme = document.body.classList.contains("theme");
+  new MutationObserver(() => {
+    const light = document.body.classList.contains("theme");
+    if (light === lastTheme) return;
+    lastTheme = light;
+    if (document.body.dataset.view === "system" && $("#system .sys-main")) render();
+  }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   const tone = (u) => (u > 1 ? C.bad : u > 0.7 ? C.warn : C.ok);
 
   // ------------------------------------------------------------ the system, read from the map
@@ -239,7 +251,7 @@
       api:"M3 4h18v6H3zM3 14h18v6H3zM6 7h1m-1 10h1"
     };
     const type=b.id==="replica"?"db":b.id==="queue"?"queue":b.kind;
-    const tint=({db:"#7bbdfd",client:"#c3a5ff",cache:"#ffaf78",ext:"#f8d080",queue:"#fb9db3"})[type]||"#74e6c2";
+    const tint=({db:C.f[4],client:C.f[1],cache:C.f[3],ext:C.warn,queue:C.bad})[type]||C.f[2];
     return `<g transform="translate(12 9) scale(.78)"><path d="${glyphs[type]||glyphs.api}" stroke="${tint}" stroke-width="1.8" stroke-linejoin="round" fill="none"/></g>`;
   }
   function layout(sys) {
@@ -339,8 +351,13 @@
       for (const b of boxes) b.y += 32 - starts.get(b.x);
     }
     const minY=Math.min(...boxes.map(b=>b.y));
-    for(const box of boxes){box.x*=1.18;box.y=35+(box.y-minY)*1.12;box.w+=34;}
-    return { boxes, links: links.filter((l) => ids.has(l[0]) && ids.has(l[1])) };
+    for(const box of boxes){box.x*=1.18;box.y=70+(box.y-minY)*1.12;box.w+=34;}
+    // Lanes, left to right in request order: who calls, what sits in front, our services, where data lives, outside.
+    const laneOf = (b) => b.kind === "client" ? 0 : b.kind === "lb" || b.gateway ? 1 : b.kind === "api" || b.kind === "int" ? 2 : b.kind === "ext" ? 4 : 3;
+    const lanes = [["Clients", "who calls"], ["Edge", "in front"], ["Services", "our code"], ["Data", "stored state"], ["Outside", "other companies"]]
+      .map(([name, about], i) => { const inLane = boxes.filter((b) => laneOf(b) === i); if (!inLane.length) return null;
+        return { name, about, i, x: Math.min(...inLane.map((b) => b.x)) - 18, r: Math.max(...inLane.map((b) => b.x + b.w)) + 18 }; }).filter(Boolean);
+    return { boxes, lanes, links: links.filter((l) => ids.has(l[0]) && ids.has(l[1])) };
   }
   function boxLoad(b, r) {
     if (b.kind === "api") {
@@ -527,7 +544,7 @@
     const {width, height} = svg.viewBox.baseVal;
     const fit = Math.min(port.clientWidth / width, port.clientHeight / height);
     // readable: show everything when it still reads well at 80% or more, otherwise 100% and scroll
-    const scale = mode === "fit" ? fit : mode === "read" ? (fit >= 0.8 ? Math.min(1.4, fit) : 1) : mode;
+    const scale = mode === "fit" ? fit : mode === "read" ? (fit >= 0.8 ? Math.min(1.4, fit) : fit >= 0.5 ? fit : 1) : mode;
     svg.style.width = width * scale + "px";
     svg.style.height = height * scale + "px";
     $(".sys-scale").textContent = Math.round(scale * 100) + "%";
@@ -582,6 +599,7 @@
   }
 
   function render() {
+    readTokens();
     const h = window.keel;
     if (!h?.costOf) return;
     const whole = (S.sys ??= readSystem(h));
@@ -603,7 +621,7 @@
     const monthly = extras.reduce((v,[u,n]) => v + (price(u) || 0) * n, 0);
     const base = simulateAll(sys, S.profile, S.rps, modsFor(ups, new Set(), start.servers, start.replicas));
     const r = simulateAll(sys, S.profile, S.rps, mods);
-    const { boxes, links } = (S.layout = layout(sys));
+    const { boxes, links, lanes } = (S.layout = layout(sys));
     const stepLabel = (st) => st.id === "scale" ? `Run ${st.n} API servers behind ${window.KEEL.infra?.loadBalancer ? "your" : "a"} load balancer` : st.id === "replica" ? `Add read replica ${st.n}`
       : st.id === "rethink" ? "Split the data and the busiest areas into their own services" : ups.find((u) => u.id === st.id)?.title;
     const isOn = (st) => st.id === "scale" ? S.servers >= st.n : st.id === "replica" ? S.replicas >= st.n : st.id === "rethink" ? false : S.added.has(st.id);
@@ -663,16 +681,20 @@
         <div class="sys-zoom"><span class="sys-hint">Scroll or drag · Click to inspect</span>
           <button data-zoom="out" aria-label="Zoom out">−</button><span class="sys-scale"></span><button data-zoom="in" aria-label="Zoom in">+</button>
           <button data-zoom="read">Readable</button><button data-zoom="fit">Fit all</button></div>
+        <div class="sys-legend" aria-label="Legend"><span><i class="ln solid"></i>request or query</span><span><i class="ln dashed"></i>outside call or background job</span>
+          <span><i class="dt" style="background:${C.ok}"></i>answered</span><span><i class="dt" style="background:${C.bad}"></i>failed</span><span><i class="bar"></i>load on each box</span></div>
         <div class="sys-port" tabindex="0" aria-label="System diagram">
         <svg class="sys-svg" viewBox="0 0 ${W} ${H}">
-          <defs><pattern id="sysgrid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="rgba(125,255,168,.05)"/></pattern></defs>
+          <defs><pattern id="sysgrid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="${C.grid}" stroke-opacity=".55"/></pattern></defs>
           <rect width="${W}" height="${H}" fill="url(#sysgrid)"/>
+          ${lanes.map((ln) => `<g class="lane-band"><rect x="${ln.x}" y="10" width="${ln.r - ln.x}" height="${H - 20}" rx="14" fill="${C.f[ln.i % C.f.length]}" fill-opacity="${C.light ? 0.06 : 0.045}" stroke="${C.f[ln.i % C.f.length]}" stroke-opacity=".22" stroke-dasharray="3 5"/>
+            <text x="${ln.x + 14}" y="34" class="lane-t" fill="${C.f[ln.i % C.f.length]}">${ln.name}</text><text x="${ln.x + 14}" y="50" class="lane-s">${ln.about}</text></g>`).join("")}
           ${links.map((l, i) => `<path id="sl${i}" d="${path(l)}" fill="none" stroke="${C.edge}" opacity="${connected(l) ? (links.length > 30 && !focusBox ? 0.35 : 1) : 0.09}" stroke-width="1.4" ${l[2] === "ext" || l[2] === "job" ? 'stroke-dasharray="4 4"' : ""}/>`).join("")}
           <g id="syspk"></g>
           ${boxes.map((b) => { const u = boxLoad(b, r); const col = b.kind === "client" ? C.ok : tone(u);
-            return `<g class="sbox ${S.pick === b.id ? "picked" : ""}" role="button" tabindex="0" aria-label="${esc(b.title)}: show what it does" data-box="${esc(b.id)}" transform="translate(${b.x},${b.y})"><rect width="${b.w}" height="${b.h}" rx="11" fill="#141c2a" stroke="${active === b.id ? color : col}" stroke-width="${active === b.id ? 3 : 1}"/>
+            return `<g class="sbox ${S.pick === b.id ? "picked" : ""}" role="button" tabindex="0" aria-label="${esc(b.title)}: show what it does" data-box="${esc(b.id)}" transform="translate(${b.x},${b.y})"><rect width="${b.w}" height="${b.h}" rx="11" fill="${C.card}" stroke="${active === b.id ? color : col}" stroke-width="${active === b.id ? 3 : 1}"/>
               <title>${esc(b.title)} · ${esc(b.sub)}</title>${serviceIcon(b)}<text x="38" y="23" class="sb-t">${esc(short(b.title,18))}</text><text x="12" y="39" class="sb-s">${active === b.id ? (S.repaired ? "Fix simulated" : "Simulated outage") : esc(short(b.sub,21))}</text>
-              ${b.kind === "client" ? "" : `<rect x="12" y="52" width="${b.w - 64}" height="7" rx="2" fill="rgba(125,255,168,.08)"/><rect x="12" y="52" width="${Math.min(1, u) * (b.w - 64)}" height="7" rx="2" fill="${col}"/>
+              ${b.kind === "client" ? "" : `<rect x="12" y="52" width="${b.w - 64}" height="7" rx="2" fill="${C.track}"/><rect x="12" y="52" width="${Math.min(1, u) * (b.w - 64)}" height="7" rx="2" fill="${col}"/>
               <text x="${b.w - 12}" y="59" text-anchor="end" class="sb-v" fill="${col}">${b.kind === "ext" || b.kind === "int" ? fmt(r.load.ext) + "/s" : u >= 2 ? fmt(u) + "× over" : Math.round(u * 100) + "%"}</text>`}</g>`; }).join("")}
         </svg></div>
         </div>

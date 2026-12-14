@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .. import graph, linking
+from .. import graph, linking, progress
 from . import polyglot, python, typescript
 
 
 def analyze_tree(repo: Path, *, defer=False) -> dict:
+    progress.stage("reading Python")
     py = python.analyze(repo)
+    progress.stage("reading JavaScript and TypeScript")
     ts = typescript.analyze(repo)
     result = {
         "nodes": {n["id"]: n for n in py["nodes"] + ts["nodes"]},
@@ -22,6 +24,7 @@ def analyze_tree(repo: Path, *, defer=False) -> dict:
         "ports": ts.get("ports", {}),
         "skippedFiles": ts.get("skippedFiles", []),
     }
+    progress.stage("reading other languages")
     extra = polyglot.analyze(repo)
     result["nodes"].update(extra["nodes"])
     result["edges"].extend(extra["edges"])
@@ -31,6 +34,7 @@ def analyze_tree(repo: Path, *, defer=False) -> dict:
 
 
 def finish(result):
+    progress.stage("linking calls across the code")
     nodes, edges = result["nodes"], result["edges"]
     for nid, node in list(nodes.items()):
         if node["kind"] == "external":

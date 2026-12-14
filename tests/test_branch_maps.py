@@ -55,3 +55,56 @@ def test_branches_command(sample_repo, tmp_path, capsys):
     assert json.loads((out / "graph.json").read_text())["reviews"]
     with pytest.raises(SystemExit, match="Unknown revision"):
         cli.main(["branches", str(sample_repo), "--base", "nope", "--head", "HEAD", "--out", str(out)])
+
+
+def test_add_pair_lists_it_and_records_before_after(sample_repo, tmp_path):
+    out = tmp_path / "maps"
+    pair = branch_maps.add_pair(sample_repo, out, "HEAD~1", "HEAD")
+    assert json.loads((out / "reviews.json").read_text()) == [pair]
+    diff = json.loads((out / "reviews" / pair["key"] / "graph.json").read_text())["diff"]
+    assert set(diff["totals"]) == {"before", "after"} and diff["totals"]["after"]["units"]
+    assert isinstance(diff["fixedFindings"], list)
+    assert branch_maps.add_pair(sample_repo, out, "HEAD~1", "HEAD") == pair  # built once, listed once
+    assert len(json.loads((out / "reviews.json").read_text())) == 1
+    with pytest.raises(ValueError, match="same commit"):
+        branch_maps.add_pair(sample_repo, out, "HEAD", "HEAD")
+
+
+def test_server_compares_branches_for_local_pages_only(sample_repo, tmp_path):
+    import http.client
+
+    from keel import site
+
+    out = tmp_path / "maps"
+    out.mkdir()
+    server = site.start(out, 0, False, sample_repo)
+    port = server.server_address[1]
+    try:
+        def ask(method, path, body=None, headers=None):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+            c.request(method, path, body=body, headers={"Content-Type": "application/json", **(headers or {})})
+            r = c.getresponse()
+            return r.status, json.loads(r.read() or b"null")
+
+        status, refs = ask("GET", "/__keel/refs")
+        assert status == 200 and refs["branches"]
+        assert ask("GET", "/__keel/refs", headers={"Origin": "https://evil.example"})[0] == 403
+        assert ask("POST", "/__keel/compare", json.dumps({"base": "--help", "head": "HEAD"}))[0] == 400
+        status, pair = ask("POST", "/__keel/compare", json.dumps({"base": "HEAD~1", "head": "HEAD"}))
+        assert status == 200 and (out / "reviews" / pair["key"] / "index.html").exists()
+    finally:
+        server.shutdown()
+
+
+def test_static_server_has_no_compare(tmp_path):
+    import http.client
+
+    from keel import site
+
+    server = site.start(tmp_path, 0, False)
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+        c.request("GET", "/__keel/refs")
+        assert c.getresponse().status == 404
+    finally:
+        server.shutdown()

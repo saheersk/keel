@@ -13,6 +13,7 @@ import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import progress
 from .workspace import walk as source_walk
 
 SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".git", "migrations", "tests", "test", "legacy", "dist", "build", ".tox", "site-packages", "fixtures", "__fixtures__", "__mocks__", "testdata", "codefixes", "snippets", "samples"}
@@ -352,7 +353,9 @@ def analyze(repo: Path) -> dict:
     repo = repo.resolve()
     modules: dict[str, Module] = {}
     parse_errors = []
-    for path in find_python_files(repo):
+    files = list(find_python_files(repo))
+    for done, path in enumerate(files, 1):
+        progress.stage("reading Python", done, len(files))
         try:
             text, tree = _parse(path)
         except SyntaxError as e:

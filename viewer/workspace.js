@@ -146,6 +146,15 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
     if(e.target.closest('#showAll')){goTab('explore');select(route.id);window.keelAtlas.showFlow(route.id)}
     if(e.target.closest('#walkNow')){select(route.id);startTour()}
   };
+  // Moving to 3D or System keeps the endpoint chosen in Flows: 3D opens on its request path, not the whole map.
+  let lastView=document.body.dataset.view;
+  new MutationObserver(()=>{
+    const view=document.body.dataset.view;
+    if(view===lastView)return;
+    const from=lastView;lastView=view;
+    if(view==='3d' && from==='map' && state.tab==='routes' && route && !state.sel && !state.tour)
+      requestAnimationFrame(()=>select(route.id,{fly:true}));
+  }).observe(document.body,{attributes:true,attributeFilter:['data-view']});
   rail.addEventListener('click',e=>{
     const key=e.target.closest('button')?.dataset.tab;
     if(!key)return;
@@ -155,6 +164,7 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
   });
 
   window.routeList=listRoutes;
+  window.keelFlowRoute=()=>route;
   const narrow=matchMedia('(max-width:800px)');
   narrow.addEventListener('change',()=>document.body.classList.toggle('fold',narrow.matches));
   if(narrow.matches)document.body.classList.add('fold');
@@ -180,11 +190,13 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
     theme:'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0',
     focus:'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
     present:'M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5',
-    motion:'M3 6h6m-7 6h5m-4 6h6M11 5l10 7-10 7Z'
+    motion:'M3 6h6m-7 6h5m-4 6h6M11 5l10 7-10 7Z',
+    share:'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+    help:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17v.5'
   };
   const icon=k=>`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${symbols[k]}"/></svg>`;
   const bar=document.createElement('div');bar.id='tools';
-  const labels={search:`Search everything (${MOD_KEY} K)`,focus:'Focus on the current view',theme:'Light theme',motion:'Reduce motion',present:'Present full screen'};
+  const labels={search:`Search everything (${MOD_KEY} K)`,share:'Copy a link to this view',focus:'Focus on the current view',theme:'Light theme',motion:'Reduce motion',present:'Present full screen',help:'Keyboard shortcuts (?)'};
   bar.innerHTML=Object.keys(labels).map(k=>`<button data-tool="${k}" title="${labels[k]}" aria-label="${labels[k]}">${icon(k)}${k==='search'?`<kbd>${MOD_KEY} K</kbd>`:''}</button>`).join('');
   $('#top').append(bar);
   const flag=(k,on)=>{body.classList.toggle(k,on);bar.querySelector('[data-tool='+k+']').setAttribute('aria-pressed',on)};
@@ -225,12 +237,13 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
     search:()=>{dialog.showModal();field.value='';search();field.focus()},
     theme:()=>{theme(!body.classList.contains('theme'));save('theme',+body.classList.contains('theme'))},
     motion:()=>{motion(!body.classList.contains('motion'));save('motion',+body.classList.contains('motion'))},
-    focus:()=>focus(!body.classList.contains('focus')),present
+    focus:()=>focus(!body.classList.contains('focus')),present,
+    share:()=>shareView(),help:()=>showHelp()
   };
   bar.onclick=e=>{const k=e.target.closest('button')?.dataset.tool;if(k)actions[k]()};
   const index=[];
   const add=(title,kind,run,extra='')=>index.push({title,kind,run,match:(title+' '+kind+' '+extra).toLowerCase()});
-  for(const k of ['focus','theme','motion','present'])add(labels[k],'Workspace',actions[k]);
+  for(const k of ['share','focus','theme','motion','present','help'])add(labels[k],'Workspace',actions[k]);
   for(const b of document.querySelectorAll('#views button'))add(b.innerText,'View',()=>applyView(b.dataset.view));
   function openTab(tab){
     if(state.view==='system')applyView('map');
@@ -289,7 +302,30 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
     if(e.target.closest('input,select,textarea,[contenteditable]'))return;
     if(e.key==='Enter'&&e.target.matches('[role=button]:not(button)')){e.preventDefault();e.target.click()}
     if(e.key==='f'&&!e.metaKey&&!e.ctrlKey&&!e.altKey)actions.focus();
+    if(e.key==='?'){e.preventDefault();showHelp()}
   },true);
+  // Copy a link to exactly what is on screen: the view, the tab, the selected unit
+  function toast(text){
+    const t=document.createElement('div');t.className='toast';t.setAttribute('role','status');t.textContent=text;
+    document.body.append(t);setTimeout(()=>t.classList.add('out'),1500);setTimeout(()=>t.remove(),1900);
+  }
+  async function shareView(){
+    const link=window.keel.link();
+    try{await navigator.clipboard.writeText(link)}catch{const ta=document.createElement('textarea');ta.value=link;document.body.append(ta);ta.select();document.execCommand('copy');ta.remove()}
+    toast(location.protocol==='file:'?'Link copied: it opens on this computer':'Link copied');
+  }
+  // ? : every shortcut on one card
+  const help=document.createElement('dialog');help.className='helpDialog';help.setAttribute('aria-label','Keyboard shortcuts');
+  const keys=[['Views',[['1','Map'],['2','3D'],['3','System']]],
+    ['Find',[[`${MOD_KEY} K`,'Search everything'],['/','Search this list'],['Esc','Close, or go up a level']]],
+    ['Walk through a request',[['← →','Previous or next step'],['Space','Play or pause']]],
+    ['Map',[['+ −','Zoom'],['0','Fit everything'],['Backspace','Up one level']]],
+    ['Other',[['F','Focus on the view'],['?','This list']]]];
+  help.innerHTML=`<header><b>Keyboard shortcuts</b><button aria-label="Close">✕</button></header><div class="helpGrid">${keys.map(([t,rows])=>`<section><small>${t}</small>${rows.map(([k,d])=>`<div><span>${k.split(' ').map(x=>`<kbd>${x}</kbd>`).join('')}</span>${d}</div>`).join('')}</section>`).join('')}</div>`;
+  help.querySelector('button').onclick=()=>help.close();
+  help.addEventListener('click',e=>{if(e.target===help)help.close()});
+  document.body.append(help);
+  function showHelp(){help.open?help.close():help.showModal()}
   for(const side of ['left','right']){
     const grip=document.createElement('div');grip.className='splitter '+side;
     grip.setAttribute('aria-valuemin','270');grip.setAttribute('aria-valuemax',Math.floor(innerWidth*.46));grip.setAttribute('aria-valuenow',$('#'+side).offsetWidth||440);
@@ -429,7 +465,7 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
     open('Workspace');
     const id=active();
     const actions=el('div',null,'quickActions');
-    actions.append(btn('Compare features',()=>compare(id)),btn('Quick guide',guide));
+    actions.append(btn('Compare features',()=>compare(id)),btn('Quick guide',()=>{modal.close();guide()}));
     if(id)actions.append(btn('Save this view',()=>save(id),'accent'));
     modal.append(actions,el('h3','Saved views'));
     const items=read();
@@ -512,22 +548,59 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
   launch.id='openSpace';
   launch.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M6 4h12v17l-6-4-6 4z"/></svg>';
   $('#tools').append(launch);
+  // First run: three steps, each ticked off when the reader actually does it.
+  const nodesById=new Map(data.nodes.map(n=>[n.id,n]));
+  const suggested=()=>window.keelFlowRoute?.()||data.nodes.find(n=>n.kind==='endpoint');
+  let coach=null,coachTimer=0;
+  const progress=()=>Number(localStorage.getItem('keel.guideStep')||0);
   function guide(){
-    open('Explore this map');
-    for(const [name,description,run] of [
-      ['1 · Choose a feature','Pick a request to see which code it runs.',()=>{applyView('map');goTab($('[data-tab=routes]')?'routes':'explore')}],
-      ['2 · Read the layers','Rotate and zoom the map. Select a layer name to focus on it.',()=>applyView('3d')],
-      ['3 · Review changes','Compare saved Git revisions and check tests and findings.',()=>{applyView('map');goTab('impact')}]
-    ]){
-      const item=btn(name,()=>{modal.close();run()});item.append(el('small',description));modal.append(item);
-    }
-    modal.append(el('p',`Press ${MOD_KEY} K to search. Right-click a unit to isolate, trace or save it.`));
+    coach?.remove();clearInterval(coachTimer);
+    localStorage.setItem('keel.introSeen','1');
+    if(progress()>=3)localStorage.setItem('keel.guideStep','0');
+    const pick=suggested();
+    coach=el('aside',null,'coach');coach.setAttribute('aria-label','Getting started');
+    const isRequest=id=>['endpoint','missing_endpoint'].includes(nodesById.get(id)?.kind);
+    const target=()=>isRequest(state.sel)?state.sel:window.keelFlowRoute?.()?.id||pick?.id;
+    const steps=[
+      ['Pick a request','Choose one thing a user does, like checkout or sign-in. Keel shows the code it runs.','Open a request',()=>{
+        applyView('map');
+        if(!$('[data-tab=routes]')){goTab('explore');if(pick)window.keel.select(pick.id);return}
+        goTab('routes');
+        setTimeout(()=>{const item=pick&&document.querySelector(`#list [data-route="${CSS.escape(pick.id)}"]`);item?item.click():advance(1)},150);
+      }],
+      ['Walk it','Follow the request one step at a time, from the screen down to the database.','Walk through',()=>{
+        const id=target();if(!id)return;
+        if(state.sel!==id)window.keel.select(id);
+        window.keel.startTour();
+      }],
+      ['Open its issues','See what could go wrong along that path, and copy a fix prompt for your coding agent.','Show issues',()=>{
+        const id=target();if(!id)return;
+        const show=()=>window.keel.select(id,{dtab:'issues'});
+        if(state.tour){$('#tour [data-t=stop]')?.click();setTimeout(show,350)}else show();
+      }]
+    ];
+    const draw=()=>{
+      const at=progress();
+      if(at>=3){
+        coach.innerHTML=`<header><b>You're set</b><button class="cx" aria-label="Close">✕</button></header><p>That's the loop: pick a request, walk it, fix what it finds. Press <kbd>?</kbd> any time for shortcuts.</p>`;
+        coach.querySelector('.cx').onclick=closeCoach;clearInterval(coachTimer);setTimeout(closeCoach,6000);return;
+      }
+      coach.innerHTML=`<header><b>Get started · ${at+1} of 3</b><button class="cx" aria-label="Skip the guide">Skip</button></header>`+
+        steps.map(([t,d,b],i)=>`<div class="cstep ${i<at?'done':i===at?'now':''}"><span class="cn">${i<at?'✓':i+1}</span><div><strong>${t}</strong>${i===at?`<p>${d}</p><button class="cgo" data-step="${i}">${b}${i===0&&pick?` <small>${pick.name}</small>`:''}</button>`:''}</div></div>`).join('');
+      coach.querySelector('.cx').onclick=closeCoach;
+      coach.querySelector('.cgo')?.addEventListener('click',()=>steps[at][3]());
+    };
+    const advance=n=>{if(progress()<n){localStorage.setItem('keel.guideStep',String(n));draw()}};
+    $('#list').addEventListener('click',e=>{if(coach&&e.target.closest('[data-route]'))advance(1)});
+    coachTimer=setInterval(()=>{
+      const at=progress();
+      if(at===0&&isRequest(state.sel))advance(1);
+      else if(at===1&&state.tour)advance(2);
+      else if(at===2&&!state.tour&&state.sel&&state.dtab==='issues'&&$('#right.open'))advance(3);
+    },400);
+    draw();document.body.append(coach);
   }
-  if(!localStorage.getItem('keel.introSeen')&&!location.hash&&!data.diff){
-    const hint=el('div',null,'firstHint');
-    const done=()=>{hint.remove();localStorage.setItem('keel.introSeen','1')};
-    hint.append(btn('New to Keel? Take a quick tour',()=>{done();guide()}),btn('Skip',done));
-    document.body.append(hint);
-    document.addEventListener('pointerdown',e=>{if(!hint.contains(e.target))done()},{once:true});
-  }
+  function closeCoach(){clearInterval(coachTimer);coach?.remove();coach=null;localStorage.setItem('keel.introSeen','1')}
+  window.keelGuide=guide;
+  if(!localStorage.getItem('keel.introSeen')&&!location.hash&&!data.diff&&data.nodes.some(n=>n.kind==='endpoint'))setTimeout(guide,900);
 })();

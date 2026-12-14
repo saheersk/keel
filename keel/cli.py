@@ -49,7 +49,7 @@ def cmd_analyze(args) -> None:
         if not args.serve:
             sys.exit(1)
     if args.serve:
-        site.serve(out, args.port)
+        site.serve(out, args.port, repo=args.repo)
 
 
 def cmd_watch(args) -> None:
@@ -110,7 +110,7 @@ def cmd_branches(args) -> None:
         print(f"  {p['base']} → {p['head']}  ({p['before']} → {p['after']})")
     print(f"\n→ open {(out / 'index.html').resolve()}  (PR map: choose a comparison)")
     if args.serve:
-        site.serve(out, args.port)
+        site.serve(out, args.port, repo=args.repo)
 
 
 def cmd_install_skill(args) -> None:

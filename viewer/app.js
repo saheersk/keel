@@ -68,7 +68,7 @@
     chars.forEach((c, i) => [...GLYPHS[c]].forEach((b, j) => {
       if (b === "1") rects += `<rect x="${i * 4 * cell + (j % 3) * cell}" y="${Math.floor(j / 3) * cell}" width="${cell - 1.5}" height="${cell - 1.5}" rx="1"/>`;
     }));
-    return `<svg class="px" viewBox="0 0 ${Math.max(w, 1)} ${5 * cell}" preserveAspectRatio="xMinYMid meet" fill="${color}">${rects}</svg>`;
+    return `<svg class="px" viewBox="0 0 ${Math.max(w, 1)} ${5 * cell}" preserveAspectRatio="xMinYMid meet" style="fill:${color}">${rects}</svg>`;
   }
 
   // ================================================================ data
@@ -117,7 +117,7 @@
   const state = {
     view: savedView === "game" ? "3d" : ["map","3d","system"].includes(savedView) ? savedView : "map",
     sel: null, flow: null, trail: [], colorMode: G.diff ? "change" : "floor", hiddenFloors: new Set([5]), focusFloor: null,
-    labels: "key", detail: nodes.length > 3000 || links.length > 15000 ? "key" : localStorage.getItem("keel.detail") || (LIBRARY ? "all" : "key"), isolate: false, tab: G.diff ? "impact" : UI.defaultTab || "brief", explore: "api", dtab: "overview",
+    labels: "key", detail: nodes.length > 3000 || links.length > 15000 ? "key" : localStorage.getItem("keel.detail") || (LIBRARY ? "all" : "key"), isolate: false, issueGroup: localStorage.getItem("keel.issueGroup") || "rule", tab: G.diff ? "impact" : UI.defaultTab || "brief", explore: "api", dtab: "overview",
     q: "", author: null, catFilter: null, tour: null, focus: null, fitPending: false,
   };
   const theme = () => VIEWS[state.view];
@@ -315,7 +315,7 @@
 
   function nodeObject(n) {
     const dim = !state.tour && !inScope(n);
-    const s = Math.cbrt(nodeScale(n)) * (dim ? 3 : n.id===state.sel ? 7 : important(n) ? 5.2 : 4.2);
+    const s = Math.cbrt(nodeScale(n)) * (dim ? 3 : n.id===state.sel || n.id===state.focus ? 9 : important(n) ? 6.6 : 4.8);
     const shape = state.view === "2d" ? "flat" : state.view === "3d" ? (["page", "table", "external"].includes(n.k) ? "box" : "cube") : KINDS[n.k]?.shape ?? "cube";
     const mesh = new THREE.Mesh(geo[shape], material(nodeColor(n), dim));
     mesh.scale.setScalar(state.tour ? (n.id===state.focus || n.id===state.tour.cur?.from ? 17 : 9) : s);
@@ -477,6 +477,7 @@
 
   function applyView(view) {
     if (state.tour) { stopTour(); renderDetail(); }
+    if (state.fly && view !== "3d") stopFly();
     clearTimeout(state.fitTimer);state.fitPending=false;
     localStorage.setItem("keel.view", view);
     document.body.dataset.view = view;
@@ -488,7 +489,8 @@
     }
     graph.resumeAnimation();
     state.view = view;
-    if(state.tab==="routes")state.scope=null;
+    // a chosen unit shows its whole request path, not just the Map folder it was picked in
+    if(state.tab==="routes"||state.sel)state.scope=null;
     matCache.forEach((m) => m.dispose()); matCache.clear();
     for (const [k, g] of Object.entries(scenery)) g.visible = k === view;
     graph.backgroundColor(theme().bg);
@@ -586,7 +588,7 @@
     const counts = Array(LAYERS.length).fill(0);
     for(const n of graph.graphData().nodes)if(visible(n))counts[n.layer]++;
     scenery["3d"].children.forEach((mesh,i)=>mesh.visible=!!counts[Math.floor(i/2)]);
-    $("#floors").innerHTML = LAYERS.map((l, i) => perFloor[i] ? `<div class="fl ${!counts[i]?"empty":""} ${state.hiddenFloors.has(i) ? "off" : ""} ${state.focusFloor === i ? "focus" : ""}" data-floor="${i}" style="--c:${floorColor(i)}" title="click: highlight this floor">
+    $("#floors").innerHTML = LAYERS.map((l, i) => perFloor[i] && (counts[i] || state.hiddenFloors.has(i)) ? `<div class="fl ${!counts[i]?"empty":""} ${state.hiddenFloors.has(i) ? "off" : ""} ${state.focusFloor === i ? "focus" : ""}" data-floor="${i}" style="--c:${floorColor(i)}" title="click: highlight this floor">
         <span class="no">${i + 1}</span><div><span class="nm">${esc(l.name)}</span><span class="ct" title="Visible / total · ${counts[i]} / ${perFloor[i]}">${counts[i]}</span><span class="ab">${esc(l.about)}</span></div>
         <span class="eye" data-eye="${i}" title="${state.hiddenFloors.has(i) ? "show" : "hide"} this floor">${state.hiddenFloors.has(i) ? "◌" : "◉"}</span></div>` : "").join("");
   }
@@ -600,9 +602,9 @@
     lastNames=performance.now();
     if(state.labels==="none"){names.replaceChildren();return}
     const used=[], placed=document.createDocumentFragment();
-    const priority=n=>n.id===state.sel?1e8:((n.degree||0)+(n.k==="endpoint"?50:0));
+    const priority=n=>n.id===state.focus?1e9:n.id===state.sel?1e8:((n.degree||0)+(n.k==="endpoint"?50:0));
     const candidates=graph.graphData().nodes.filter(n=>visible(n)&&inScope(n)&&Number.isFinite(n.x)
-      &&(state.labels==="all"||state.flow||["endpoint","page","table","external","job","missing_endpoint"].includes(n.k)));
+      &&(state.labels==="all"||state.flow||["endpoint","page","table","external","job","missing_endpoint","handler","service","queue"].includes(n.k)));
     for(const n of candidates.sort((a,b)=>priority(b)-priority(a))){
       tmp.set(n.x,n.y,n.z||0).project(cam);
       const x=Math.round((1+tmp.x)*innerWidth/2), y=Math.round((1-tmp.y)*innerHeight/2)-35;
@@ -613,8 +615,9 @@
       used.push({l,r:l+width,y});
       const el=document.createElement("button");
       el.style.cssText=`left:${l}px;top:${y}px;width:${width}px;--t:${floorColor(n.layer)}`;
+      if(n.id===state.focus)el.className="now";
       el.textContent=text;el.title=n.name;el.dataset.unit=n.id;el.onclick=()=>select(n.id,{fly:true});placed.append(el);
-      if(used.length>=(state.labels==="all"?50:15))break;
+      if(used.length>=(state.labels==="all"?60:28))break;
     }
     // Keep hovered labels in place across camera frames.
     for(const item of placed.children){
@@ -624,6 +627,7 @@
       if(existing.title!==item.title){existing.textContent=item.textContent;existing.title=item.title}
       existing.onclick=item.onclick;
       if(existing.style.cssText!==item.style.cssText)existing.style.cssText=item.style.cssText;
+      if(existing.className!==item.className)existing.className=item.className;
     }
     while(names.childElementCount>placed.childElementCount)names.lastChild.remove();
   }
@@ -675,6 +679,7 @@
   function select(id, { fly = false, keepTrail = false, dtab, reveal = true } = {}) {
     clearTimeout(state.deepLinkTimer);
     if (state.tour) stopTour();
+    if (state.fly && id !== state.fly.root) stopFly();
     if (id && !keepTrail && state.sel && state.sel !== id) state.trail = [...state.trail.filter((x) => x !== state.sel), state.sel].slice(-8);
     if (!id) { state.trail = []; state.isolate = false; stopTour(); }
     if (id !== state.sel) { clearInterval(sim.run?.timer); sim.run = null; state.simChip = null; }
@@ -794,21 +799,83 @@
           ${(() => { const top = [...fns].sort((a, b) => b.degree - a.degree)[0]; return card("Most connected unit", top?.degree || 0, `links · ${esc(top?.name || "-")}`, "explore"); })()}
         </div>`;
   }
+  // A map served by `keel analyze --serve`, `keel branches --serve` or `keel watch` can compare any two branches itself.
+  const ROOT=G.diff?.key?"../../":"";
+  function loadRefs(){
+    if(state.refs!==undefined)return;
+    state.refs=false;
+    const saved=fetch(ROOT+"reviews.json",{cache:"no-store"}).then(r=>r.ok?r.json():[]).catch(()=>[]);
+    const live=location.protocol.startsWith("http")?fetch("/__keel/refs",{cache:"no-store"}).then(r=>r.ok?r.json():null).catch(()=>null):Promise.resolve(null);
+    Promise.all([saved,live]).then(([pairs,refs])=>{
+      if(Array.isArray(pairs))for(const p of pairs)if(!(G.reviews||=[]).some(x=>x.key===p.key))G.reviews.push(p);
+      state.refs=refs;
+      if(state.tab==="impact")renderList();
+    });
+  }
+  function livePicker(){
+    const r=state.refs;
+    if(!r)return "";
+    const all=[...r.branches,...r.tags];
+    const d=G.diff, has=v=>v&&all.includes(v)?v:"";
+    const base=state.liveBase||has(d?.base)||(all.find(b=>/^(origin\/)?(main|master|dev|develop)$/.test(b))||all[0]||"");
+    const head=state.liveHead||has(d?.head)||(r.current&&r.current!==base?r.current:all.find(b=>b!==base)||"");
+    const opts=v=>`<optgroup label="Branches">${r.branches.map(b=>`<option ${b===v?"selected":""}>${esc(b)}</option>`).join("")}</optgroup>`
+      +(r.tags.length?`<optgroup label="Tags">${r.tags.map(b=>`<option ${b===v?"selected":""}>${esc(b)}</option>`).join("")}</optgroup>`:"");
+    return `<section class="reviewPicker live"><small>Compare two branches</small>
+      <label>Before<select id="liveBase">${opts(base)}</select></label>
+      <button class="swap" data-swap title="swap before and after" aria-label="Swap before and after">⇅</button>
+      <label>After<select id="liveHead">${opts(head)}</select></label>
+      <button class="btn" data-build ${state.building?"disabled":""}>${state.building?"Mapping both sides…":"Compare"}</button>
+      ${state.building?`<div class="buildBar"><i></i></div><div class="note">Keel maps the code at both points. Large repositories take a minute.</div>`:""}
+      ${state.buildError?`<div class="callout red">${esc(state.buildError)}</div>`:""}</section>`;
+  }
+  async function buildComparison(){
+    const base=$("#liveBase").value, head=$("#liveHead").value;
+    state.liveBase=base;state.liveHead=head;state.buildError="";
+    if(base===head){state.buildError="Pick two different branches.";return renderList()}
+    state.building=true;renderList();
+    try{
+      const res=await fetch("/__keel/compare",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({base,head})});
+      const pair=await res.json();
+      if(!res.ok)throw new Error(pair.error||"The comparison failed.");
+      if(/^[a-f0-9]{16}$/.test(pair.key))location.href=ROOT+"reviews/"+pair.key+"/index.html";
+    }catch(e){state.buildError=e.message;state.building=false;renderList()}
+  }
+  // Before and after, side by side: what each side holds, then what moved.
+  function beforeAfter(d){
+    const t=d.totals;
+    if(!t)return "";
+    const rows=[["units","Units"],["endpoints","Endpoints"],["screens","Screens"],["tables","Tables"],["tests","Tests"],["issues","Issues"],["high","High-risk issues"]];
+    const delta=(a,b,worse)=>{const x=b-a;if(!x)return '<em class="same">same</em>';const bad=worse?x>0:x<0;return `<em class="${bad?"worse":"better"}">${x>0?"+":""}${x}</em>`};
+    const gone=d.changed.map(id=>byId.get(id)).filter(n=>n?.change==="removed");
+    const added=d.changed.map(id=>byId.get(id)).filter(n=>n?.change==="added");
+    const edited=d.changed.map(id=>byId.get(id)).filter(n=>n?.change==="modified");
+    const list=(arr,cls)=>arr.slice(0,6).map(n=>`<button class="ba-unit ${cls}" data-id="${esc(n.id)}">${esc(shortName(n))}</button>`).join("")+(arr.length>6?`<span class="tag">+${arr.length-6}</span>`:"");
+    const fixed=d.fixedFindings||[], fresh=(d.newFindings||[]).map(id=>findings.find(f=>f.id===id)).filter(Boolean);
+    return `<section class="beforeAfter"><div class="ba-head"><span>Before<b>${esc(d.base)}</b></span><span>After<b>${esc(d.head||"working tree")}</b></span></div>
+      <table>${rows.map(([k,l])=>`<tr><th>${l}</th><td>${t.before[k]}</td><td>${t.after[k]} ${delta(t.before[k],t.after[k],k==="issues"||k==="high")}</td></tr>`).join("")}</table>
+      <div class="ba-cols"><div><small>Only before · ${gone.length}</small>${list(gone,"gone")||'<span class="dim">nothing removed</span>'}
+          ${fixed.length?`<small>Issues fixed · ${fixed.length}</small>${fixed.slice(0,4).map(f=>`<div class="ba-issue fixed">${esc(f.title)}</div>`).join("")}`:""}</div>
+        <div><small>Only after · ${added.length}</small>${list(added,"new")||'<span class="dim">nothing added</span>'}
+          ${fresh.length?`<small>Issues introduced · ${fresh.length}</small>${fresh.slice(0,4).map(f=>`<button class="ba-issue new" data-fid="${esc(f.id)}">${esc(f.title)}</button>`).join("")}`:""}</div></div>
+      ${edited.length?`<small>Changed on both sides · ${edited.length}</small><div class="ba-edited">${list(edited,"edit")}</div>`:""}</section>`;
+  }
   function reviewPanel(){
+    loadRefs();
     const d=G.diff, pairs=G.reviews||[];
     const base=state.baseChoice||d?.base||pairs[0]?.base;
     const heads=pairs.filter(p=>p.base===base);
     const options=(items,value)=>[...new Set(items)].map(name=>
       `<option ${name===value?"selected":""}>${esc(name)}</option>`).join("");
-    const picker=pairs.length?`<section class="reviewPicker">
+    const picker=livePicker()+(pairs.length?`<section class="reviewPicker">${state.refs?"<small>Comparisons already built</small>":""}
       <label>Base<select id="reviewBase">${options(pairs.map(p=>p.base),base)}</select></label>
       <label>Compare<select id="reviewHead">${options(heads.map(p=>p.head),d?.head)}</select></label>
-      <button class="btn" data-review>Open comparison</button>
-      ${d?.key?'<a href="../../index.html">Return to full map</a>':""}</section>`:"";
-    if(!d)return picker+`<div class="note">${pairs.length?
+      <button class="btn ${state.refs?"quiet":""}" data-review>Open comparison</button>
+      ${d?.key?'<a href="../../index.html">Return to full map</a>':""}</section>`:d?.key?'<a class="reviewBack" href="../../index.html">Return to full map</a>':"");
+    if(!d)return picker+(state.refs?"":`<div class="note">${pairs.length?
       "Choose two saved Git revisions to see changes, affected features and findings. These comparisons use local snapshots.":
-      "No comparison loaded. This map contains only one snapshot. Generate a map with two Git revisions to see changes."}</div>`+
-      (pairs.length?"":'<pre class="reviewCommand">keel analyze . --base main --head HEAD\nkeel branches . --base main --head feature-a --head feature-b</pre>');
+      "No comparison loaded. Serve the map with <code>keel analyze . --serve</code> to pick two branches here, or build comparisons in a terminal:"}</div>`+
+      (pairs.length?"":'<pre class="reviewCommand">keel analyze . --serve\nkeel branches . --base main --head feature-a --head feature-b</pre>'));
     const changed=d.changed.map(id=>byId.get(id)).filter(Boolean);
     const affected=d.impacted.map(id=>byId.get(id)).filter(Boolean);
     const touched=new Set([...d.changed,...d.impacted]);
@@ -826,10 +893,12 @@
       ${d.before?`<code>${esc(d.before)} → ${esc(d.after)}</code>`:""}
       <button class="btn" data-pronly>${state.prOnly?"Show full map":"View changes in 3D"}</button>
       <div class="reviewFilters">${Object.entries(labels).map(([k,label])=>`<button data-review-filter="${k}" aria-pressed="${k===key}">${label}<b>${k==="security"&&!securityReported?"—":filters[k].length}</b></button>`).join("")}</div>
-      </section>`+(content||`<div class="note">${key==="security"&&!securityReported?"No security results supplied. Security status is unknown.":"No matching entries in this comparison."}</div>`);
+      </section>`+beforeAfter(d)+`<div class="grp">${labels[key]}</div>`+(content||`<div class="note">${key==="security"&&!securityReported?"No security results supplied. Security status is unknown.":"No matching entries in this comparison."}</div>`);
   }
   $("#list").addEventListener("change",e=>{
     if(e.target.id==="reviewBase"){state.baseChoice=e.target.value;renderList()}
+    if(e.target.id==="liveBase")state.liveBase=e.target.value;
+    if(e.target.id==="liveHead")state.liveHead=e.target.value;
   });
   function renderList() {
     if(state.tab==="routes" && window.routeList) return window.routeList();
@@ -915,18 +984,30 @@
       const bySev = (f) => !state.sevFilter || f.severity === state.sevFilter;
       const shown = base.filter((f) => (!state.catFilter || f.category === state.catFilter) && bySev(f))
         .sort((a, b) => ({ high: 0, medium: 1, low: 2 })[a.severity] - ({ high: 0, medium: 1, low: 2 })[b.severity] || ({ exact: 0, likely: 1, "name-only": 2 })[a.confidence || "likely"] - ({ exact: 0, likely: 1, "name-only": 2 })[b.confidence || "likely"]);
-      const sevBtns = `<div class="filters sev">${[["", "All severities"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]]
-        .map(([v, l]) => `<button class="btn ${(state.sevFilter || "") === v ? "on" : ""}" data-sev="${v}" ${v ? `style="--sev:${SEV[v]}"` : ""}>${v ? `<i class="sevdot" style="background:${SEV[v]}"></i>` : ""}${l} ${base.filter((f) => (!state.catFilter || f.category === state.catFilter) && (!v || f.severity === v)).length}</button>`).join("")}
-        ${guesses ? `<button class="btn ${state.showGuesses ? "on" : ""}" data-guesses title="findings matched only by a name: often not real">${state.showGuesses ? "Hide" : "Show"} ${guesses} guesses</button>` : ""}</div>`;
-      html = `<div class="note">Grouped by kind of problem. Select a finding to see its impact and suggested fix.</div>
+      // severity chart: one bar, a segment per severity; click a segment to show only that severity
+      const inCat = base.filter((f) => !state.catFilter || f.category === state.catFilter);
+      const sevN = ["high", "medium", "low"].map((v) => [v, inCat.filter((f) => f.severity === v).length]);
+      const sevChart = `<div class="sevChart" role="group" aria-label="Issues by severity">
+        <div class="sevBar">${sevN.filter(([, n]) => n).map(([v, n]) => `<button data-sev="${state.sevFilter === v ? "" : v}" class="${state.sevFilter && state.sevFilter !== v ? "off" : ""}" style="flex:${n};background:${SEV[v]}" title="${n} ${v}: click to ${state.sevFilter === v ? "show all" : "show only these"}" aria-pressed="${state.sevFilter === v}"></button>`).join("") || '<i></i>'}</div>
+        <div class="sevKey">${sevN.map(([v, n]) => `<button data-sev="${state.sevFilter === v ? "" : v}" class="${state.sevFilter === v ? "on" : state.sevFilter ? "off" : ""}" ${n ? "" : "disabled"}><i style="background:${SEV[v]}"></i>${v[0].toUpperCase() + v.slice(1)} <b>${n}</b></button>`).join("")}
+          ${guesses ? `<button data-guesses title="findings matched only by a name: often not real">${state.showGuesses ? "Hide" : "Show"} ${guesses} guesses</button>` : ""}</div></div>`;
+      const byFeature = state.issueGroup === "feature";
+      const rowOf = (f) => `<div class="row k ${state.fid === f.id ? "sel" : ""}" data-id="${esc(f.cause || f.node)}" data-fid="${esc(f.id)}" data-dtab="issues" title="${esc(f.title.replace(/`/g, ""))}"><span class="dot" style="color:${SEV[f.severity]}"></span><span class="nm">${esc(f.title.replace(/`/g, ""))}<span class="sub">${byFeature ? CAT[f.category].icon + " " + esc(CAT[f.category].label) + " · " : ""}${esc(f.file?.split("/").slice(-2).join("/")||byId.get(f.node)?.name||"")}${f.line?":"+esc(f.line):""}</span></span>
+              <span class="aside">${f.scope === "dev" ? '<span class="tag">dev</span>' : ""}<span class="chipx" style="background:${SEV[f.severity]}">${f.severity}</span></span></div>`;
+      html = `<div class="seg issueGroup"><button data-igroup="rule" class="${byFeature ? "" : "on"}">By rule</button><button data-igroup="feature" class="${byFeature ? "on" : ""}">By feature</button></div>
         <div class="filters">${[["", "All", base.filter(bySev).length], ...cats.map((c) => [c, CAT[c].label, base.filter((f) => f.category === c && bySev(f)).length])]
-          .map(([c, l, n]) => `<button class="btn ${(state.catFilter || "") === c ? "on" : ""}" data-filter="${c}">${l} ${n}</button>`).join("")}</div>${sevBtns}`
-        + cats.filter((c) => !state.catFilter || c === state.catFilter).map((c) => {
+          .map(([c, l, n]) => `<button class="btn ${(state.catFilter || "") === c ? "on" : ""}" data-filter="${c}">${l} ${n}</button>`).join("")}</div>${sevChart}`;
+      if (byFeature) {
+        const groups = new Map();
+        for (const f of shown) for (const name of featuresOfIssue(f)) (groups.get(name) || groups.set(name, []).get(name)).push(f);
+        const rank = (fs) => fs.reduce((t, f) => t + ({ high: 9, medium: 3, low: 1 })[f.severity], 0);
+        html += [...groups].sort((a, b) => (a[0] === NO_FEATURE) - (b[0] === NO_FEATURE) || rank(b[1]) - rank(a[1])).map(([name, fs]) =>
+          `<div class="grp">${esc(name)} · ${fs.length}<span class="grpSev">${["high", "medium", "low"].map((v) => { const n = fs.filter((f) => f.severity === v).length; return n ? `<i style="background:${SEV[v]}">${n}</i>` : ""; }).join("")}</span></div>` + fs.map(rowOf).join("")).join("")
+          || `<div class="note" style="color:${STATE.ok}">✓ nothing found</div>`;
+      } else html += cats.filter((c) => !state.catFilter || c === state.catFilter).map((c) => {
           const fs = shown.filter((f) => f.category === c);
           if (!fs.length) return `<div class="grp">${CAT[c].icon} ${CAT[c].label}</div><div class="note" style="color:${STATE.ok}">${state.sevFilter ? "none at this severity" : "✓ nothing found"}</div>`;
-          return `<div class="grp">${CAT[c].icon} ${CAT[c].label} · ${fs.length}</div>` + fs.map((f) =>
-            `<div class="row k ${state.fid === f.id ? "sel" : ""}" data-id="${esc(f.cause || f.node)}" data-fid="${esc(f.id)}" data-dtab="issues" title="${esc(f.title.replace(/`/g, ""))}"><span class="dot" style="color:${SEV[f.severity]}"></span><span class="nm">${esc(f.title.replace(/`/g, ""))}<span class="sub">${esc(f.file?.split("/").slice(-2).join("/")||byId.get(f.node)?.name||"")}${f.line?":"+esc(f.line):""}</span></span>
-              <span class="aside">${f.scope === "dev" ? '<span class="tag">dev</span>' : ""}<span class="chipx" style="background:${SEV[f.severity]}">${f.severity}</span></span></div>`).join("");
+          return `<div class="grp">${CAT[c].icon} ${CAT[c].label} · ${fs.length}</div>` + fs.map(rowOf).join("");
         }).join("");
     } else if (state.tab === "compare") {
       const C = G.compare, envs = C.envs;
@@ -990,7 +1071,7 @@
       for (const n of owned) { const a = (byArea[area(n)] ||= { units: 0, people: new Map() }); a.units++; for (const o of n.owners) a.people.set(o.name, (a.people.get(o.name) || 0) + o.commits); }
       const risky = Object.entries(byArea).filter(([, v]) => v.units >= 3 && v.people.size === 1).sort((x, y) => y[1].units - x[1].units);
       const me = state.author && stats.find((x) => x.a === state.author);
-      const card2 = (label, v, sub, color) => `<button type="button" data-person-filter="${label}" aria-pressed="${state.personFilter === label}" class="card"><span class="cl">${label}</span><span>${pixels(v, color || "#7dffa8")}<span class="cs">${sub}</span></span></button>`;
+      const card2 = (label, v, sub, color) => `<button type="button" data-person-filter="${label}" aria-pressed="${state.personFilter === label}" class="card"><span class="cl">${label}</span><span>${pixels(v, color || "var(--accent)")}<span class="cs">${sub}</span></span></button>`;
       const detail = (x) => {
         const eps = x.own.filter((n) => n.k === "endpoint" || n.k === "handler");
         const untested = x.own.filter((n) => n.k === "endpoint" && !n.tests);
@@ -1047,6 +1128,8 @@
     $("#list").innerHTML = html || `<div class="note">Nothing here.</div>`;
   }
   $("#list").onclick = (e) => {
+    if(e.target.closest("[data-build]"))return buildComparison();
+    if(e.target.closest("[data-swap]")){[state.liveBase,state.liveHead]=[$("#liveHead").value,$("#liveBase").value];renderList();return}
     if(e.target.closest("[data-review]")){
       const pair=G.reviews.find(p=>p.base===$("#reviewBase").value&&p.head===$("#reviewHead").value);
       if(pair&&/^[a-f0-9]{16}$/.test(pair.key))location.href=(G.diff?.key?"../../":"")+"reviews/"+pair.key+"/index.html";
@@ -1071,6 +1154,8 @@
     }
     const ce = e.target.closest("[data-cmpenv]");
     if (ce) { state.cmpEnv = ce.dataset.cmpenv; renderList(); return; }
+    const ig = e.target.closest("[data-igroup]");
+    if (ig) { state.issueGroup = ig.dataset.igroup; localStorage.setItem("keel.issueGroup", state.issueGroup); renderList(); return; }
     const sv = e.target.closest("[data-sev]");
     if (sv) { state.sevFilter = sv.dataset.sev || null; renderList(); return; }
     if (e.target.closest("[data-guesses]")) { state.showGuesses = !state.showGuesses; renderList(); return; }
@@ -1245,14 +1330,46 @@
         ${n.file ? (href ? `<a href="${href}" title="open in VS Code">${esc(n.file)}${n.line ? ":" + n.line : ""} ↗</a>` : `<a>${esc(n.file)}${n.line ? ":" + n.line : ""}</a>`) : ""}
         <div class="actions">
           <button class="btn ${state.isolate ? "on" : ""}" data-act="isolate" title="hide everything that is not part of this flow">Isolate</button>
-          <button class="btn" data-act="tour" title="read the flow one step at a time">Walk through</button>
           <button class="btn" data-act="frame" title="center the camera on it">Focus</button>
         </div>
       </div>
       <div class="dtabs">${tabs.map(([k, l]) => `<button data-dtab="${k}" class="${state.dtab === k ? "on" : ""}">${l}</button>`).join("")}</div>
-      <div class="dbody">${detailBody(n, issues)}</div>`;
+      <div class="dbody">${detailBody(n, issues)}</div>
+      <div class="dfoot">${mainAction(n, issues)}<button class="btn" data-act="tour" title="read the flow one step at a time">Walk through</button>
+        <button class="btn" data-act="fly" title="move the 3D camera along this request, one step at a time">Fly along</button></div>`;
   }
+  // The one thing to do next, pinned under the panel: fix the worst issue, else add the missing test, else read the flow.
+  function mainAction(n, issues) {
+    const worst = issues.slice().sort((a, b) => (SEV_RANK[b.severity] || 0) - (SEV_RANK[a.severity] || 0))[0];
+    if (worst) return `<button class="btn primary" data-copy="${(findingsOf.get(n.id) || []).indexOf(worst)}" title="copy a prompt for Codex or Claude Code that fixes: ${esc(worst.title)}">Copy fix prompt</button>`;
+    if (n.tests === 0) return `<button class="btn primary" data-copy-ideas="1" title="copy a prompt that writes the missing tests">Copy test prompt</button>`;
+    return "";
+  }
+  const SEV_RANK = { high: 3, medium: 2, low: 1 };
+  // Overview sections remember whether the reader left them open or closed.
+  const openSections = JSON.parse(localStorage.getItem("keel.sections") || "{}");
+  const section = (key, title, badge, body, open) => `<details class="dsec" data-sec="${key}" ${(openSections[key] ?? open) ? "open" : ""}>
+    <summary><span>${title}</span>${badge || ""}</summary><div class="dsec-b">${body}</div></details>`;
+  $("#right").addEventListener("toggle", (e) => {
+    const sec = e.target.closest?.("[data-sec]");
+    if (!sec) return;
+    openSections[sec.dataset.sec] = sec.open;
+    localStorage.setItem("keel.sections", JSON.stringify(openSections));
+    if (sec.dataset.sec === "code" && sec.open && !sec.querySelector(".code")) renderDetail();
+  }, true);
 
+  // The features an issue reaches: the API areas of the requests whose path runs through it.
+  const NO_FEATURE = "Not on a request path";
+  const featureCache = new Map();
+  function featuresOfIssue(issue) {
+    if (featureCache.has(issue.id)) return featureCache.get(issue.id);
+    const area = (n) => (n.group || "").split(".").pop() || (n.path || "").split("/").filter((x) => x && x !== "api" && !x.startsWith("{") && !x.startsWith(":"))[0] || n.name;
+    const eps = [...new Set([...(issue.endpoints || []), ...issuePath(issue).all])].map((id) => byId.get(id)).filter((n) => n && n.k === "endpoint");
+    const names = [...new Set(eps.map(area))].slice(0, 3);
+    const out = names.length ? names : [NO_FEATURE];
+    featureCache.set(issue.id, out);
+    return out;
+  }
   function affectedFeatures(issue) {
     const affected = [...new Set([...(issue.endpoints||[]), ...issuePath(issue).all])]
       .map(id=>byId.get(id)).filter(n=>n&&["page","endpoint"].includes(n.k));
@@ -1269,22 +1386,22 @@
       const chips = (arr, max = 8) => arr.slice(0, max).map((x) => `<span class="c" data-id="${esc(x.id)}" style="color:${x.k === "table" && writes.has(x.id) ? STATE.medium : floorColor(x.layer)}" title="${esc(x.name)}">${esc(shortName(x))}${x.k === "table" && writes.has(x.id) ? " ✎" : ""}</span>`).join("") + (arr.length > max ? `<span class="tag">+${arr.length - max}</span>` : "");
       const lanes = [[0, inFlow("page", f.up)], [2, [...inFlow("endpoint", f.all), ...inFlow("missing_endpoint", f.all)]], [3, [...inFlow("handler", f.down), ...inFlow("service", f.down), ...inFlow("job", f.down)]],
         [4, [...inFlow("table", f.down), ...inFlow("external", f.down)]]].filter(([, a]) => a.length);
-      return `
-        <h3>In plain words</h3><div class="plain">${mdb(explain(n))}</div>
-        ${n.note ? `<h3>Team note</h3><div class="doc" style="border-color:var(--lime)">${md(n.note)}</div>` : ""}
-        ${n.doc ? `<h3>What the code says about itself</h3><div class="doc">${esc(n.doc)}</div>` : ""}
-        ${issues.length ? `<h3>Needs attention</h3>${issues.map((x) => `<div class="callout ${x.severity === "high" ? "red" : ""}" style="margin:6px 0;cursor:pointer" data-dtab-go="issues">${CAT[x.category].icon} ${md(x.title)}</div>`).join("")}` : ""}
-        <h3>Flow through this, floor by floor · ${f.all.size} units</h3>
-        ${lanes.map(([l, a]) => `<div class="lane"><span style="color:${floorColor(l)}">${l + 1} ${esc(LAYERS[l]?.name ?? "")}</span><div class="chips">${chips(a)}</div></div>`).join("") || `<div class="note" style="padding:0">Stands alone: nothing connects to it.</div>`}
-        ${n.noCaller && G.callers?.reasons?.[n.noCaller] ? `<h3>Front-end caller</h3><div class="note">None. ${esc(G.callers.reasons[n.noCaller].label)}.</div>` : ""}
-        ${n.servedBy?.length ? `<h3>Served by</h3><div class="note">${n.servedBy.map(esc).join(" · ")}<br><span class="dim">The same handler is mounted by each of these server files.</span></div>` : ""}
-        ${n.sameAs && byId.has(n.sameAs) ? `<h3>Served by</h3><div class="note">Also mounted as <button class="linkish" data-id="${esc(n.sameAs)}">${esc(byId.get(n.sameAs).name)}</button>: front-end calls link there.</div>` : ""}
-        ${n.access ? `<h3>Access · inferred</h3><div class="note">${esc(n.access)}${n.guards?.length ? "<br>"+esc(n.guards.join(" · ")) : ""}</div>` : ""}
-        ${n.connections?.length ? `<h3>Database connections</h3><div class="note">${esc(n.connections.join(" · "))}</div>` : ""}
-        ${n.server || (n.k === "page" && n.path) ? `<h3>Location</h3><div class="note">${esc(n.server || n.path)}</div>` : ""}
-        ${n.info?.length ? `<div class="note">${esc(n.info.join(" · "))}</div>` : ""}
-        <h3>Facts</h3>
-        <div class="facts">
+      const worst = issues.slice().sort((a, b) => (SEV_RANK[b.severity] || 0) - (SEV_RANK[a.severity] || 0))[0];
+      const testLine = n.tests === undefined || n.k === "test" ? "" : n.tests
+        ? `<div class="risk ok"><b>✓</b><span>${plural(n.tests, "test")} reach this.</span></div>`
+        : `<div class="risk bad"><b>!</b><span>No test reaches this. A change here can break without anyone noticing.</span></div>`;
+      const risk = issues.map((x) => `<button class="risk ${x.severity}" data-dtab-go="issues"><b>${x.severity === "high" ? "!" : x.severity === "medium" ? "▲" : "·"}</b>
+          <span>${md(x.title)}<small>${CAT[x.category].label} · ${x.severity}</small></span></button>`).join("") + testLine
+        + (n.change ? `<div class="risk warn"><b>Δ</b><span>Changed in this comparison (${esc(n.change)}).</span></div>` : "");
+      const fix = worst ? `<div class="plain repair">${md(worst.fix)}</div><div class="note fixfor">For: ${md(worst.title)}${issues.length > 1 ? ` · <button class="linkish" data-dtab-go="issues">${plural(issues.length - 1, "more issue")}</button>` : ""}</div>`
+        : n.tests === 0 ? `<div class="plain">Add a test that goes through this. The Tests tab lists the cases worth checking.</div><button class="linkish" data-dtab-go="tests">See the cases →</button>`
+        : `<div class="note" style="padding:0">Nothing to fix from the enabled checks.</div>`;
+      const codeUnit = n.code || n.cc !== undefined ? n : n.k === "endpoint" ? outOf(n.id, "handles")[0] : null;
+      const codeOpen = openSections.code ?? false;
+      let code = `<div class="note" style="padding:0">No source for this unit.</div>`;
+      if (codeUnit?.code) code = (codeUnit !== n ? `<div class="note" style="padding:0 0 8px">An endpoint's code is its handler, <code>${esc(codeUnit.name)}</code>:</div>` : "") + codeBlock(codeUnit);
+      else if (codeUnit && codeUnit.cc !== undefined) { code = `<div class="loading-code" aria-label="Loading code"></div>`; if (codeOpen) loadCode(codeUnit.cc).then(renderDetail); }
+      const facts = `<div class="facts">
           <div><b>${inc.get(n.id).filter((l) => l.kind !== "tests").length}</b><span>used by</span></div>
           <div><b>${out.get(n.id).length}</b><span>uses</span></div>
           <div><b style="color:${n.tests ? STATE.ok : n.tests === 0 ? STATE.high : "inherit"}">${n.tests ?? "–"}</b><span>tests</span></div>
@@ -1292,6 +1409,21 @@
           <div><b>${n.churn ?? "–"}</b><span>commits</span></div>
           <div><b style="font-size:12px">${esc(n.owners?.[0]?.name ?? "–")}</b><span>knows it</span></div>
         </div>`;
+      const badge = (text, kind) => `<em class="sbadge ${kind}">${text}</em>`;
+      return section("what", "What it is", "", `<div class="plain">${mdb(explain(n))}</div>
+          ${n.note ? `<div class="doc" style="border-color:var(--accent)"><b>Team note</b><br>${md(n.note)}</div>` : ""}
+          ${n.doc ? `<div class="doc">${esc(n.doc)}</div>` : ""}${facts}`, true)
+        + section("risk", "Risk", issues.length ? badge(plural(issues.length, "issue"), worst.severity) : n.tests === 0 ? badge("untested", "medium") : badge("low", "ok"), risk || `<div class="note" style="padding:0">No findings and no test gap.</div>`, true)
+        + section("fix", "The fix", worst ? badge("1 step", "accent") : "", fix, !!worst || n.tests === 0)
+        + section("flow", "How a request flows", badge(f.all.size + " units", ""), (lanes.map(([l, a]) => `<div class="lane"><span style="color:${floorColor(l)}">${l + 1} ${esc(LAYERS[l]?.name ?? "")}</span><div class="chips">${chips(a)}</div></div>`).join("") || `<div class="note" style="padding:0">Stands alone: nothing connects to it.</div>`) + `
+        ${n.noCaller && G.callers?.reasons?.[n.noCaller] ? `<h3>Front-end caller</h3><div class="note">None. ${esc(G.callers.reasons[n.noCaller].label)}.</div>` : ""}
+        ${n.servedBy?.length ? `<h3>Served by</h3><div class="note">${n.servedBy.map(esc).join(" · ")}<br><span class="dim">The same handler is mounted by each of these server files.</span></div>` : ""}
+        ${n.sameAs && byId.has(n.sameAs) ? `<h3>Served by</h3><div class="note">Also mounted as <button class="linkish" data-id="${esc(n.sameAs)}">${esc(byId.get(n.sameAs).name)}</button>: front-end calls link there.</div>` : ""}
+        ${n.access ? `<h3>Access · inferred</h3><div class="note">${esc(n.access)}${n.guards?.length ? "<br>"+esc(n.guards.join(" · ")) : ""}</div>` : ""}
+        ${n.connections?.length ? `<h3>Database connections</h3><div class="note">${esc(n.connections.join(" · "))}</div>` : ""}
+        ${n.server || (n.k === "page" && n.path) ? `<h3>Location</h3><div class="note">${esc(n.server || n.path)}</div>` : ""}
+        ${n.info?.length ? `<div class="note">${esc(n.info.join(" · "))}</div>` : ""}`, true)
+        + section("code", "The code", codeUnit?.file ? badge(esc(codeUnit.file.split("/").pop()), "") : "", code, false);
     }
     if (state.dtab === "walk") {
       const steps = state.tour?.steps || walkthrough(n.id);
@@ -1380,6 +1512,7 @@
     if (act === "isolate") { state.isolate = !state.isolate; refresh(); renderDetail(); if(state.view==="3d")fit(); return; }
     if (act === "frame") return flyTo(n);
     if (act === "tour") return startTour();
+    if (act === "fly") return flyAlong(state.sel);
     if (state.tour && (act || t.closest("[data-dtab]"))) stopTour();
     const dt = t.closest(".dtabs [data-dtab]")?.dataset.dtab || t.closest("[data-dtab-go]")?.dataset.dtabGo;
     if (dt) { if (dt === "walk") return startTour(0, false); state.dtab = dt; renderDetail(); return; }
@@ -1554,7 +1687,7 @@
     if (points) comparison += `<div class="callout"><b>Load calibration · ${points.length} samples</b><br>${fmtN(points[0].rps)}–${fmtN(points.at(-1).rps)} req/s · ${s.source || "Static estimate outside range or profile changed"}<details><summary>Check model against measurements</summary>${points.map(x=>`<p>${fmtN(x.rps)} req/s · p95 ${fmtMs(x.p95)} measured / ${fmtMs(at(m,p,x.rps).p95)} estimated · ${(x.fail*100).toFixed(2)}% failed</p>`).join("")}</details></div>`;
     if (p.replicas) comparison += `<div class="note">${p.replicas} replicas · ${p.cores} total cores · memory limit per replica ${esc(p.memoryLimit || "unknown")} · workers inferred</div>`;
     return comparison + `<div class="bento" style="padding:0 0 10px">
-        <div class="card mint"><div class="cl">Static capacity estimate (req/s)</div><div>${pixels(fmtN(m.cap), "#0b1a14")}<div class="cs">≈ ${fmtN(m.cap * 5)} people active at once*</div></div></div>
+        <div class="card mint"><div class="cl">Static capacity estimate (req/s)</div><div>${pixels(fmtN(m.cap), "var(--accent)")}<div class="cs">≈ ${fmtN(m.cap * 5)} people active at once*</div></div></div>
         <div class="card"><div class="cl">First thing to give out</div><div><div style="font:600 18px var(--mono);color:${STATE.medium};margin-top:10px">${m.bottleneck === "database" ? "Database" : m.bottleneck === "cpu" ? "CPU" : "Worker threads"}</div><div class="cs">${m.q} DB queries · ${c.ext.length} outside call${c.ext.length === 1 ? "" : "s"} per request</div></div></div>
       </div>
       <div class="seg" style="margin:0 0 10px">${Object.keys(PROFILES).map((k) => `<button data-profile="${esc(k)}" class="${sim.profile === k ? "on" : ""}" ${PROFILES[k].server ? `title="the size of ${esc(PROFILES[k].server)}"` : ""}>${esc(profileLabel(k))} server</button>`).join("")}</div>
@@ -1739,13 +1872,75 @@
     const note=notes[s.edge] || (parent ? stepWhy(s) : "Use Next to follow this feature. The bright node marks the current step. Click another node to jump there.");
     return `<section class="payload"><small>${parent?"What gets passed":"How to follow this path"}</small>${esc(note)}${call ? `<code>${esc(call.slice(0,240))}</code>` : ""}</section>`;
   }
+  // ================================================================ fly along a request in 3D
+  function flyAlong(id) {
+    if (!id) return;
+    stopFly();
+    if (state.sel !== id) select(id);
+    const steps = walkthrough(id).filter((s) => byId.get(s.id));
+    if (!steps.length) return;
+    const wasOther = state.view !== "3d";
+    if (wasOther) applyView("3d");
+    state.fly = { root: id, steps, i: 0, playing: true, timer: 0 };
+    const bar = document.createElement("div");
+    bar.id = "flyBar"; bar.setAttribute("role", "region"); bar.setAttribute("aria-label", "Fly along this request");
+    bar.onclick = (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      if (b.dataset.fly === "prev") flyStep(state.fly.i - 1, false);
+      if (b.dataset.fly === "next") flyStep(state.fly.i + 1, false);
+      if (b.dataset.fly === "play") flyPlay();
+      if (b.dataset.fly === "stop") stopFly();
+    };
+    document.body.append(bar);
+    setTimeout(() => flyStep(0), wasOther ? 900 : 80);  // let a fresh 3D layout settle first
+  }
+  function flyPlay() {
+    const f = state.fly; if (!f) return;
+    f.playing = !f.playing;
+    if (f.playing && f.i >= f.steps.length - 1) f.i = -1;
+    flyStep(f.i + (f.playing ? 1 : 0), f.playing);
+  }
+  function flyStep(i, keepPlaying = state.fly?.playing) {
+    const f = state.fly; if (!f) return;
+    f.i = Math.max(0, Math.min(f.steps.length - 1, i));
+    f.playing = !!keepPlaying && f.i < f.steps.length - 1;
+    const s = f.steps[f.i], n = byId.get(s.id), from = byId.get(s.from);
+    state.focus = n.id;
+    controls.autoRotate = false;
+    graph.nodeThreeObject(nodeObject);
+    if (Number.isFinite(n.x)) {
+      const a = from && Number.isFinite(from.x) ? from : n;
+      const c = { x: (n.x + a.x) / 2, y: (n.y + a.y) / 2, z: ((n.z || 0) + (a.z || 0)) / 2 };
+      const d = Math.max(360, Math.hypot(n.x - a.x, n.y - a.y, (n.z || 0) - (a.z || 0)) * 2.3);
+      graph.cameraPosition({ x: c.x, y: c.y + d * 0.35, z: c.z + d }, c, document.body.classList.contains("motion") ? 0 : 1100);
+    }
+    $("#flyBar").innerHTML = `<div class="fb-where"><small>Fly along · step ${f.i + 1} of ${f.steps.length}</small>
+        <strong><span style="color:${floorColor(n.layer)}">${esc(LAYERS[n.layer]?.name || "")}</span> · ${esc(shortName(n))}</strong>
+        <em>${from ? esc(shortName(from)) + " " + esc(VERB_3D[s.edge] || s.edge || "reaches") + " it" : "Where the request starts"}</em></div>
+      <div class="fb-ctl"><button data-fly="prev" ${f.i ? "" : "disabled"} aria-label="Previous step">←</button>
+        <button data-fly="play" class="primary">${f.playing ? "Pause" : f.i >= f.steps.length - 1 ? "Replay" : "Play"}</button>
+        <button data-fly="next" ${f.i < f.steps.length - 1 ? "" : "disabled"} aria-label="Next step">→</button>
+        <button data-fly="stop" aria-label="Stop flying">✕</button></div>
+      <progress max="${f.steps.length}" value="${f.i + 1}"></progress>`;
+    clearTimeout(f.timer);
+    if (f.playing) f.timer = setTimeout(() => flyStep(f.i + 1, true), 2200);
+  }
+  function stopFly() {
+    const f = state.fly; if (!f) return;
+    clearTimeout(f.timer); state.fly = null; state.focus = null;
+    $("#flyBar")?.remove();
+    graph.nodeThreeObject(nodeObject);
+  }
+  const VERB_3D = { renders: "shows", calls: "calls", http: "sends an HTTP request to", handles: "is handled by", depends: "needs", reads: "reads",
+    writes: "writes", external: "calls out to", enqueues: "queues", runs: "runs", tests: "tests" };
+
   function startTour(index = 0, playing = false) {
     if (!state.sel) return;
     if (state.tour) stopTour();
     stopSim();
     clearTimeout(state.fitTimer); state.fitPending = false;
     const steps = walkthrough(state.sel);
-    state.tour = {root:state.sel, steps, i:index, playing, delay:2000, mode:localStorage.getItem("keel.tourMode")==="3d"?"3d":"path"};
+    state.tour = {root:state.sel, steps, i:Math.max(0, Math.min(index, steps.length - 1)), playing, delay:2000, mode:localStorage.getItem("keel.tourMode")==="3d"?"3d":"path"};
     document.body.classList.add("touring");
     const panel = $("#tour");
     panel.classList.add("open");
@@ -1753,7 +1948,7 @@
       <small>Request walkthrough &nbsp; · &nbsp; Inferred from code</small>
       <strong>${esc(byId.get(state.sel).name)}</strong>
       <progress max="${steps.length}"></progress></div>
-      <button data-t="stop">Exit ×</button></header>
+      <button data-t="link" title="copy a link that opens this step">Copy link</button><button data-t="stop">Exit ×</button></header>
       <div class="reader"><nav class="steps" aria-label="Request path">
         ${steps.map((s,i) => {
           const n = byId.get(s.id);
@@ -1870,6 +2065,7 @@
       if (t.i===t.steps.length-1) t.i=0;
       t.playing=!t.playing; showStep();
     }
+    if (b.dataset.t==="link") { copyText(shareLink()).then(()=>{b.textContent="Link copied";setTimeout(()=>b.textContent="Copy link",1600)}); return; }
     if (b.dataset.t==="stop") {stopTour(); renderDetail(); $("#right [data-act=tour]")?.focus();}
   };
 
@@ -1907,6 +2103,10 @@
     if (state.tour && e.key === " " && e.target.tagName !== "BUTTON") { e.preventDefault(); $("#tour [data-t=play]").click(); return; }
     if (state.tour && e.key === "/") return;
     if (e.key === "/") { e.preventDefault(); $("#q").focus(); }
+    if (state.fly && ["ArrowRight","ArrowLeft"," "].includes(e.key) && e.target.tagName !== "BUTTON") {
+      e.preventDefault(); return e.key === " " ? flyPlay() : flyStep(state.fly.i + (e.key === "ArrowRight" ? 1 : -1), false);
+    }
+    if (e.key === "Escape" && state.fly) { stopFly(); return; }
     if (e.key === "Escape") {
       if (document.activeElement === $("#q")) $("#q").blur();
       else if (state.tour) { stopTour(); renderDetail(); }
@@ -1927,10 +2127,23 @@
     jump.onclick = () => { select("ep:POST /api/orders/checkout"); startTour(); };
     $("#tabs").after(jump);
   }
-  if (location.search === "?tab=tests") goTab("tests");
+  // Share links: ?view=3d&tab=issues#unit, and ?walk&step=4#unit for one walkthrough step. A comparison is its own page.
+  const LINK = new URLSearchParams(location.search);
+  function shareLink() {
+    const u = new URL(location.href), p = new URLSearchParams();
+    p.set("view", state.view);
+    if (state.tab && state.tab !== "brief") p.set("tab", state.tab);
+    if (state.tour) p.set("step", state.tour.i + 1);
+    const id = state.tour?.root || state.sel;
+    u.search = (state.tour ? "walk&" : "") + p.toString();
+    u.hash = id ? encodeURIComponent(id) : "";
+    return u.toString();
+  }
+  const linkTab = LINK.get("tab");
+  if (linkTab && document.querySelector(`#tabs [data-tab="${CSS.escape(linkTab)}"]`)) goTab(linkTab);
   renderTabs(); renderList(); syncControls();
-  window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample };
-  applyView(new URLSearchParams(location.search).has("simulate") ? "system" : state.view);
+  window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample, link: shareLink };
+  applyView(LINK.has("simulate") ? "system" : VIEWS[LINK.get("view")] && !VIEWS[LINK.get("view")].hidden ? LINK.get("view") : state.view);
   requestAnimationFrame(placeFloorLabels);
   // loading screen: every step done, then fade out
   for (const [id, cls] of [["#boot-s1", "done"], ["#boot-s2", "done"], ["#boot-s3", "done"]]) { const el = $(id); if (el) el.className = cls; }
@@ -1938,12 +2151,12 @@
   requestAnimationFrame(() => $("#boot").classList.add("gone"));
   const fromHash = decodeURIComponent(location.hash.slice(1));
   if (fromHash && byId.has(fromHash)) {
-    if (location.search === "?walk") {
+    if (LINK.has("walk")) {
       if (state.view === "system") applyView("3d");
-      select(fromHash); startTour();
+      select(fromHash); startTour(Math.max(0, (parseInt(LINK.get("step"), 10) || 1) - 1));
     } else state.deepLinkTimer = setTimeout(() => select(fromHash, { fly: true }), state.view==="3d"?420:0);
   }
-  window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample };
+  window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample, link: shareLink };
 
   // keel watch: the map reloads itself when the code changes, on the same tab and the same unit
   const liveTab = sessionStorage.getItem("keel.liveTab");
