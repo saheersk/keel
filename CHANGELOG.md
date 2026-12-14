@@ -1,6 +1,6 @@
 # Keel releases
 
-## Unreleased
+## v2.3.0
 
 The System view now matches the real setup.
 
@@ -17,6 +17,10 @@ The System view now matches the real setup.
 - **Infrastructure (A19).** `keel.json → infra`, or Redis, database and nginx images, Ingress objects and LoadBalancer Services in the `--infra` file, add a load balancer, proxy, cache and database replicas to the board.
   - Upgrades already in place are marked "in place" and are not offered again.
   - A new **Checks** list flags a proxy that times out before the servers do, and more database connections than the database allows.
+
+```bash
+pipx install --force https://github.com/saheersk/keel/releases/download/v2.3.0/keel_code_map-2.3.0-py3-none-any.whl
+```
 
 ## v2.2.2
 
