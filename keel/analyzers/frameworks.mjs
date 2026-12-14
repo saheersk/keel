@@ -26,6 +26,7 @@ export function frameworks({
     classes = new Map(),
     selectors = new Map(),
     mounts = [],
+    proxies = [],
     routes = [],
     autoRoutes = [],
     pages = [],
@@ -86,6 +87,25 @@ export function frameworks({
   }
   const source = (p, s) => byFile.get(s && resolveImport(p.file, s));
   const key = (p, name) => p.r + "#" + name;
+  // the Router a module builds: `const router = express.Router()` (the routes inside a factory hang off this name)
+  const routerVar = (p) => p.sf.text.match(/\b(?:const|let|var)\s+(\w+)\s*=\s*(?:express\s*\.\s*)?Router\s*\(/)?.[1] || "router";
+  // proxy middleware: http-proxy-middleware, express-http-proxy, or a local wrapper around one; more names in keel.json → gateway.proxyCalls
+  const PROXY_PKG = /['"](http-proxy-middleware|express-http-proxy|http-proxy|@fastify\/http-proxy)['"]/;
+  function isProxyCall(p, callee) {
+    if (config.gateway?.proxyCalls?.includes(callee) || config.gateway?.proxyCalls?.includes(callee.split(".").at(-1))) return true;
+    if (/^(createProxyMiddleware|createProxyServer|proxy|httpProxy|legacyCreateProxyMiddleware)$/.test(callee) && PROXY_PKG.test(p.sf.text)) return true;
+    const other = p.refs.get(callee)?.[0];
+    if (/proxy/i.test(callee) && (PROXY_PKG.test(p.sf.text) || (other && PROXY_PKG.test(other.sf.text)))) return true;
+    return false;
+  }
+  // where a proxy sends requests: a literal URL, or the config / env name that holds it
+  function proxyTarget(p, call) {
+    let a = call.arguments[0];
+    if (a && ts.isObjectLiteralExpression(a)) a = a.properties.find((x) => text(x.name) === "target")?.initializer;
+    if (!a) return "";
+    if (ts.isIdentifier(a) && p.consts.get(a.text)) a = p.consts.get(a.text);
+    return text(a).replace(/\s+/g, " ").slice(0, 120);
+  }
   function unit(p, name, n, kind = "function") {
     const id = add("ts:" + key(p, name), name, kind, p, n, {
       code: codeOf(n, p.sf),
@@ -381,17 +401,34 @@ export function frameworks({
       if (!/^(app|router|server)$/i.test(obj) && !sf.text.includes(obj + " = express(")) return;
       const router = key(p, obj);
       if (verb === "use") {
-        const last = n.arguments.at(-1);
-        const other = p.refs.get(text(last))?.[0] || source(p, text(last).match(/^require\(['"]([^'"]+)/)?.[1]);
+        let last = n.arguments.at(-1);
+        // (req, res, next) => X(req, res, next): a wrapper that mounts X (I33)
+        if ((ts.isArrowFunction(last) || ts.isFunctionExpression(last)) && last.parameters.length) {
+          const st = ts.isBlock(last.body) && last.body.statements.length === 1 ? last.body.statements[0] : null;
+          const body = st ? (ts.isReturnStatement(st) || ts.isExpressionStatement(st) ? st.expression : null) : last.body;
+          if (body && ts.isCallExpression(body) && body.arguments.length === last.parameters.length &&
+              body.arguments.every((a, i) => text(a) === text(last.parameters[i].name)))
+            last = body.expression;
+        }
+        const prefix = first.text?.startsWith("/") ? first.text : "";
+        // app.use('/x', createProxyMiddleware({ target })) or a local wrapper around it: a gateway route (I35)
+        if (ts.isCallExpression(last) && isProxyCall(p, text(last.expression))) {
+          proxies.push({ p, n, router, prefix, target: proxyTarget(p, last) });
+          return;
+        }
+        // makeAgentRouter({ store }) or require('./x')(deps): a factory that returns a Router (I32)
+        const factory = ts.isCallExpression(last) && text(last.expression) !== "require" ? last.expression : null;
+        const name = text(factory || last);
+        const other = p.refs.get(name)?.[0] || source(p, name.match(/^require\(['"]([^'"]+)/)?.[1]);
         if (
           (other && /\bRouter\s*\(|\b(?:app|router)\.(?:get|post|patch|delete|put|use)\(/.test(other.sf.text)) ||
-          (/router$/i.test(text(last)) && first.text?.startsWith("/"))
+          (/router$/i.test(name) && prefix)
         ) {
           mounts.push({
             p,
             n,
             router,
-            child: other ? key(other, other.alias.get("default") || "router") : key(p, text(last)),
+            child: other ? key(other, factory ? routerVar(other) : other.alias.get("default") || "router") : key(p, name),
             prefix: first.text?.startsWith("/") ? first.text : "",
             mw: n.arguments.slice(first.text?.startsWith("/") ? 1 : 0, -1),
           });
@@ -406,6 +443,17 @@ export function frameworks({
         routes.push({ p, n, router, path: first.text, method: HTTP_VERBS[verb], target: handler(p, args.pop(), HTTP_VERBS[verb] + " " + first.text), mw: args });
     });
   }
+  // files that start a server: an express() app, or an entry point named in keel.json
+  const isApp = (p) => config.entrypoints?.includes(p.r) || /\bexpress\s*\(\s*\)/.test(p.sf.text) || /\.listen\s*\(/.test(p.sf.text);
+  // files some other file imports or requires: a routes file nobody imports is never mounted (I34)
+  const imported = new Set();
+  for (const p of parsed)
+    for (const m of p.sf.text.matchAll(/(?:require|import)\s*\(\s*['"]([^'"]+)['"]|\bfrom\s+['"]([^'"]+)['"]/g)) {
+      const other = source(p, m[1] || m[2]);
+      if (other && other !== p) imported.add(other.r);
+    }
+  // only a repo that starts a server somewhere can have a routes file left out of it; a library of routes cannot
+  const hasServer = parsed.some((p) => !isTestFile(p.r) && /\bexpress\s*\(\s*\)/.test(p.sf.text) && /\.listen\s*\(/.test(p.sf.text));
   const epByHandler = new Map();
   function emit(r, current, url, mw, seen = new Set()) {
     if (seen.has(current.router)) return;
@@ -440,6 +488,7 @@ export function frameworks({
       server: p.r,
       framework: "express",
       guards: chain.map((x) => x.name),
+      ...(hasServer && !isApp(p) && !imported.has(p.r) ? { mounted: false } : {}),
     });
     if (r.target) {
       byId.get(r.target).kind = "handler";
@@ -736,11 +785,15 @@ export function frameworks({
           url = hostMatch[1] || "/";
         }
         let base = text(arg).match(/^\x60\$\{([^}]+)\}/)?.[1];
+        // config.AI_URL + '/v1/x': the base is the config key, like `${config.AI_URL}/v1/x` (I38)
+        if (!base && head && ts.isBinaryExpression(arg) && url.startsWith("{}") && /^(config\.|process\.env\.|environment\.)/.test(text(head)))
+          base = text(head);
         // `const domain = environment.apiDomain` in the registry file: follow the alias
         const alias = base && argFile.consts.get(base);
         if (alias && (ts.isPropertyAccessExpression(alias) || ts.isIdentifier(alias))) base = text(alias);
         if (base && !/^(config\.|process\.env\.|environment\.|this\.)/.test(base) && !(base in baseVars)) return;
-        const service = base && !(base in baseVars) && /(URL|HOST)$/.test(base) ? base.split(".").at(-1) : null;
+        const service = base && !(base in baseVars) && (/(URL|HOST)$/.test(base) ||
+          (/^(config|process\.env)\./.test(base) && /(url|uri|host|endpoint|addr|address)$/i.test(base))) ? base.split(".").at(-1) : null;
         if (base) {
           url = url.replace(/^\{\}/, "");
           // the base may carry a path, e.g. https://api.example.com/api: keep that part
@@ -882,5 +935,24 @@ export function frameworks({
         (!isTestFile(p.r) && /\bexpress\s*\(/.test(p.sf.text) && /\.listen\s*\(/.test(p.sf.text)),
     )
     .map((p) => p.r);
-  return { tests, servers };
+  // the server file a router ends up in, and the full path prefix there
+  function roots(router, prefix, seen = new Set()) {
+    if (seen.has(router)) return [];
+    const parents = mounts.filter((m) => m.child === router);
+    if (!parents.length) return [{ file: router.split("#")[0], prefix }];
+    return parents.flatMap((m) => roots(m.router, join(m.prefix, prefix), new Set([...seen, router])));
+  }
+  const gateway = proxies.flatMap((x) =>
+    roots(x.router, x.prefix || "/").map((r) => ({ server: r.file, prefix: r.prefix, target: x.target, line: line(x.n) })));
+  // the port each server listens on: listen(4001) or listen(process.env.PORT || 4001)
+  const ports = {};
+  for (const p of parsed) {
+    if (isTestFile(p.r)) continue;
+    const arg = p.sf.text.match(/\.listen\s*\(\s*([^,)]+)/)?.[1]?.trim();
+    if (!arg) continue;
+    let num = arg.match(/\b(\d{2,5})\b/)?.[1];
+    if (!num && /^\w+$/.test(arg)) num = p.sf.text.match(new RegExp("\\b" + arg + "\\s*=\\s*[^;\\n]*?\\b(\\d{2,5})\\b"))?.[1];
+    if (num) ports[p.r] = +num;
+  }
+  return { tests, servers, proxies: gateway, ports };
 }

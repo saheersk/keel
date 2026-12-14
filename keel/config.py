@@ -14,7 +14,12 @@ Claude) fix the map here, never by changing code. Keys, all optional:
     watch            [{"name": "Checkout", "endpoint": "POST /api/orders"}]   flows the team cares about most
     ui               {"defaultTab": "issues", "defaultView": "3d", "hideTabs": ["people"], "tabOrder": ["brief", "issues"]}
     capacity         {"profiles": {"prod": {"cores": 8, "workers": 4, "threads": 40, "dbPool": 20, "dbMs": 1.5,
-                      "externalMs": 250, "itemsPerList": 50, "timeoutMs": 30000}}}   server sizes for the load simulator
+                      "externalMs": 250, "itemsPerList": 50, "timeoutMs": 30000, "server": "api.server.js"}},
+                      "default": "prod"}   server sizes; "server" sizes one server file; "default" is the size the rest use
+    gateway          {"routes": {"/api/dashboard": "dashboard.server.js"}, "proxyCalls": ["createServiceProxy"]}
+    externals        {"AI_URL": {"name": "AI service", "internal": true}}   names (and own services) for config-key calls
+    infra            {"loadBalancer": {"kind", "targets"}, "proxy": {"kind", "timeoutMs"}, "cache": {"kind", "maxClients", "nodes"},
+                      "database": {"kind", "replicas", "poolPerProcess", "maxConnections"}}   what runs around the servers
 """
 
 from __future__ import annotations
