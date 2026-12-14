@@ -1,5 +1,13 @@
 # Keel releases
 
+## v2.5.1
+
+- **PR map in a folder of a larger repository** lists only the merges that changed files in that folder. Before, mapping a subfolder listed every merge of the whole repository.
+
+```bash
+pipx install --force https://github.com/saheersk/keel/releases/download/v2.5.1/keel_code_map-2.5.1-py3-none-any.whl
+```
+
 ## v2.5.0
 
 See what each merge brought in, and what it puts at risk.

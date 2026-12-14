@@ -100,3 +100,8 @@ def test_server_lists_and_maps_a_merge(merged_repo, tmp_path):
         assert (out / "reviews" / pair["key"] / "index.html").exists()
     finally:
         server.shutdown()
+
+
+def test_a_folder_inside_a_repository_lists_only_its_own_merges(merged_repo):
+    assert [m["pr"] for m in merges.recent(merged_repo / "api")] == [5]
+    assert merges.recent(merged_repo / "web") == []
