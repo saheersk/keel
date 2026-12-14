@@ -24,6 +24,17 @@ def render(g):
     ]
     lines += [f"- {safe(f['severity'])} · `{safe(f['rule'])}` at `{safe(f.get('file'))}:{safe(f.get('line'))}`" for f in issues[:15]]
     ch = (g.get("architecture") or {}).get("changes")
+    review = (g.get("architecture") or {}).get("review")
+    if review:
+        lines += ["### Architecture review", f"{len(review['introduced'])} newly visible findings · {len(review['cleared'])} cleared · {len(review['journeys'])} watched flows affected"]
+        for item in review["journeys"][:10]:
+            added = len(set(item["after"]) - set(item["before"]))
+            removed = len(set(item["before"]) - set(item["after"]))
+            checks = ", ".join(safe(t) for t in item["tests"][:3]) or "verify coverage"
+            lines.append(f"- {safe(item['name'])} · {item['state']} · write targets +{added} / -{removed} · {checks}")
+        new = set(review["introduced"])
+        for finding in [f for f in g["architecture"]["findings"] if f["id"] in new][:10]:
+            lines.append(f"- Review {safe(finding['title'])} in `{safe(finding['file'])}`")
     if ch and ch["checks"]:
         c = ch["counts"]
         lines.append(f"### Contract and schema changes ({c['breaking']} breaking · {c['risky']} risky)")

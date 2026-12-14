@@ -36,3 +36,15 @@ def test_cycle_and_opposite_lock_orders():
     lineage.summarize(data)
     assert data["links"][0]["cycle"] and data["eventPaths"][0]["cycle"]
     assert data["transactions"][1]["opposite"] == 1
+
+
+def test_removed_journey_and_new_issue():
+    from keel.decisions import review
+
+    route = dict(id="ep", kind="endpoint", name="GET /orders", path="/orders")
+    old = dict(nodes=[route], edges=[], architecture={"findings": [{"id": "old"}]})
+    current = dict(nodes=[], config={"watch": [{"endpoint": "/orders"}]}, diff={"changed": ["ep"]},
+                   architecture={"findings": [{"id": "new"}], "journeys": [dict(endpoint="/orders", name="List", matches=0)]})
+    result = review(current, old)
+    assert result["journeys"][0]["state"] == "Route missing"
+    assert result["introduced"] == ["new"] and result["cleared"] == ["old"]

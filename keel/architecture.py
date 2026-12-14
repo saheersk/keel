@@ -486,8 +486,13 @@ def attach(g, roots, head, locks, catalog=None, base=None):
     lineage.summarize(g["architecture"])
     g["architecture"]["journeys"] = journeys.summarize(g)
     if base:
-        from . import changes
-        g["architecture"]["changes"] = changes.compare(build(before(g), roots, base), g["architecture"], g, roots, head, base)
+        from . import changes, decisions
+        previous = before(g)
+        # Removed edges belong to the base map.
+        previous["edges"] = [dict(e, change=None) for e in previous["edges"]]
+        previous["architecture"] = build(previous, roots, base)
+        g["architecture"]["changes"] = changes.compare(previous["architecture"], g["architecture"], g, roots, head, base)
+        g["architecture"]["review"] = decisions.review(g, previous)
         changes.risk(g)
 
 
