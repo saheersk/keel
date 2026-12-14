@@ -92,13 +92,23 @@ def summarize_rows(g, rows):
         p95 = sorted(values)[math.ceil(0.95 * len(values)) - 1]
         results.append(dict(id=nid, count=len(values), p95=round(p95, 2), errors=dict(errors[nid]), failed=sum(errors[nid].values())))
     replay = []
+    successful = []
     for trace in traces.values():
-        if any(step["error"] for step in trace):
+        failed = any(step["error"] for step in trace)
+        if failed or len(successful) < 10:
             start = min(step["start"] for step in trace)
-            replay.append([{**step, "start": round((step["start"] - start) / 1e6, 2)} for step in sorted(trace, key=lambda s: s["start"])[:50]])
-    return dict(replay=replay[-20:], routes=sorted(results, key=lambda x: (-x["failed"], -x["p95"])), skipped=skipped)
+            target = replay if failed else successful
+            target.append([{**step, "start": round((step["start"] - start) / 1e6, 2)} for step in sorted(trace, key=lambda s: s["start"])[:50]])
+    return dict(replay=replay[-20:], successful=successful, routes=sorted(results, key=lambda x: (-x["failed"], -x["p95"])), skipped=skipped)
 
 
 def snapshot(g, label):
     units = [n for n in g["nodes"] if n.get("change") != "removed"]
-    return dict(label=label, units=len(units), links=len(g["edges"]), issues=len(g["findings"]), endpoints=sorted(n["name"] for n in units if n["kind"] == "endpoint"))
+    ids = {n["id"] for n in units}
+    links = sum(e["source"] in ids and e["target"] in ids for e in g["edges"])
+    layers = Counter(n.get("layer", -1) for n in units)
+    return dict(
+        label=label, units=len(units), links=links, issues=len(g["findings"]),
+        layers=[layers[i] for i in range(len(g["meta"]["layers"]))],
+        endpoints=sorted(n["name"] for n in units if n["kind"] == "endpoint"),
+    )

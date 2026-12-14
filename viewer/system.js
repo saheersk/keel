@@ -438,7 +438,7 @@
       <small>${x.delayed ? "Background delay · " : ""}${esc(x.chain.slice(1).join(" → ") || target.name)}</small>`).join("");
     const safe = rows.filter(x => !x.hit && !x.delayed);
     const groups = sys.groups.filter(g => affected.some(x => g.ids.includes(x.e.id)));
-    return {target, current, html:menu+`
+    return {target, current, before, after, html:menu+`
       <div class="pair">${options("severity","Outage share",[10,25,50,75,100])}${options("recovery","Assumed recovery",[0,50,75,90,99,100])}</div>
       <label>Recovery capacity · requests per second<select id="spare">
         ${[0,10,50,100,500,1000,5000,10000].map(n => `<option value="${n}" ${(S.spare || 0) === n ? "selected" : ""}>${n || "No additional limit"}</option>`).join("")}
@@ -544,7 +544,7 @@
     const {width, height} = svg.viewBox.baseVal;
     const fit = Math.min(port.clientWidth / width, port.clientHeight / height);
     // readable: show everything when it still reads well at 80% or more, otherwise 100% and scroll
-    const scale = mode === "fit" ? fit : mode === "read" ? (fit >= 0.8 ? Math.min(1.4, fit) : fit >= 0.5 ? fit : 1) : mode;
+    const scale = mode === "fit" ? fit : mode === "read" ? Math.max(1, Math.min(1.4, fit)) : mode==="auto" ? (fit>=.8?Math.min(fit,1.25):1) : mode;
     svg.style.width = width * scale + "px";
     svg.style.height = height * scale + "px";
     $(".sys-scale").textContent = Math.round(scale * 100) + "%";
@@ -655,7 +655,7 @@
     const key = [S.feature, W, H].join("|");
     const keep = previous && key === S.layoutKey;
     const left = keep ? previous.scrollLeft : 0, top = keep ? previous.scrollTop : 0;
-    if (!keep) S.zoom = "read";
+    if (!keep) S.zoom = "auto";
     S.layoutKey = key;
     resizeBoard.disconnect();
     const at = Object.fromEntries(boxes.map((b) => [b.id, b]));
@@ -683,6 +683,11 @@
           <button data-zoom="read">Readable</button><button data-zoom="fit">Fit all</button></div>
         <div class="sys-legend" aria-label="Legend"><span><i class="ln solid"></i>request or query</span><span><i class="ln dashed"></i>outside call or background job</span>
           <span><i class="dt" style="background:${C.ok}"></i>answered</span><span><i class="dt" style="background:${C.bad}"></i>failed</span><span><i class="bar"></i>load on each box</span></div>
+        <div class="loadStatus" aria-live="polite">
+          <strong>${active?S.repaired?"Recovery model":"Outage model":r.worst>=1?"Over capacity":r.worst>=.8?"Near capacity":"Within model capacity"}</strong>
+          <span>${esc(scenario.target?.name||r.bottleneck)} · ${fmt(S.result.failed??S.rps*S.result.fail)} failed/s · ${fmt(S.result.delayed||0)} delayed/s</span>
+          ${scenario.before?`<span>${S.repaired?"Before":"After"} fix · ${fmt((S.repaired?scenario.before:scenario.after).failed)} failed/s</span>`:""}
+        </div>
         <div class="sys-port" tabindex="0" aria-label="System diagram">
         <svg class="sys-svg" viewBox="0 0 ${W} ${H}">
           <defs><pattern id="sysgrid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="${C.grid}" stroke-opacity=".55"/></pattern></defs>
@@ -692,7 +697,7 @@
           ${links.map((l, i) => `<path id="sl${i}" d="${path(l)}" fill="none" stroke="${C.edge}" opacity="${connected(l) ? (links.length > 30 && !focusBox ? 0.35 : 1) : 0.09}" stroke-width="1.4" ${l[2] === "ext" || l[2] === "job" ? 'stroke-dasharray="4 4"' : ""}/>`).join("")}
           <g id="syspk"></g>
           ${boxes.map((b) => { const u = boxLoad(b, r); const col = b.kind === "client" ? C.ok : tone(u);
-            return `<g class="sbox ${S.pick === b.id ? "picked" : ""}" role="button" tabindex="0" aria-label="${esc(b.title)}: show what it does" data-box="${esc(b.id)}" transform="translate(${b.x},${b.y})"><rect width="${b.w}" height="${b.h}" rx="11" fill="${C.card}" stroke="${active === b.id ? color : col}" stroke-width="${active === b.id ? 3 : 1}"/>
+            return `<g class="sbox ${active===b.id?S.repaired?"recovering":"outage":u>=1?"over":""} ${S.pick === b.id ? "picked" : ""}" role="button" tabindex="0" aria-label="${esc(b.title)}: show what it does" data-box="${esc(b.id)}" transform="translate(${b.x},${b.y})"><rect width="${b.w}" height="${b.h}" rx="11" fill="${C.card}" stroke="${active === b.id ? color : col}" stroke-width="${active === b.id ? 3 : 1}"/>
               <title>${esc(b.title)} · ${esc(b.sub)}</title>${serviceIcon(b)}<text x="38" y="23" class="sb-t">${esc(short(b.title,18))}</text><text x="12" y="39" class="sb-s">${active === b.id ? (S.repaired ? "Fix simulated" : "Simulated outage") : esc(short(b.sub,21))}</text>
               ${b.kind === "client" ? "" : `<rect x="12" y="52" width="${b.w - 64}" height="7" rx="2" fill="${C.track}"/><rect x="12" y="52" width="${Math.min(1, u) * (b.w - 64)}" height="7" rx="2" fill="${col}"/>
               <text x="${b.w - 12}" y="59" text-anchor="end" class="sb-v" fill="${col}">${b.kind === "ext" || b.kind === "int" ? fmt(r.load.ext) + "/s" : u >= 2 ? fmt(u) + "× over" : Math.round(u * 100) + "%"}</text>`}</g>`; }).join("")}
@@ -723,6 +728,27 @@
     resizeBoard.observe(port);
     S.paths = links.map((_, i) => $(`#sl${i}`));
     S.lengths=S.paths.map(path=>path.getTotalLength());
+    S.paths.forEach((path,i)=>{
+      const [a,b,kind]=links[i];
+      const title=document.createElementNS("http://www.w3.org/2000/svg","title");
+      const action={req:"sends requests to",job:"queues work for",query:"queries",read:"reads from",ext:"contacts"}[kind]||kind;
+      title.textContent=at[a].title+" "+action+" "+at[b].title;
+      path.append(title);
+    });
+    for(const box of port.querySelectorAll(".sbox")){
+      const highlight=on=>{
+        const id=box.dataset.box,near=new Set([id]);
+        S.paths.forEach((path,i)=>{
+          const [a,b]=links[i],match=a===id||b===id;
+          if(match){near.add(a);near.add(b)}
+          path.classList.toggle("related",on&&match);
+          path.classList.toggle("distant",on&&!match);
+        });
+        for(const node of port.querySelectorAll(".sbox"))node.classList.toggle("distant",on&&!near.has(node.dataset.box));
+      };
+      box.onmouseenter=box.onfocus=()=>highlight(true);
+      box.onmouseleave=box.onblur=()=>highlight(false);
+    }
   }
 
   // moving dots: one stream per link, the rate follows traffic, red share follows the failure rate

@@ -1,5 +1,17 @@
 # Keel releases
 
+## v2.6.0
+
+- Explore, Review and Simulate workspaces with service grouping, flow highlighting, layout controls and architecture comparisons.
+- Monitor groups request errors by service and route, shows successful and failed server traces, and compares architecture layers across releases.
+- Import an existing SARIF report in Monitor → Security to review guidance and jump to matching source. Report data stays in the current tab.
+- Business view estimates the potential value of recovering failed requests using assumptions you enter. Estimates are scenarios, not measured revenue.
+- Added regression checks for the business calculator, SARIF navigation, trace privacy and release snapshots.
+
+```bash
+pipx install --force https://github.com/saheersk/keel/releases/download/v2.6.0/keel_code_map-2.6.0-py3-none-any.whl
+```
+
 ## v2.5.1
 
 - **PR map in a folder of a larger repository** lists only the merges that changed files in that folder. Before, mapping a subfolder listed every merge of the whole repository.

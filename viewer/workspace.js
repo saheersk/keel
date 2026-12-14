@@ -1,6 +1,4 @@
 // A bounded, source-backed view of the immediate neighbours of a request.
-// The search shortcut as people know it: ⌘ K on a Mac, Ctrl K on Windows and Linux (both keys work everywhere).
-const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl';
 (() => {
   const {byId, state, select, startTour, goTab, applyView} = window.keel;
   const g = window.KEEL;
@@ -9,6 +7,7 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
     routes:'M5 5h3a4 4 0 0 1 4 4v6a4 4 0 0 0 4 4h3M12 12l7-7M15 5h4v4M3 3h4v4H3z',
     brief:'M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z',
     impact:'M6 3v12m12-6v1c0 5-12 1-12 7M3 19a3 3 0 1 0 6 0 3 3 0 1 0-6 0M15 6a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
+    evidence:'M3 4h18v14H3zM5 11h4l2-4 3 8 2-4h3M8 21h8',
     work:'M2 12h5l3-8 4 16 3-8h5',
     explore:'M4 4h6l3 3h8v13H4zM4 10h17',
     tests:'M8 3h8M10 3v7L4 20h16l-6-10V3M8 14h8',
@@ -99,7 +98,7 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
     const glyphs=['screen','api','routes','server','data','tests'];
     const node=n=>{
       const f=n.kind==='handler'?3:n.layer??3, c=colors[f], kind=n.kind==='external'?'External':n.kind==='table'?'Table':labels[f];
-      return `<button class="unitCard ${n===route?'primary':''}" data-unit="${esc(n.id)}" style="--t:${c}" title="${esc(n.name)}"><span>${icon(glyphs[f])}</span><div><small>${esc(n===route?n.method:kind)}</small><strong>${esc(n===route?n.path:n.name.split('.').pop())}</strong></div></button>`;
+      return `<button class="unitCard ${n===route?'primary':''}" data-unit="${esc(n.id)}" style="--t:${c}" title="${esc(n.name)}"><span>${icon(glyphs[f])}</span><div><small>${esc(n===route?n.method:kind)}</small><strong>${esc(n===route?n.path:n.name.split('.').pop()).replace(/([a-z])([A-Z])/g,"$1<wbr>$2").replaceAll("/","<wbr>/")}</strong></div></button>`;
     };
     pane.innerHTML=`<div class="flowHeader"><div><small>REQUEST FLOW${callers.length?'':' · NO CALLER MAPPED'}</small><h2 title="${esc(route.name)}"><b>${esc(route.method)}</b> ${esc(route.path)}</h2></div><button id="walkNow">▷ &nbsp; Walk through</button></div>
       <div class="flowBody"><div class="flowSheet"><svg id="wires"></svg>${rows.filter(r=>r.length).map(r=>`<div class="flowRow">${r.map(node).join('')}</div>`).join('')}</div></div>
@@ -115,10 +114,15 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
     canvas.innerHTML=links.map(([a,b,k],i)=>{
       const from=rects.get(a), to=rects.get(b);
       const x=from.left+from.width/2-origin.left,y=from.bottom-origin.top,u=to.left+to.width/2-origin.left,v=to.top-origin.top,m=(y+v)/2;
-      const d=`M${x} ${y} C${x} ${m+8} ${u} ${m-8} ${u} ${v}`;
+      const wrapped=[...rects.values()].some(rect=>rect.top>=from.bottom&&rect.bottom<to.top);
+      const rail=u<x?6:origin.width-6;
+      const d=wrapped
+        ? `M${x} ${y} V${y+16} H${rail} V${v-8} H${u} V${v}`
+        : `M${x} ${y} C${x} ${m+8} ${u} ${m-8} ${u} ${v}`;
       const col=k==='writes'?'#6bcaff':k==='calls'?'#aa98ff':'#60e8c0';
-      const tag=Math.abs(x-u)<1 && v-y>28 ? `<text x="${x+13}" y="${m+4}" fill="#96a6ba" font-size="11" font-family="system-ui">${esc(k==='http'?'HTTP request':k==='handles'?'Handled by':k)}</text>`:'';
-      return `${tag}<path d="${d}" stroke="${col}" stroke-opacity=".59" stroke-width="1.5" fill="none"/><circle cx="${u}" cy="${v}" r="3" fill="${col}"/><circle r="2.7" fill="${col}" class="spark"><animateMotion path="${d}" dur="2.6s" begin="-${i*.31}s" repeatCount="indefinite"/></circle>`;
+      const tag=!wrapped&&Math.abs(x-u)<1 && v-y>28 ? `<text x="${x+13}" y="${m+4}" fill="#96a6ba" font-size="11" font-family="system-ui">${esc(k==='http'?'HTTP request':k==='handles'?'Handled by':k)}</text>`:'';
+      const verb={http:'sends a request to',calls:'calls',handles:'is handled by',reads:'reads from',writes:'writes to',depends:'depends on',renders:'displays',external:'contacts',enqueues:'queues work for'}[k]||k;
+      return `<g data-wire="${i}"><title>${esc(byId.get(a).name+' '+verb+' '+byId.get(b).name)}</title>${tag}<path class="hitWire" d="${d}" stroke="transparent" stroke-width="14" fill="none"/><path d="${d}" stroke="${col}" stroke-opacity=".59" stroke-width="1.5" fill="none"/><circle cx="${u}" cy="${v}" r="3" fill="${col}"/><circle r="2.7" fill="${col}" class="spark"><animateMotion path="${d}" dur="2.6s" begin="-${i*.31}s" repeatCount="indefinite"/></circle></g>`;
     }).join('');
   }
   new ResizeObserver(()=>wire(pane.links||[])).observe(pane);
@@ -158,7 +162,7 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
   rail.addEventListener('click',e=>{
     const key=e.target.closest('button')?.dataset.tab;
     if(!key)return;
-    if(key==='routes' && state.sel)select(null);
+    if(state.sel && (key==='routes'||state.view==='map'))select(null);
     document.body.classList.remove('fold');
     if(key==='routes')applyView('map');
   });
@@ -174,9 +178,12 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
   if(g.meta.mappingOnly){
     $('#gauges').innerHTML='<span class="mappingOnly">Mapping only · issue checks off</span>';
   }
-  if(route&&!location.hash&&!location.search&&!g.diff&&!g.config?.ui?.defaultTab&&state.view==='map')goTab('routes');
+  if(route&&!location.hash&&!location.search&&!g.diff&&!g.config?.ui?.defaultTab&&state.view==='map')goTab('brief');
   decorate();draw();
 })();
+
+const keelAppleKeys = /^(Mac|iPhone|iPad|iPod)/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+const keelSearchKey = keelAppleKeys ? '⌘ K' : 'Ctrl + K';
 
 // Workspace controls are shared by all renderers. Preferences contain no project data.
 (() => {
@@ -196,9 +203,11 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
   };
   const icon=k=>`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${symbols[k]}"/></svg>`;
   const bar=document.createElement('div');bar.id='tools';
+  const MOD_KEY=keelAppleKeys?'⌘':'Ctrl';
   const labels={search:`Search everything (${MOD_KEY} K)`,share:'Copy a link to this view',focus:'Focus on the current view',theme:'Light theme',motion:'Reduce motion',present:'Present full screen',help:'Keyboard shortcuts (?)'};
   bar.innerHTML=Object.keys(labels).map(k=>`<button data-tool="${k}" title="${labels[k]}" aria-label="${labels[k]}">${icon(k)}${k==='search'?`<kbd>${MOD_KEY} K</kbd>`:''}</button>`).join('');
   $('#top').append(bar);
+  bar.querySelector('[data-tool=search]').setAttribute('aria-keyshortcuts',keelAppleKeys?'Meta+K':'Control+K');
   const flag=(k,on)=>{body.classList.toggle(k,on);bar.querySelector('[data-tool='+k+']').setAttribute('aria-pressed',on)};
   const theme=on=>{
     flag('theme',on);window.keelAtlas?.draw();root.style.colorScheme=on?'light':'dark';
@@ -298,7 +307,7 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
     }
     if(e.key==='Escape'&&body.classList.contains('present')){flag('present',false);e.stopImmediatePropagation();return}
     if(state.tour)return;
-    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();e.stopImmediatePropagation();actions.search();return}
+    if(!e.altKey&&!e.shiftKey&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();e.stopImmediatePropagation();actions.search();return}
     if(e.key==='Escape'&&body.classList.contains('focus')){focus(false);e.stopImmediatePropagation();return}
     if(e.target.closest('input,select,textarea,[contenteditable]'))return;
     if(e.key==='Enter'&&e.target.matches('[role=button]:not(button)')){e.preventDefault();e.target.click()}
@@ -338,7 +347,11 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
     if(pref(side)&&innerWidth>800)resize(+pref(side));
     grip.onpointerdown=e=>grip.setPointerCapture(e.pointerId);
     grip.onpointerup=()=>window.keel.fit();
-    grip.onpointermove=e=>{if(grip.hasPointerCapture(e.pointerId))resize(side==='left'?e.clientX-$('#tabs').offsetWidth:innerWidth-e.clientX)};
+    grip.onpointermove=e=>{
+      const reversed=body.classList.contains('reversePanels')&&innerWidth>1100;
+      const onLeft=side==='left'?!(reversed&&state.view==='3d'):reversed;
+      if(grip.hasPointerCapture(e.pointerId))resize(onLeft?e.clientX-$('#tabs').offsetWidth:innerWidth-e.clientX);
+    };
     grip.ondblclick=()=>resize(side==='left'?330:440);
     grip.onkeydown=e=>{if(e.key.startsWith('Arrow'))resize($('#'+side).offsetWidth+((e.key==='ArrowRight')===(side==='left')?20:-20))};
   }
@@ -367,7 +380,7 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
   tip.hidden=true;
   document.body.append(tip);
   const tools={
-    search:[`Search · ${MOD_KEY} K`,'Find an API, function, issue or person.'],
+    search:['Search · '+keelSearchKey,'Find an API, function, issue or person.'],
     theme:['Light theme','Switch the workspace to light colours.','Dark theme','Switch the workspace to dark colours.'],
     focus:['Focus mode','Hide panels and centre the current view.','Exit focus · Esc','Bring the workspace panels back.'],
     motion:['Reduce motion','Stop automatic rotation and moving dots. Simulation results stay the same.','Restore motion','Allow moving dots and camera transitions again.'],
@@ -397,14 +410,8 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
       label.textContent=title;
       tip.replaceChildren(label,tool?.[offset+1]||'');
       tip.hidden=false;
-      if(button.closest('#tabs')){
-        // beside the rail, so the tip never covers the next section's label
-        tip.style.left=(rect.right+8)+'px';
-        tip.style.top=Math.max(8,Math.min(innerHeight-tip.offsetHeight-8,rect.top+(rect.height-tip.offsetHeight)/2))+'px';
-      }else{
-        tip.style.left=Math.max(8,Math.min(innerWidth-tip.offsetWidth-8,rect.left+(rect.width-tip.offsetWidth)/2))+'px';
-        tip.style.top=(rect.bottom+tip.offsetHeight+12<innerHeight?rect.bottom+8:rect.top-tip.offsetHeight-8)+'px';
-      }
+      tip.style.left=Math.max(8,Math.min(innerWidth-tip.offsetWidth-8,rect.left+(rect.width-tip.offsetWidth)/2))+'px';
+      tip.style.top=(rect.bottom+tip.offsetHeight+12<innerHeight?rect.bottom+8:rect.top-tip.offsetHeight-8)+'px';
       button.setAttribute('aria-describedby',tip.id);
     },180);
   }
@@ -466,6 +473,7 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
     open('Workspace');
     const id=active();
     const actions=el('div',null,'quickActions');
+    actions.append(btn('Layout & shortcuts',()=>window.keelLayout(modal,open)),btn('Business view',()=>{modal.close();$('#business').click()}));
     actions.append(btn('Compare features',()=>compare(id)),btn('Quick guide',()=>{modal.close();guide()}));
     if(id)actions.append(btn('Save this view',()=>save(id),'accent'));
     modal.append(actions,el('h3','Saved views'));
@@ -486,10 +494,10 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
     if(!choices.length)choices.push(...[...byId.values()].filter(n=>n.k!=='test').slice(0,150));
     if(id&&!choices.some(n=>n.id===id))choices.unshift(byId.get(id));
     const first=byId.get(id)||choices[0];
-    for(const [index,unit] of [first,choices.find(n=>n!==first)].entries()){
+    for(const unit of [first,choices.find(n=>n!==first)]){
       if(!unit){grid.append(el('p','No other feature available.'));continue}
       const column=el('section'),pick=el('select'),details=el('div');
-      pick.setAttribute('aria-label','Feature '+(index+1));
+      pick.setAttribute('aria-label','Feature '+(grid.children.length+1));
       for(const n of choices)pick.add(new Option(n.name,n.id,false,n===unit));
       pick.onchange=()=>{
         const root=byId.get(pick.value), ids=flowOf(root.id).down;
@@ -538,6 +546,11 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
   });
   document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target))menu.hidden=true});
   document.addEventListener('keydown',e=>{
+    if(!menu.hidden&&["ArrowUp","ArrowDown"].includes(e.key)){
+      e.preventDefault();
+      const items=[...menu.querySelectorAll("button")];
+      items[(items.indexOf(document.activeElement)+(e.key==="ArrowDown"?1:-1)+items.length)%items.length].focus();
+    }
     if(modal.open||!menu.hidden){
       e.stopImmediatePropagation();
       if(e.key==='Escape')menu.hidden=true;
@@ -604,4 +617,257 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
   function closeCoach(){clearInterval(coachTimer);coach?.remove();coach=null;localStorage.setItem('keel.introSeen','1')}
   window.keelGuide=guide;
   if(!localStorage.getItem('keel.introSeen')&&!location.hash&&!data.diff&&data.nodes.some(n=>n.kind==='endpoint'))setTimeout(guide,900);
+})();
+
+// Navigation, layout history and presentation tools. Nothing leaves the browser.
+(() => {
+  const {state,byId,goTab,applyView,fit,select}=window.keel;
+  const G=window.KEEL,body=document.body,root=document.documentElement;
+  const $=s=>document.querySelector(s);
+  const make=(tag,text,cls)=>{
+    const n=document.createElement(tag);
+    if(text!=null)n.textContent=text;
+    if(cls)n.className=cls;
+    return n;
+  };
+  const action=(label,fn)=>{const b=make('button',label);b.onclick=fn;return b};
+  const spaces=make('nav',null,'spaces');
+  spaces.setAttribute('aria-label','Workspaces');
+  const reviewTabs=['issues','impact','work','tests','compare','evidence'];
+  const jump=(tab)=>{
+    if(body.classList.contains('focus'))$('[data-tool=focus]').click();
+    if(state.sel)select(null);
+    if(state.view==='system'||tab==='brief'||tab==='routes')applyView('map');
+    goTab(tab);
+    body.classList.remove('fold');
+    if(tab==='brief')window.keelAtlas.home();
+  };
+  for(const [name,tab] of [['Explore','brief'],['Review',G.diff?'impact':'issues']]){
+    const button=action(name,()=>jump(tab));
+    button.dataset.space=name;
+    spaces.append(button);
+  }
+  $('#views').before(spaces);
+  // Keep the original renderer switch for shortcuts and the command palette.
+  const simulation=action('Simulate',()=>applyView('system'));
+  simulation.dataset.space='Simulate';simulation.dataset.view='system';
+  spaces.append(simulation);
+  const business=action('Business view',()=>summary());
+  business.id='business';
+  $('#tools').prepend(business);
+  const sync=()=>{
+    const key=state.view==='system'?'Simulate':reviewTabs.includes(state.tab)?'Review':'Explore';
+    for(const button of spaces.children)button.setAttribute('aria-pressed',String(button.dataset.space===key));
+  };
+  const observer=new MutationObserver(sync);
+  for(const id of ['#tabs','#views'])observer.observe($(id),{childList:true});
+  sync();
+
+  const panel=make('dialog',null,'spaceDialog reportSheet');
+  panel.setAttribute('aria-labelledby','reportHeading');
+  body.append(panel);
+  function show(title){
+    const header=make('header'),h=make('h2',title);h.id='reportHeading';
+    header.append(h,action('Close',()=>panel.close()));
+    panel.replaceChildren(header);panel.showModal();
+  }
+  function businessImpact(){
+    const routes=(G.runtime?.routes||[]).filter(r=>byId.has(r.id)&&r.count>0).sort((a,b)=>b.failed-a.failed);
+    const inspect=action('Open Monitor',()=>{panel.close();jump('evidence')});
+    if(!routes.length){
+      inspect.append(make('small','No measured traffic yet. Connect a trace export or live feed to review reliability and model the value of a fix.'));
+      panel.append(inspect);
+      return;
+    }
+    const total=routes.reduce((n,r)=>n+r.count,0),errors=routes.reduce((n,r)=>n+r.failed,0);
+    const box=make('section',null,'impactBox');
+    const picker=make('select');
+    picker.setAttribute('aria-label','Request path');
+    for(const r of routes)picker.add(new Option(byId.get(r.id).name,r.id));
+    const metric=make('p'),result=make('output'),fields=make('div');
+    result.setAttribute('aria-live','polite');
+    function field(label,max){
+      const wrap=make('label',label),input=make('input');
+      input.type='number';input.min=0;input.step='any';input.placeholder='Enter value';
+      if(max)input.max=max;
+      wrap.append(input);fields.append(wrap);return input;
+    }
+    const recovery=field('Recoverable outcomes (%)',100),price=field('Value per outcome (USD)');
+    function compute(){
+      const r=routes[picker.selectedIndex];
+      metric.textContent=r.failed+' errors across '+r.count+' requests · '+(100*r.failed/r.count).toFixed(2)+'% error rate · '+r.p95+' ms p95';
+      const amount=r.failed*recovery.valueAsNumber*price.valueAsNumber/100;
+      result.textContent=Number.isFinite(amount)&&recovery.validity.valid&&price.validity.valid?
+        amount.toLocaleString('en-US',{style:'currency',currency:'USD'})+' potential value in this sample':
+        'Enter a percentage from 0 to 100 and a nonnegative value.';
+    }
+    picker.onchange=()=>{price.value=recovery.value='';compute()};
+    price.oninput=recovery.oninput=compute;
+    compute();
+    const drill=action('Review this path',()=>{
+      panel.close();jump('evidence');select(picker.value,{dtab:'load',fly:true});
+    });
+    box.append(make('strong',G.meta.example?'Sample traffic · illustrative only':G.runtime.live?'Live snapshot at opening':'Recorded sample'),
+      make('p',errors+' errors in '+total+' mapped calls, including client errors. Counts can include retries and multiple calls per customer.'),
+      picker,metric,make('h3','What could a fix be worth?'),
+      make('small','Estimate what share of failed calls could become distinct successful outcomes after a fix. Account for retries and abandoned requests.'),
+      fields,result,make('small','Scenario only · errors × recoverable share × value. Actual revenue impact is unknown.'),drill);
+    panel.append(box,inspect);
+  }
+
+  function summary(){
+    show('Business view');
+    const issues=(G.findings||[]).filter(f=>f.scope!=='dev');
+    const apis=[...byId.values()].filter(n=>n.kind==='endpoint'&&n.change!=='removed');
+    const high=issues.filter(f=>f.severity==='high');
+    const untested=apis.filter(n=>n.tests===0);
+    panel.append(make('p',G.meta.name+' · Based on source and linked tests. Customer impact has not been measured.'));
+    businessImpact();
+    for(const [label,text,target] of [
+      ['Customer journeys',apis.length+' request paths mapped across '+[...byId.values()].filter(n=>n.kind==='page'&&n.change!=='removed').length+' screens.',apis.length?'routes':'explore'],
+      ['What needs attention',high.length+' high-priority findings among '+issues.length+' reported product issues. Review these before the next release.','issues'],
+      ['Where regressions may go unnoticed',G.coverage?untested.length+' request paths have no linked automated test. Start with those that change stored data.':'Test information unavailable.','tests'],
+      ['What changed',G.diff?G.diff.changed.length+' units changed. Another '+G.diff.impacted.length+' may be affected.':'Select a saved comparison to check a proposed change.','impact']
+    ]){
+      const row=action(label,()=>{panel.close();jump(target)});
+      row.append(make('small',text));panel.append(row);
+    }
+    const next=high[0]||issues.find(f=>f.severity==='medium');
+    if(next)panel.append(make('h3','Suggested discussion'),make('p',next.plain||next.title));
+    panel.append(action('Return to engineering view',()=>panel.close()));
+  }
+
+  const readLayout=()=>({
+    left:root.style.getPropertyValue('--left-w'),right:root.style.getPropertyValue('--right-w'),
+    folded:body.classList.contains('fold'),reverse:body.classList.contains('reversePanels'),
+    theme:body.classList.contains('theme'),motion:body.classList.contains('motion'),
+    contrast:body.classList.contains('safeColors'),view:state.view,tab:state.tab
+  });
+  const layoutKey='keel.layout.'+G.meta.name;
+  const past=[],future=[];
+  let before;
+  function remember(){
+    const now=readLayout();
+    if(before&&JSON.stringify(before)!==JSON.stringify(now)){
+      past.push(before);if(past.length>40)past.shift();future.length=0;
+    }
+    before=null;
+  }
+  function restore(layout){
+    if(!layout)return;
+    for(const side of ['left','right']){
+      const value=layout[side];
+      if(!value||/^\d+px$/.test(value)){
+        root.style.setProperty('--'+side+'-w',value||'');
+        if(value)localStorage.setItem('keel.ui.'+side,parseInt(value));
+        else localStorage.removeItem('keel.ui.'+side);
+      }
+    }
+    for(const k of ['theme','motion'])if(body.classList.contains(k)!==layout[k])$('[data-tool='+k+']').click();
+    body.classList.toggle('reversePanels',layout.reverse);
+    body.classList.toggle('safeColors',layout.contrast);
+    body.classList.toggle('fold',layout.folded);
+    localStorage.setItem('keel.ui.fold',+layout.folded);
+    if(state.tab!==layout.tab&&[...$('#tabs').children].some(b=>b.dataset.tab===layout.tab))goTab(layout.tab);
+    if(state.view!==layout.view)applyView(layout.view);
+    requestAnimationFrame(fit);
+  }
+  function travel(redo){
+    const source=redo?future:past;
+    if(!source.length)return;
+    (redo?past:future).push(readLayout());restore(source.pop());
+  }
+  document.addEventListener('pointerdown',e=>{
+    if(e.target.closest('.splitter'))before=readLayout();
+  },true);
+  window.addEventListener('pointerup',remember);
+  document.addEventListener('click',e=>{
+    if(e.target.closest('#views button,#tabs button,.spaces button,#navToggle,[data-tool=theme],[data-tool=motion]')){
+      before=readLayout();setTimeout(remember,0);
+    }
+  },true);
+  const preference=JSON.parse(localStorage.getItem(layoutKey)||'null');
+  if(preference){
+    body.classList.toggle('reversePanels',preference.reverse);
+    body.classList.toggle('safeColors',preference.contrast);
+  }
+  window.keelLayout=(modal,open)=>{
+    open('Layout & shortcuts');
+    const controls=make('div',null,'quickActions');
+    const change=(key)=>{before=readLayout();body.classList.toggle(key);remember();requestAnimationFrame(fit);window.keelLayout(modal,open)};
+    controls.append(action('Swap panels',()=>change('reversePanels')),
+      action('High contrast '+(body.classList.contains('safeColors')?'✓':''),()=>change('safeColors')),
+      action('Undo',()=>travel(false)),action('Redo',()=>travel(true)),
+      action('Save layout',()=>{localStorage.setItem(layoutKey,JSON.stringify(readLayout()));modal.close()}),
+      action('Restore saved',()=>{const v=localStorage.getItem(layoutKey);if(v){before=readLayout();restore(JSON.parse(v));remember();modal.close()}}));
+    controls.lastChild.disabled=!localStorage.getItem(layoutKey);
+    modal.append(controls,make('p','Resize the panel edges or swap the inspector and navigation. Save a layout for this project in this browser.'));
+    const mod=keelAppleKeys?'⌘':'Ctrl';
+    for(const [keys,what] of [[keelSearchKey,'Search everything'],['1 / 2 / 3','Map, 3D, simulation'],['Alt + 1 / 2 / 3','Explore, review, simulate'],['F','Focus'],['+ / − / 0','Zoom or fit the map'],['← / →','Move through canvas items or walkthrough steps'],['Enter','Open a highlighted item'],[mod+' + Z / Shift + Z','Undo or redo workspace changes'],['Esc','Go back or close']]){
+      const line=make('div',null,'keyLine');line.append(make('span',what),make('kbd',keys));modal.append(line);
+    }
+  };
+  document.addEventListener('keydown',e=>{
+    if(panel.open){e.stopImmediatePropagation();return}
+    if(state.tour||$('dialog[open]')||e.target.closest('input,textarea,select,[contenteditable]'))return;
+    if(e.altKey&&/^Digit[123]$/.test(e.code)){e.preventDefault();spaces.children[Number(e.code.at(-1))-1].click();return}
+    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();travel(e.shiftKey)}
+  },true);
+
+  // A fixed layout makes the two snapshots comparable, including removed units.
+  function architecture(){
+    const d=G.diff;if(!d)return;
+    show('Architecture comparison');
+    const panes=make('div',null,'wipe');
+    const slider=make('input');slider.type='range';slider.value=50;
+    slider.setAttribute('aria-label','Reveal base or head architecture');
+    const summary=make('p');
+    const layers=G.meta.layers;
+    const maxUnits=Math.max(1,...layers.map((_,i)=>dataLayerCount(i)));
+    function dataLayerCount(i){return G.nodes.filter(n=>n.layer===i).length}
+    const sides=['added','removed'].map(exclude=>{
+      const groups=layers.map(()=>({units:0,links:0,targets:new Set()}));
+      const ids=new Map();
+      for(const n of byId.values())if(n.change!==exclude){ids.set(n.id,n.layer);groups[n.layer].units++}
+      for(const edge of G.edges){
+        if(edge.change===exclude||!ids.has(edge.source)||!ids.has(edge.target))continue;
+        const group=groups[ids.get(edge.source)];group.links++;group.targets.add(ids.get(edge.target));
+      }
+      const side=make('section');
+      for(const [index,g] of groups.entries()){
+        const row=make('div'),bar=make('i');
+        bar.style.width=(100*g.units/maxUnits)+'%';
+        row.append(make('b',layers[index].name),make('span',g.units+' units · '+g.links+' links'),bar);
+        row.title='Connects to '+([...g.targets].map(t=>layers[t].name).join(', ')||'no mapped layers');
+        side.append(row);
+      }
+      panes.append(side);
+      return ids.size;
+    });
+    const labels=make('div',null,'keyLine');
+    labels.append(make('b',d.base+' · '+sides[0]),make('b',(d.head||'Working tree')+' · '+sides[1]));
+    slider.oninput=()=>{
+      panes.style.setProperty('--split',slider.value+'%');
+      slider.setAttribute('aria-valuetext',slider.value+'% base');
+    };
+    slider.oninput();
+    summary.textContent='Slide left for the new architecture or right for the base. Counts use mapped units and outgoing connections. Modified units keep their current layer.';
+    panel.append(labels,panes,slider,summary);
+  }
+  $('#list').addEventListener('click',e=>{if(e.target.closest('[data-swipe]'))architecture()});
+
+  // Show the immediate dependency neighbourhood in the flow diagram.
+  function highlight(node){
+    const pane=$('#journey'),id=node?.dataset.unit;
+    const linked=new Set([id]);
+    for(const group of pane.querySelectorAll('[data-wire]')){
+      const [from,to]=pane.links[group.dataset.wire];
+      const match=from===id||to===id;
+      if(match){linked.add(from);linked.add(to)}
+      group.classList.toggle('unrelated',!!id&&!match);
+    }
+    for(const card of pane.querySelectorAll('[data-unit]'))card.classList.toggle('unrelated',!!id&&!linked.has(card.dataset.unit));
+  }
+  for(const type of ['pointerover','focusin'])$('#journey').addEventListener(type,e=>highlight(e.target.closest('[data-unit]')));
+  for(const type of ['pointerleave','focusout'])$('#journey').addEventListener(type,()=>highlight(null));
 })();
