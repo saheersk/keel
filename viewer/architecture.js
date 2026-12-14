@@ -78,7 +78,7 @@
   project.append(make('small','Community'));
   const close=control('Close','close',()=>dlg.close(),true);
   tools.append(control('Toggle light and dark theme','theme',()=>document.querySelector('[data-tool=theme]')?.click(),true),close);
-  for(const [label,glyph] of [['Architecture','map'],['Business','Business'],['Portfolio','Portfolio']]){
+  for(const [label,glyph] of [['Architecture','map'],['Business','Business'],['Portfolio','Portfolio'],['Insights','info']]){
     const b=control(label,glyph,()=>mode(label));b.dataset.mode=label;
     pages.append(b);
   }
@@ -379,7 +379,7 @@
             summary.title='Show evidence and source location';
             proof.append(summary);
             for(const item of batch){
-              proof.append(make('small',[item.kind,item.detail,item.evidence,file(item)].filter(Boolean).join(' · ')));
+              proof.append(make('small',[item.kind,item.detail,item.evidence,item.confidence ? "Evidence score "+item.confidence+"/100" : "",file(item)].filter(Boolean).join(' · ')));
             }
             wrap.append(card,proof);lane.append(wrap);
           }
@@ -522,6 +522,7 @@
 
   // Update only live cells, keeping the open proof, focus and scroll position.
   window.addEventListener('keel:activity',()=>{
+    if(dlg.open&&page==='Insights')report.refreshActivity?.();
     if(!dlg.open||page!=='Business')return;
     const routes=g.runtime?.routes||[];
     const card=report.querySelector('.archStats button:last-child');
@@ -709,7 +710,8 @@
     page=label;
     for(const b of pages.children)b.setAttribute('aria-pressed',String(b.dataset.mode===label));
     nav.hidden=body.hidden=label!=='Architecture';report.hidden=!body.hidden;
-    if(body.hidden)dashboard();
+    if(label==='Insights')window.keelInsights(report,go,openUnit);
+    else if(body.hidden)dashboard();
     else if(!tab)show('Organization');
   }
   dlg.addEventListener('keydown',e=>{
@@ -722,7 +724,7 @@
     trail.length=0;search.value='';
     const key=location.hash.slice(1),n=byId.get(target);
     dlg.showModal();
-    mode(n?'Architecture':['Business','Portfolio'].includes(key)?key:'Architecture');
+    mode(n?'Architecture':['Business','Portfolio','Insights'].includes(key)?key:'Architecture');
     if(n)show(category(n),n,false);
     else show(Object.hasOwn(groups,key)?key:'Organization',undefined,false);
     if(body.hidden)report.scrollTop=0;

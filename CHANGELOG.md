@@ -1,5 +1,22 @@
 # Keel releases
 
+## v2.15.0
+
+- Executive reliability targets, configurable exposure estimates, shared dependencies and exportable briefs.
+
+### v2.14 milestone
+
+- Operations groups request failures, replays traces and compares database timings and traffic with load tests.
+
+### v2.13 milestone
+
+- Review compares watched actions, suggests reruns and provides local agent prompts.
+
+### v2.12 milestone
+
+- Topology adds evidence scores, transaction order, wait cycles, messaging paths, local Helm rendering and workload comparisons.
+- Added a Compose regression benchmark covering 20 pinned repositories.
+
 ## v2.11.0
 
 Keel v2.11.0 adds trace evidence to Business journeys and improves architecture mapping.

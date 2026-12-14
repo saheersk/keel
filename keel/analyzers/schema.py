@@ -126,7 +126,20 @@ def query(out, stmt):
 def sql(out, text):
     # pg_dump uses psql meta commands. They are never run.
     text = "\n".join("" if row.startswith("\\") or row.startswith("SET ") else row for row in text.splitlines())
+    transaction = None
     for stmt in sqlglot.parse(text, read="postgres"):
+        if isinstance(stmt, exp.Transaction):
+            transaction = dict(file=out.file, repo=out.repo, outcome="Open", steps=[])
+            out.transactions.append(transaction)
+        elif isinstance(stmt, (exp.Commit, exp.Rollback)) and transaction:
+            transaction["outcome"] = type(stmt).__name__
+            transaction = None
+        elif transaction and stmt:
+            action = type(stmt).__name__
+            if isinstance(stmt, exp.Select) and stmt.args.get("locks"):
+                action = "Lock"
+            for target in stmt.find_all(exp.Table):
+                transaction["steps"].append(dict(action=action, table=table(target), line=line(target)))
         kind = str(stmt.args.get("kind")).upper() if stmt else ""
         if isinstance(stmt, (exp.Create, exp.Alter)) and kind == "TABLE":
             ddl(out, stmt)
