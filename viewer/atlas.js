@@ -5,14 +5,25 @@
   if (!G) return;
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const FLOORS = ["Screens", "App logic", "API", "Server logic", "Data & outside", "Tests"];
-  const FC = ["#a9ead0", "#7fc8ae", "#c6f59a", "#5fc795", "#e1e8a8", "#c6ff8a"];
-  const SEV = ["", "#9fb8ad", "#ff8a1f", "#ff4545"];
+  const FLOORS = G.meta.layers.map(l=>l.name||l);
+  // colours come from the design tokens in workspace.css, re-read when the theme changes
+  const tok = (n) => getComputedStyle(document.body).getPropertyValue(n).trim();
+  const T = {};
+  const FC = [], SEV = [];
+  function readTokens() {
+    for (const [k, v] of Object.entries({ text: "--text", text2: "--text-2", text3: "--text-3", card: "--card", s3: "--surface-3",
+      border: "--border", strong: "--border-strong", accent: "--accent", soft: "--accent-soft", warn: "--warn", bad: "--bad", bg: "--bg" })) T[k] = tok(v);
+    FC.splice(0, 6, ...[1, 2, 3, 4, 5, 6].map((i) => tok("--f" + i)));
+    SEV.splice(0, 4, "", tok("--sev-low"), tok("--sev-medium"), tok("--sev-high"));
+    T.light = document.body.classList.contains("theme");
+  }
+  readTokens();
+  new MutationObserver(() => { if (document.body.classList.contains("theme") !== T.light) { readTokens(); draw(); } }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   const SEVR = { low: 1, medium: 2, high: 3 };
   const EC = { http: "#7dffa8", calls: "#8fb8a8", renders: "#a9ead0", handles: "#7dffa8", depends: "#5c7a6e", reads: "#e1e8a8",
     writes: "#ff8a1f", enqueues: "#ffc23d", runs: "#ffc23d", external: "#e8f0ea", tests: "#c6ff8a" };
-  const TAG = { page: "SCREEN", component: "PART", hook: "APP", endpoint: "API", missing_endpoint: "MISSING", handler: "HANDLER", service: "SERVICE",
-    function: "FN", method: "FN", class: "CLASS", table: "TABLE", external: "OUTSIDE", job: "JOB", test: "TEST", queue: "QUEUE" };
+  const TAG = { page: "SCREEN", component: "Component", hook: "Hook", endpoint: "API", missing_endpoint: "MISSING", handler: "HANDLER", service: "SERVICE",
+    function: "Function", method: "Method", class: "CLASS", table: "TABLE", external: "OUTSIDE", job: "JOB", test: "TEST", queue: "QUEUE" };
   const MAX_ITEMS = 80;             // boxes drawn at one level; bigger folders are split into named ranges
   const FLOW_DOWN = 160, FLOW_UP = 60;
 
@@ -170,7 +181,10 @@
   const cache = new Map();
   function level(view) {
     const key = view.flow ? "f:" + view.flow : view.lens + ":" + view.g.gid + ":" + S.tests;
-    if (cache.has(key)) return cache.get(key);
+    if (cache.has(key)){
+      const level=cache.get(key);
+      return Object.assign(level,place(level.items,level.ghosts,view));
+    }
     let items, index = new Map();
     if (view.flow) {
       const set = flowOf(view.flow);
@@ -226,18 +240,37 @@
   }
 
   // ------------------------------------------------------------ layout: boxes in floor rows, screens on top, data at the bottom
-  const LABEL_W = 150, GAP = 16, ROW_GAP = 46, W = 1500;  // W: where a row wraps
+  let LABEL_W = 150;  // the floor names' column; narrow on a phone
+  const GAP = 16, ROW_GAP = 46, W = 1500;  // W: where a row wraps
   function place(items, ghosts, view) {
+    LABEL_W = cv && vw() < 520 ? 24 : 150;
     for (const it of items) {
       if (it.g) {
         const c = it.g.count;
-        it.w = Math.round(170 + Math.min(110, Math.sqrt(c) * 5)); it.h = 88;
+        it.w = Math.max(220,Math.min(380,Math.ceil(it.g.name.length*8.6+96)),Math.round(214+Math.min(120,Math.sqrt(c)*5))); it.h = 88;
         it.floor = it.g.floor;
-      } else { it.w = 230; it.h = 54; it.floor = floorOf(it.u); }
+      } else { it.w = Math.min(420,Math.max(230,(it.u.kind==="endpoint"?(it.u.path||"").length:it.u.name.length)*8+80)); it.h = 66; it.floor = floorOf(it.u); }
     }
     const area = items.reduce((a, it) => a + (it.w + GAP) * (it.h + GAP), 0);
     const aspect = cv ? Math.max(1, vw() / Math.max(1, vh())) : 1.5;
-    const wrapAt = LABEL_W + Math.max(520, Math.min(W, Math.sqrt(area * aspect) * 1.1));
+    // Try candidate row widths and maximise the fitted text scale.
+    let wrapAt=LABEL_W+520, best=-1;
+    const rowsByLayer=Array.from({length:6},(_,f)=>items.filter(it=>it.floor===f));
+    for(let width=360;width<=Math.max(W,Math.sqrt(area*aspect)*1.5);width+=40){
+      let height=40, used=0;
+      for(const row of rowsByLayer){
+        if(!row.length)continue;
+        let x=0,h=0;
+        for(const it of row){
+          if(x&&x+it.w>width){height+=h+GAP;x=h=0}
+          used=Math.max(used,x+it.w);
+          x+=it.w+GAP;h=Math.max(h,it.h);
+        }
+        height+=h+ROW_GAP;
+      }
+      const score=Math.min(vw()/(used+LABEL_W+(ghosts.length?320:16)),vh()/Math.max(height,ghosts.length*68+40));
+      if(score>best){best=score;wrapAt=LABEL_W+width}
+    }
     const rows = [];
     let y = 0, maxX = LABEL_W + 200;
     for (let f = 0; f < 6; f++) {
@@ -255,6 +288,16 @@
       maxX = Math.max(maxX, ...row.map((it) => it.x + it.w));
       y += ROW_GAP;
     }
+    // Centre shorter rows so their connections stay near the main column.
+    const lines=new Map();
+    for(const it of items){
+      if(!lines.has(it.y))lines.set(it.y,[]);
+      lines.get(it.y).push(it);
+    }
+    for(const line of lines.values()){
+      const dx=(maxX-Math.max(...line.map(it=>it.x+it.w)))/2;
+      for(const item of line)item.x+=dx;
+    }
     const right = maxX + 16;
     for (const r of rows) r.right = right;
     let gy = 0;
@@ -271,17 +314,44 @@
   const vw = () => cv.clientWidth, vh = () => cv.clientHeight;
   const toScreen = (x, y) => [(x - S.cam.x) * S.cam.k + vw() / 2, (y - S.cam.y) * S.cam.k + vh() / 2];
   const toWorld = (sx, sy) => [(sx - vw() / 2) / S.cam.k + S.cam.x, (sy - vh() / 2) / S.cam.k + S.cam.y];
-  const fitCam = (b, pad = 1.08) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2, k: Math.min(vw() / (b.w * pad), vh() / (b.h * pad), 2.2) });
+  const fitCam = (b, pad = 1.08) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2, k: Math.max(.001,Math.min(vw() / (b.w * pad), vh() / (b.h * pad), 1.55)) });
   const draw = () => { S.dirty = true; };
 
-  function open(view, { from } = {}) {
+  let future=[];
+  function open(view, { from, traversing=false } = {}) {
+    if(!traversing)future=[];
     S.view = view; S.L = level(view);
     syncHistory();
     const fit = fitCam(S.L.box);
-    if (from) { S.cam = { ...from }; animate(fit, 320); } else S.cam = fit;
-    S.alpha = 0; S.fade = performance.now();
+    if(from && from.k>.01){S.cam={...from};animate(fit,310)}
+    else {S.cam={...fit,k:fit.k*.94};animate(fit,215)}
+    S.alpha = document.body.classList.contains("motion")?1:0; S.fade = performance.now();
     S.hover = null;
-    syncScope(); renderBar(); draw();
+    syncScope(); renderBar(); draw(); a11yList();
+  }
+  // The canvas has no elements, so the same boxes are listed as buttons: Tab or the arrow keys move
+  // between them (the box lights up on the map), Enter opens it, Escape goes back up a level.
+  function a11yList() {
+    const list = $("#atlas-list"); if (!list || !S.L) return;
+    const say = (it) => it.g && it.out !== undefined ? `${it.g.name}: outside this part, ${it.out} links out, ${it.in} in`
+      : it.g ? `${it.g.name}: ${it.g.count} units${it.g.eps ? `, ${it.g.eps} API endpoints, ${it.g.untested} untested` : ""}${it.g.issues ? `, ${it.g.issues} issues` : ""}. Enter to go inside`
+      : `${TAG[it.u.kind] || it.u.kind} ${it.u.name}${issuesOf.get(it.u.id) ? `, ${issuesOf.get(it.u.id)} issues` : ""}. Enter for details`;
+    const all = [...S.L.items, ...S.L.ghosts], had = list.contains(document.activeElement);
+    list.replaceChildren(...all.map((it, i) => {
+      const b = document.createElement("button");
+      b.textContent = say(it); b.dataset.i = i; b.tabIndex = i ? -1 : 0;
+      b.onfocus = () => { S.hover = it; list.classList.add("kbd"); draw(); };
+      b.onblur = () => { if (S.hover === it) { S.hover = null; draw(); } list.classList.remove("kbd"); };
+      b.onclick = () => { if (it.out !== undefined) goTo(it.g); else if (it.g) enter(it); else window.keel?.select(it.u.id, { keepTrail: false }); };
+      b.onkeydown = (e) => {
+        const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!d) return;
+        e.preventDefault(); e.stopPropagation();
+        const next = list.children[(i + d + all.length) % all.length]; b.tabIndex = -1; next.tabIndex = 0; next.focus();
+      };
+      return b;
+    }));
+    list.setAttribute("aria-label", `Map: ${[...S.stack, S.view].map((v) => v.flow ? "Flow · " + (units.get(v.flow)?.name || "?") : v.g.name).join(" › ")} · ${all.length} items`);
+    if (had) list.firstChild?.focus();  // keep the keyboard in the map after going in or up a level
   }
   function enter(it) {
     if (S.anim) return;
@@ -294,13 +364,16 @@
     if (!S.stack.length) return;
     S.anim = null;  // going back always wins over a zoom still in progress
     const from = S.view;
-    const prev = to === undefined ? S.stack.pop() : S.stack.splice(to)[0];
+    const path=S.stack.splice(to??S.stack.length-1);
+    const prev=path.shift();
+    future=[...path,from,...future];
     S.view = prev; S.L = level(prev);
     // start zoomed into the box we came out of, then pull back
     const it = S.L.items.find((i) => (from.g && i.g === from.g) || (from.flow && i.u?.id === from.flow));
-    open(prev, { from: it ? fitCam(it, 1.15) : null });
+    open(prev, { traversing:true, from: it ? fitCam(it, 1.15) : null });
   }
   function animate(to, ms, done) {
+    if(document.body.classList.contains("motion")){S.anim=null;S.cam=to;done?.();draw();return}
     const from = { ...S.cam }, t0 = performance.now();
     S.anim = { step(t) {
       const p = Math.min(1, (t - t0) / ms), e = p < .5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2;
@@ -314,21 +387,48 @@
     draw();
   }
 
+  // The same line icons as the Flows cards, drawn on the canvas.
+  const ICONS = Object.fromEntries(Object.entries({
+    screen: "M3 4h18v13H3zM8 21h8m-4 0v-4", api: "M8 8l-5 4 5 4m8-8 5 4-5 4M14 4l-4 16",
+    routes: "M5 5h3a4 4 0 0 1 4 4v6a4 4 0 0 0 4 4h3M12 12l7-7M15 5h4v4M3 3h4v4H3z", server: "M3 4h18v6H3zM3 14h18v6H3zM6 7h1m-1 10h1",
+    data: "M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0", tests: "M8 3h8M10 3v7L4 20h16l-6-10V3M8 14h8",
+    folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", file: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6m-6 4h6",
+    outside: "M7 17 17 7M9 7h8v8M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0", missing: "M12 8v5m0 3v.5M10.3 3.9 2.5 18a2 2 0 0 0 1.7 3h15.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
+  }).map(([k, d]) => [k, typeof Path2D === "function" ? new Path2D(d) : null]));
+  const FLOOR_ICON = ["screen", "api", "routes", "server", "data", "tests"];
+  function iconFor(it) {
+    if (it.g) return it.g.kind === "file" ? "file" : it.g.kind === "outside" ? "outside" : it.g.kind === "data" ? "data" : "folder";
+    const k = it.u.kind;
+    return k === "missing_endpoint" ? "missing" : k === "external" ? "outside" : k === "table" ? "data" : k === "test" ? "tests" : FLOOR_ICON[it.floor];
+  }
+  function glyph(name, x, y, size, color) {
+    const p = ICONS[name]; if (!p) return;
+    ctx.save(); ctx.translate(x, y); ctx.scale(size / 24, size / 24);
+    ctx.strokeStyle = color; ctx.lineWidth = 1.7; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(p); ctx.restore();
+  }
+  const mix = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, "0");
   function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
   function text(s, x, y, px, color, weight = 400, maxW) {
     if (px < 6.5) return;
-    ctx.font = `${weight} ${px}px "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace`;
+    ctx.font = `${weight} ${px}px system-ui`;
     ctx.fillStyle = color;
+    // a list of stats ("214 units · 11 issues · …") loses whole items from the end, never half a word
+    if (maxW && s.includes(" · ")) {
+      const parts = s.split(" · ");
+      while (parts.length > 1 && ctx.measureText(parts.join(" · ")).width > maxW) parts.pop();
+      s = parts.join(" · ");
+    }
     if (maxW && ctx.measureText(s).width > maxW) {
       let lo = 0, hi = s.length;
       while (lo < hi) { const m = (lo + hi + 1) >> 1; ctx.measureText(s.slice(0, m) + "…").width <= maxW ? (lo = m) : (hi = m - 1); }
-      s = s.slice(0, lo) + "…";
+      const tail=Math.floor(lo*.48);
+      s = s.slice(0,lo-tail) + "…" + (tail?s.slice(-tail):"");
     }
-    ctx.fillText(s, x, y);
+    if(maxW)ctx.fillText(s,x,y,Math.max(1,maxW));else ctx.fillText(s,x,y);
   }
   function frame(t) {
     requestAnimationFrame(frame);
-    if (!S.mounted || document.body.dataset.view !== "map") return;
+    if (!S.mounted || document.body.dataset.view !== "map" || !cv.clientWidth) return;
     if (S.anim) S.anim.step(t);
     if (S.alpha < 1) { S.alpha = Math.min(1, (t - S.fade) / 220); S.dirty = true; }
     if (S.pulse && t - S.pulse.t < 1600) S.dirty = true;
@@ -346,10 +446,12 @@
     // floor bands
     for (const r of rows) {
       const [x0, y0] = toScreen(0, r.top), [x1, y1] = toScreen(r.right, r.bottom);
-      ctx.fillStyle = FC[r.f] + "0b"; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-      ctx.strokeStyle = FC[r.f] + "30"; ctx.lineWidth = 1; ctx.strokeRect(x0 + .5, y0 + .5, x1 - x0, y1 - y0);
-      text(`${r.f + 1} ${FLOORS[r.f].toUpperCase()}`, x0 + 12 * k, y0 + 30 * k, 13 * k, FC[r.f], 700, (LABEL_W - 16) * k);
-      text(`${r.n} here`, x0 + 12 * k, y0 + 50 * k, 12.5 * k, "#6f8d80");
+      rr(x0, y0, x1 - x0, y1 - y0, 16 * k); ctx.fillStyle = mix(FC[r.f], T.light ? .05 : .04); ctx.fill();
+      ctx.fillStyle = FC[r.f]; rr(x0, y0 + 14 * k, 3 * k, Math.min(y1 - y0 - 28 * k, 44 * k), 2 * k); ctx.fill();
+      if (LABEL_W > 100) {  // on a phone the cards' own labels name the floor
+        text(`${r.f + 1} · ${FLOORS[r.f].toUpperCase()}`, x0 + 14 * k, y0 + 30 * k, 11.5 * k, FC[r.f], 700, (LABEL_W - 20) * k);
+        text(`${r.n} ${r.n===1?"item":"items"}`, x0 + 14 * k, y0 + 48 * k, 12 * k, T.text3);
+      }
     }
     // links: curved, thicker when more calls go that way; the hovered box keeps its links bright
     const hi = S.hover;
@@ -359,34 +461,35 @@
       const [ax, ay] = toScreen(a.x + a.w / 2, a.y + (b.y > a.y ? a.h : b.y < a.y ? 0 : a.h / 2));
       const [bx, by] = toScreen(b.x + b.w / 2, b.y + (b.y > a.y ? 0 : b.y < a.y ? b.h : b.h / 2));
       if (Math.max(ax, bx) < 0 || Math.min(ax, bx) > w || Math.max(ay, by) < 0 || Math.min(ay, by) > h) continue;
-      ctx.strokeStyle = EC[l.kind] || "#8fb8a8";
-      ctx.globalAlpha = S.alpha * (hi ? (on ? .95 : .05) : links.length > 40 ? .16 : .38);
-      ctx.lineWidth = Math.max(.6, Math.min(6, (1 + Math.log2(l.n)) * Math.sqrt(k)));
+      ctx.strokeStyle = FC[a.floor] || T.strong;
+      ctx.globalAlpha = S.alpha * (hi ? (on ? .95 : .05) : links.length > 40 ? .22 : .55);
+      ctx.lineWidth = Math.max(.8, Math.min(3, (1 + Math.log2(l.n) * .45) * Math.sqrt(k)));
       const dy = (by - ay) * .5 || 40 * k;
       ctx.beginPath(); ctx.moveTo(ax, ay); ctx.bezierCurveTo(ax, ay + dy, bx, by - dy, bx, by); ctx.stroke();
-      // arrowhead: which way the call goes
-      if (k > .35 && (on || !hi)) {
-        const ang = Math.atan2(by - (by - dy), bx - bx) || Math.PI / 2, s = Math.min(9, 6 * Math.sqrt(k) + ctx.lineWidth);
-        ctx.beginPath(); ctx.moveTo(bx, by);
-        ctx.lineTo(bx - s * Math.cos(ang - .45), by - s * Math.sin(ang - .45));
-        ctx.lineTo(bx - s * Math.cos(ang + .45), by - s * Math.sin(ang + .45));
-        ctx.closePath(); ctx.fillStyle = ctx.strokeStyle; ctx.fill();
+      // a dot where the call leaves and where it lands, as on the Flows cards
+      if (k > .3 && (on || !hi)) {
+        const r = Math.max(2, Math.min(4, 3 * Math.sqrt(k)));
+        ctx.fillStyle = ctx.strokeStyle;
+        for (const [px, py] of [[ax, ay], [bx, by]]) { ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill(); }
       }
     }
     ctx.globalAlpha = S.alpha;
     // ghosts: places outside this level that it talks to
     if (ghosts.length) {
       const [gx, gy] = toScreen(S.L.ghostX, -16);
-      text("TALKS TO, OUTSIDE THIS LEVEL", gx, gy, 12 * k, "#6f8d80", 600);
+      text("TALKS TO, OUTSIDE THIS LEVEL", gx, gy, 12 * k, T.text3, 600);
     }
     for (const gh of ghosts) {
       if (!visible(gh.x, gh.y, gh.w, gh.h)) continue;
       const [x, y] = toScreen(gh.x, gh.y);
-      rr(x, y, gh.w * k, gh.h * k, 6 * k);
-      ctx.fillStyle = hi === gh ? "rgba(125,255,168,.10)" : "rgba(13,24,20,.55)"; ctx.fill();
-      ctx.setLineDash([4 * k, 3 * k]); ctx.strokeStyle = "rgba(125,255,168,.35)"; ctx.stroke(); ctx.setLineDash([]);
-      text("↗ " + gh.g.name, x + 12 * k, y + 22 * k, 13.5 * k, "#d3e9de", 600, (gh.w - 24) * k);
-      text(`${gh.out ? gh.out + " calls out" : ""}${gh.out && gh.in ? " · " : ""}${gh.in ? gh.in + " calls in" : ""}`, x + 12 * k, y + 41 * k, 11.5 * k, "#6f8d80");
+      const gc = FC[gh.g.floor] || T.strong;
+      rr(x, y, gh.w * k, gh.h * k, 11 * k);
+      ctx.fillStyle = hi === gh ? T.soft : T.card; ctx.fill();
+      ctx.setLineDash([4 * k, 3 * k]); ctx.strokeStyle = mix(gc, .5); ctx.stroke(); ctx.setLineDash([]);
+      if (k > .45) { rr(x + 10 * k, y + 11 * k, 34 * k, 34 * k, 9 * k); ctx.fillStyle = mix(gc, .12); ctx.fill(); glyph("outside", x + 18 * k, y + 19 * k, 18 * k, gc); }
+      const gx0 = x + (k > .45 ? 54 : 12) * k;
+      text(gh.g.name, gx0, y + 25 * k, 13.5 * k, T.text, 600, (gh.w - 66) * k);
+      text(`${gh.out ? gh.out + " calls out" : ""}${gh.out && gh.in ? " · " : ""}${gh.in ? gh.in + " calls in" : ""}`, gx0, y + 42 * k, 11.5 * k, T.text3);
     }
     // boxes
     for (const it of items) {
@@ -399,47 +502,82 @@
       const ch = it.g ? it.g.changed : changed.has(it.u.id) ? 1 : 0, im = it.g ? it.g.impacted : impacted.has(it.u.id) ? 1 : 0;
       const prFade = S.pr && !ch && !im;
       ctx.globalAlpha = S.alpha * (prFade ? .25 : 1);
-      rr(x, y, bw, bh, 7 * k);
-      ctx.fillStyle = focus ? "rgba(125,255,168,.16)" : isHi ? "rgba(125,255,168,.10)" : "rgba(10,20,17,.92)";
-      ctx.fill();
-      ctx.lineWidth = focus || isHi ? 2 : 1;
-      ctx.strokeStyle = pulse ? `rgba(125,255,168,${.4 + pulse * .6})` : focus ? "#7dffa8" : (FC[it.floor] + (isHi ? "ff" : "66"));
+      const fc = FC[it.floor] || T.strong;
+      rr(x, y, bw, bh, 11 * k);
+      const grad = ctx.createLinearGradient(x, y, x + bw, y + bh);
+      grad.addColorStop(0, focus ? T.soft : mix(fc, isHi ? .13 : T.light ? .05 : .065)); grad.addColorStop(.55, T.card);
+      ctx.fillStyle = grad; ctx.fill();
+      ctx.lineWidth = focus || isHi ? 1.6 : 1;
+      ctx.strokeStyle = pulse ? `rgba(125,255,168,${.4 + pulse * .6})` : focus ? T.accent : mix(fc, isHi ? 1 : .38);
       ctx.stroke();
-      if (S.pr && (ch || im)) { rr(x, y, bw, bh, 7 * k); ctx.lineWidth = ch ? 2.5 : 1.5; ctx.strokeStyle = ch ? "#ffc23d" : "rgba(255,194,61,.5)"; ctx.setLineDash(ch ? [] : [5, 4]); ctx.stroke(); ctx.setLineDash([]); }
-      if (pulse) { rr(x - 6 * pulse * k, y - 6 * pulse * k, bw + 12 * pulse * k, bh + 12 * pulse * k, 9 * k); ctx.strokeStyle = `rgba(125,255,168,${pulse * .5})`; ctx.stroke(); }
-      if (sev >= 2) { ctx.fillStyle = SEV[sev]; ctx.fillRect(x, y + 6 * k, 3 * k, bh - 12 * k); }
-      if (bw < 26) continue;
+      if (S.pr && (ch || im)) { rr(x, y, bw, bh, 11 * k); ctx.lineWidth = ch ? 2.5 : 1.5; ctx.strokeStyle = ch ? T.warn : T.warn + "80"; ctx.setLineDash(ch ? [] : [5, 4]); ctx.stroke(); ctx.setLineDash([]); }
+      if (pulse) { rr(x - 6 * pulse * k, y - 6 * pulse * k, bw + 12 * pulse * k, bh + 12 * pulse * k, 13 * k); ctx.strokeStyle = `rgba(125,255,168,${pulse * .5})`; ctx.stroke(); }
+      if (sev >= 2) { ctx.fillStyle = SEV[sev]; rr(x + 1, y + 10 * k, 3 * k, bh - 20 * k, 2 * k); ctx.fill(); }
+      if (bw < 38) continue;
+      // icon tile, then a coloured type label over the name; more appears as you zoom in
+      const tile = 34 * k, tx = x + 12 * k, ty = it.g ? y + 14 * k : y + (bh - tile) / 2, big = k > .45;
+      if (big) {
+        rr(tx, ty, tile, tile, 9 * k); ctx.fillStyle = mix(fc, T.light ? .12 : .13); ctx.fill();
+        glyph(iconFor(it), tx + 8 * k, ty + 8 * k, 18 * k, fc);
+      }
+      const lx = big ? tx + tile + 11 * k : x + 12 * k, lw = x + bw - lx - 12 * k;
       if (it.g) {
         const g = it.g;
-        const icon = g.kind === "file" ? "▤ " : g.kind === "range" ? "⋯ " : g.kind === "data" ? "⛁ " : g.kind === "outside" ? "↗ " : "▸ ";
-        text(icon + g.name, x + 12 * k, y + 25 * k, 15 * k, "#e4f3ea", 600, bw - 24 * k);
-        const parts = [`${fmt(g.count)} units`, g.eps ? `${fmt(g.eps)} API` : "", g.issues ? `${fmt(g.issues)} issues` : "", g.changed ? `Δ ${g.changed} changed` : "", S.pr && g.impacted ? `${g.impacted} affected` : ""].filter(Boolean);
-        text(parts.join(" · "), x + 12 * k, y + 46 * k, 12.5 * k, "#8aa89a", 400, bw - 24 * k);
+        const kind = g.kind === "file" ? "File" : g.kind === "outside" ? "Outside" : g.kind === "data" ? "Data" : S.lens === "api" && !S.view.flow ? "Feature" : FLOORS[it.floor] || "Folder";
+        text(kind.toUpperCase(), lx, y + 26 * k, 11 * k, fc, 700, lw);
+        text(g.name, lx, y + 45 * k, Math.max(10, 15 * k), T.text, 600, lw);
+        const parts = [`${fmt(g.count)} ${g.count===1?"unit":"units"}`, g.eps ? `${fmt(g.eps)} API` : "", g.issues ? `${fmt(g.issues)} issues` : "", g.changed ? `Δ ${g.changed} changed` : "", S.pr && g.impacted ? `${g.impacted} affected` : ""].filter(Boolean);
+        if (k > .64) text(parts.join(" · "), x + 12 * k, y + 68 * k, 12 * k, T.text3, 400, bw - 24 * k);
         // floor mix: what this part of the code is made of
-        let fx = x + 12 * k; const fw = bw - 24 * k, fy = y + bh - 14 * k;
+        let fx = x + 12 * k; const fw = bw - 24 * k, fy = y + bh - 10 * k;
         for (let f = 0; f < 6; f++) {
           if (!g.floors[f]) continue;
           const sw = fw * g.floors[f] / g.count;
-          ctx.fillStyle = FC[f]; ctx.fillRect(fx, fy, Math.max(1, sw - 1), 6 * k); fx += sw;
+          ctx.fillStyle = FC[f]; ctx.fillRect(fx, fy, Math.max(1, sw - 1), 3 * k); fx += sw;
         }
-        if (g.untested && g.eps) text(`${g.untested} untested API`, x + 12 * k, y + bh - 24 * k, 11.5 * k, "#ff8a1f");
+        if (k > .9 && g.untested && g.eps) {  // a small badge, not a sentence: hover the box for the full count
+          const label = `${g.untested} untested`; ctx.font = `600 ${10 * k}px system-ui`;
+          const pw = ctx.measureText(label).width + 12 * k, ph = 16 * k, px = x + bw - pw - 10 * k, py = y + 10 * k;
+          rr(px, py, pw, ph, ph / 2); ctx.fillStyle = mix(T.warn, .14); ctx.fill();
+          ctx.strokeStyle = mix(T.warn, .45); ctx.lineWidth = 1; ctx.stroke();
+          text(label, px + 6 * k, py + 11.5 * k, 10 * k, T.warn, 600);
+        }
       } else {
         const u = it.u;
-        text((u.method ? u.method + " " : (TAG[u.kind] || u.kind.toUpperCase()) + " "), x + 12 * k, y + 20 * k, 11 * k, FC[it.floor], 700);
-        text(u.kind === "endpoint" ? u.path || u.name : u.name, x + 12 * k, y + 40 * k, 13.5 * k, "#e4f3ea", 500, bw - 24 * k);
+        text(u.method || TAG[u.kind] || u.kind.toUpperCase(), lx, y + bh / 2 - 4 * k, 11 * k, fc, 700, lw * .6);
+        text(u.kind === "endpoint" ? u.path || u.name : u.name, lx, y + bh / 2 + 14 * k, Math.max(10, 14 * k), T.text, 560, lw);
         const n = issuesOf.get(u.id);
-        if (n) text(`⚠ ${n}`, x + bw - 42 * k, y + bh - 8 * k, 11 * k, SEV[sev] || "#9fb8ad", 600);
-        if (changed.has(u.id)) text(`Δ ${u.change || "changed"}`, x + bw - 92 * k, y + 20 * k, 10.5 * k, "#ffc23d", 700);
-        else if (S.pr && impacted.has(u.id)) text("affected", x + bw - 78 * k, y + 20 * k, 10.5 * k, "rgba(255,194,61,.8)", 600);
-        if (S.view.flow && it.step && bw > 60) text(it.step > 0 ? `step ${it.step}` : "calls this", x + bw - (it.step > 0 ? 62 : 78) * k, y + 20 * k, 10.5 * k, it.step > 0 ? "#7dffa8" : "#6f8d80", 600);
+        if (k > 1.25 && u.file) text(u.file.split("/").pop() + (u.line ? ":" + u.line : ""), lx, y + bh / 2 + 30 * k, 10.5 * k, T.text3, 400, lw);
+        if (n && k > .7) text(`⚠ ${n}`, x + bw - 34 * k, y + 20 * k, 11 * k, SEV[sev] || T.text3, 600);
+        if (changed.has(u.id)) text(`Δ ${u.change || "changed"}`, x + bw - 92 * k, y + 20 * k, 10.5 * k, T.warn, 700);
+        else if (S.pr && impacted.has(u.id)) text("affected", x + bw - 78 * k, y + 20 * k, 10.5 * k, T.warn, 600);
+        if (S.view.flow && !changed.has(u.id) && !im && bw > 160 && !n) text(it.step > 0 ? `Downstream · ${it.step}` : it.step < 0 ? "Caller" : "Selected", x + bw - (it.step > 0 ? 95 : 64) * k, y + 18 * k, 10 * k, it.step > 0 ? T.accent : T.text3, 600);
       }
     }
     ctx.globalAlpha = 1;
+    drawOverview();
     tip();
   }
   const fmt = (n) => (n >= 10000 ? Math.round(n / 1000) + "k" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n));
 
   // ------------------------------------------------------------ hover card
+  function drawOverview(){
+    const mini=$("#overviewMap"), box=S.L.box, {x,y,k}=S.cam;
+    mini.hidden=vw()<530 || (k<=fitCam(box).k*1.06 && S.L.items.length<18);
+    if(mini.hidden)return;
+    const pen=mini.getContext("2d");
+    const scale=Math.min(300/box.w,178/box.h);
+    const dx=160-(box.x+box.w/2)*scale,dy=99-(box.y+box.h/2)*scale;
+    pen.clearRect(0,0,320,198);
+    for(const i of S.L.items){
+      pen.fillStyle=FC[i.floor];
+      pen.fillRect(dx+i.x*scale,dy+i.y*scale,i.w*scale,i.h*scale);
+    }
+    pen.strokeStyle="#fff";pen.lineWidth=3;
+    pen.strokeRect(dx+(x-vw()/2/k)*scale,dy+(y-vh()/2/k)*scale,vw()/k*scale,vh()/k*scale);
+    mini.onclick=e=>animate({k,x:(e.offsetX*320/mini.clientWidth-dx)/scale,y:(e.offsetY*198/mini.clientHeight-dy)/scale},200);
+  }
+
   function tip() {
     const t = $("#atlas-tip"), it = S.hover;
     if (!it || S.anim) { t.hidden = true; return; }
@@ -469,8 +607,8 @@
   function crumbs() {
     const views = [...S.stack, S.view];
     return views.map((v, i) => {
-      const label = v.flow ? "flow of " + (units.get(v.flow)?.name || "?") : v.g.name;
-      return i === views.length - 1 ? `<b>${esc(label)}</b>` : `<a data-crumb="${i}">${esc(label)}</a>`;
+      const label = v.flow ? "Flow · " + (units.get(v.flow)?.name || "?") : v.g.name;
+      return i === views.length - 1 ? `<b>${esc(label)}</b>` : `<button class="pathLink" data-crumb="${i}">${esc(label)}</button>`;
     }).join(" <span>›</span> ");
   }
   // one + or − press: zoom about the middle; past the edge of this level it goes in or out a level
@@ -490,7 +628,13 @@
     animate(to || { ...S.cam, k, x: dir < 0 && k === fit.k ? fit.x : S.cam.x, y: dir < 0 && k === fit.k ? fit.y : S.cam.y }, 200);
   }
   // one browser-history entry per level, so Back (button, Alt+←, trackpad swipe) goes up instead of leaving
+  function forward(){
+    if(!future.length)return;
+    S.stack.push(S.view);
+    open(future.shift(),{traversing:true});
+  }
   function syncHistory() {
+    if(S.popping)return;
     const depth = S.stack.length, cur = history.state?.keelMap;
     if (cur === depth) return;
     if (typeof cur === "number" && cur > depth) {  // went up with Esc or ← Back: rewind the history to match
@@ -503,20 +647,22 @@
     if (S.rewinding) { S.rewinding = false; return; }
     if (document.body.dataset.view !== "map" || !S.mounted) return;
     const want = e.state?.keelMap ?? 0;
+    if(want>S.stack.length){S.popping=true;while(future.length&&want>S.stack.length)forward();S.popping=false;}
     if (want < S.stack.length) { S.popping = true; up(want); S.popping = false; }
   });
   function renderBar() {
     const n = S.L.items.length;
     $("#atlas-bar").innerHTML = `
-      <div class="crumbs">${S.stack.length ? `<button class="back" data-up title="go back up one level (Esc, Backspace or the browser Back)">← Back</button>` : ""}${crumbs()}</div>
+      <div class="crumbs">${S.stack.length ? `<button class="back" data-up title="go back up one level (Esc, Backspace or the browser Back)">← Back</button>` : ""}${future.length?'<button class="back" data-forward title="Go forward">Forward →</button>':""}${crumbs()}</div>
       <div class="ctl">
         <span class="seg"><button data-lens="folders" class="${S.lens === "folders" ? "on" : ""}">Folders</button><button data-lens="api" class="${S.lens === "api" ? "on" : ""}">API</button></span>
         <label><input type="checkbox" id="atlas-tests" ${S.tests ? "checked" : ""}> tests</label>
-        ${G.diff ? `<button data-pr class="${S.pr ? "on" : ""}" title="highlight what this branch changes (${esc(G.diff.base)} → ${esc(G.diff.head)}) and what runs that code">Δ This PR · ${changed.size} changed · ${impacted.size} affected</button>` : ""}
-        <button data-fit>Fit</button>
-        <button data-3d title="show what is inside this level in 3D">3D of this ↗</button>
+        ${G.diff ? `<button data-pr class="${S.pr ? "on" : ""}" title="Highlight the comparison (${esc(G.diff.base)} → ${esc(G.diff.head)}) and what runs that code">Diff · ${changed.size} changed · ${impacted.size} affected</button>` : ""}
+        <button data-export title="Save the visible diagram as a PNG">Export</button>
+        <button data-3d title="show what is inside this level in 3D">Open in 3D</button>
       </div>`;
-    $("#atlas-hint").textContent = `${n} boxes here · scroll to zoom · drag to move · click a box to go inside · + and − to go in and out · Esc to go back`;
+    const trail=$("#atlas-bar .crumbs");trail.scrollLeft=trail.scrollWidth;
+    $("#atlas-hint").textContent = `${n} groups · Scroll to zoom · Drag to pan · Esc to return`;
   }
 
   // the 3D view shows only what is inside the level you are on
@@ -531,7 +677,13 @@
   // ------------------------------------------------------------ input
   function bind() {
     let drag = null, moved = false, lastClick = 0;
-    cv.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, cam: { ...S.cam } }; moved = false; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener("contextmenu",e=>{
+      e.preventDefault();
+      const it=hit(e.offsetX,e.offsetY);
+      if(it?.u)window.keelMenu?.(it.u.id,e);
+      else if(it?.g)window.keelGroup?.(it.g.name,e,()=>goTo(it.g));
+    });
+    cv.addEventListener("pointerdown", (e) => { if(e.button!==0)return; drag = { x: e.clientX, y: e.clientY, cam: { ...S.cam } }; moved = false; cv.setPointerCapture(e.pointerId); });
     cv.addEventListener("pointermove", (e) => {
       const r = cv.getBoundingClientRect();
       if (drag) {
@@ -544,6 +696,7 @@
       if (h !== S.hover) { S.hover = h; cv.style.cursor = h ? "pointer" : "grab"; draw(); }
     });
     cv.addEventListener("pointerup", (e) => {
+      if(!drag || e.button!==0)return;
       const wasDrag = moved; drag = null;
       if (wasDrag) return;
       const r = cv.getBoundingClientRect();
@@ -571,11 +724,25 @@
     }, { passive: false });
     $("#atlas-bar").addEventListener("click", (e) => {
       if (e.target.closest("[data-up]")) { up(); return; }
+      if(e.target.closest("[data-forward]")){forward();return}
       const c = e.target.closest("[data-crumb]");
       if (c) { up(+c.dataset.crumb); return; }
       const l = e.target.closest("[data-lens]");
       if (l && l.dataset.lens !== S.lens) { S.lens = l.dataset.lens; localStorage.setItem("keel.mapLens", S.lens); S.stack = []; open({ lens: S.lens, g: lens(S.lens).root }); return; }
       if (e.target.closest("[data-pr]")) { S.pr = !S.pr; renderBar(); draw(); return; }
+      if(e.target.closest("[data-export]")){
+        const image=document.createElement("canvas");
+        image.width=cv.width;image.height=cv.height;
+        const pen=image.getContext("2d");
+        pen.fillStyle=T.bg;
+        pen.fillRect(0,0,image.width,image.height);pen.drawImage(cv,0,0);
+        image.toBlob(blob=>{
+          if(!blob)return;
+          const a=document.createElement("a");
+          a.download="keel-map.png";a.href=URL.createObjectURL(blob);a.click();
+          setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+        });return;
+      }
       if (e.target.closest("[data-fit]")) { animate(fitCam(S.L.box), 260); return; }
       if (e.target.closest("[data-3d]")) { syncScope(); window.keel?.applyView("3d"); }
     });
@@ -591,7 +758,7 @@
       else step(d === "in" ? 1 : -1);
     });
     addEventListener("keydown", (e) => {
-      if (document.body.dataset.view !== "map" || e.target?.matches?.("input, textarea, select")) return;
+      if (!cv.clientWidth || document.body.dataset.view !== "map" || e.target?.matches?.("input, textarea, select")) return;
       if (e.key === "Escape" || e.key === "Backspace") { e.preventDefault(); up(); }
       else if (e.key === "+" || e.key === "=") step(1);
       else if (e.key === "-") step(-1);
@@ -622,11 +789,17 @@
     if (!S.mounted) {
       S.mounted = true;
       wrap = $("#atlas");
-      wrap.innerHTML = `<div id="atlas-bar"></div><canvas id="atlas-cv"></canvas><div id="atlas-tip" hidden></div><div id="atlas-hint"></div>
+      wrap.innerHTML = `<div id="atlas-bar"></div><canvas id="atlas-cv"></canvas><canvas id="overviewMap" width="320" height="198" title="Click to reposition the map" hidden></canvas><div id="atlas-tip" hidden></div><div id="atlas-list" role="group"></div><div id="atlas-hint"></div>
         <div id="atlas-zoom"><button data-step="in" title="zoom in · goes inside the box in the middle when it fills the view (+)">+</button><button data-step="out" title="zoom out · goes back up a level when the whole level is in view (−)">−</button><button data-step="fit" title="fit this level (0)">Fit</button><button data-step="up" title="go back up one level (Esc)">↑</button></div>`;
       cv = $("#atlas-cv"); ctx = cv.getContext("2d"); dpr = Math.min(2, devicePixelRatio || 1);
       bind();
-      new ResizeObserver(draw).observe(cv);  // the details drawer opening or the window resizing
+      new ResizeObserver(()=>{
+        if(vw()&&vh()&&S.L){
+          Object.assign(S.L,place(S.L.items,S.L.ghosts,S.view));
+          S.cam=fitCam(S.L.box);
+          S.anim=null;draw();
+        }
+      }).observe(cv);  // the details drawer opening or the window resizing
       const t0 = performance.now();
       open({ lens: S.lens, g: lens(S.lens).root });
       window.keelAtlas.buildMs = Math.round(performance.now() - t0);
@@ -665,6 +838,6 @@
     S.stack.push(S.view);
     open({ lens: S.lens, flow: id });
   }
-  window.keelAtlas = { mount, reveal, openPart, scopeIds, enterItem, showFlow, up: () => up(), state: S };
+  window.keelAtlas = { draw, mount, reveal, openPart, scopeIds, enterItem, showFlow, up: () => up(), state: S };
   if (document.body.dataset.view === "map") mount();
 })();

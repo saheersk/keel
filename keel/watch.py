@@ -63,7 +63,7 @@ def run(
         _write(g, out, version, time.perf_counter() - t)
         print(f"keel watch: mapped {len(g['nodes'])} units in {time.perf_counter() - t:.1f}s")
         if port:
-            server = site.start(out, port, open_browser)
+            server = site.start(out, port, open_browser, repo)
         done = 0
         while rounds is None or done < rounds:
             time.sleep(interval)

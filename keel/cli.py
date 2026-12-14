@@ -15,7 +15,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, baseline, compare, git, pipeline, report, runtime, sarif, site, skill, terminal, watch
+from . import __version__, baseline, branch_maps, compare, git, pipeline, report, runtime, sarif, site, skill, terminal, watch
 
 
 def cmd_analyze(args) -> None:
@@ -49,7 +49,7 @@ def cmd_analyze(args) -> None:
         if not args.serve:
             sys.exit(1)
     if args.serve:
-        site.serve(out, args.port)
+        site.serve(out, args.port, repo=args.repo)
 
 
 def cmd_watch(args) -> None:
@@ -98,6 +98,19 @@ def cmd_compare(args) -> None:
     print(f"\n→ open {(out / 'index.html').resolve()}  (Compare tab)")
     if args.serve:
         site.serve(out, args.port)
+
+
+def cmd_branches(args) -> None:
+    out = args.out or args.repo / ".keel"
+    try:
+        pairs = branch_maps.build_maps(args.repo, out, args.base, args.head)
+    except ValueError as e:
+        raise RuntimeError(str(e)) from None
+    for p in pairs:
+        print(f"  {p['base']} → {p['head']}  ({p['before']} → {p['after']})")
+    print(f"\n→ open {(out / 'index.html').resolve()}  (PR map: choose a comparison)")
+    if args.serve:
+        site.serve(out, args.port, repo=args.repo)
 
 
 def cmd_install_skill(args) -> None:
@@ -156,6 +169,20 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--serve", action="store_true")
     c.add_argument("--port", type=int, default=7357)
     c.set_defaults(func=cmd_compare)
+
+    b = sub.add_parser(
+        "branches",
+        help="map several branch comparisons at once and pick one in the viewer's PR map",
+        description="Maps every --base against every --head (e.g. --base main --head feature-a --head feature-b). "
+        "Open the result and choose a pair under PR map. Everything stays local.",
+    )
+    b.add_argument("repo", type=Path, nargs="?", default=Path("."))
+    b.add_argument("--base", action="append", required=True, help="branch, tag or commit to compare against (repeatable)")
+    b.add_argument("--head", action="append", required=True, help="branch, tag or commit to review (repeatable)")
+    b.add_argument("--out", type=Path, help="output folder (default: <repo>/.keel)")
+    b.add_argument("--serve", action="store_true")
+    b.add_argument("--port", type=int, default=7357)
+    b.set_defaults(func=cmd_branches)
 
     w = sub.add_parser("watch", help="serve the map and update it every time you save a file")
     w.add_argument("repo", type=Path, nargs="?", default=Path("."))

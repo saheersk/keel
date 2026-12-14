@@ -16,7 +16,7 @@ def build(stage):
     shutil.copy(ROOT / "skill/SKILL.md", package)
     assets = package / "viewer"
     assets.mkdir()
-    for name in ("index.html", "app.js", "atlas.js", "work.js", "system.js", "failures.js", "vendor.js"):
+    for name in ("index.html", "app.js", "atlas.js", "work.js", "workspace.js", "workspace.css", "system.js", "failures.js", "vendor.js"):
         shutil.copy(ROOT / "viewer" / name, assets)
     npm = ROOT / "node_modules"
     shutil.copy(npm / "typescript/lib/typescript.js", package / "analyzers/typescript.cjs")
