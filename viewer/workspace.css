@@ -1377,3 +1377,32 @@ dialog.topology{
 .journeyLayout .traceEvidence button{display:flex;width:100%;flex-wrap:wrap;overflow-wrap:anywhere;justify-content:flex-start;margin-top:6px;padding:8px 10px;font-size:13px}
 .traceEvidence button small{margin-left:auto;font-weight:550;color:var(--accent)}
 .traceEvidence button[data-match=false] small{color:var(--warn);font-weight:650}
+
+.intelligence .insTabs{display:flex;flex-wrap:wrap;gap:6px;margin:20px 0}
+.insTabs button{border-radius:7px;padding:8px 14px;font-weight:600}
+.insTabs button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
+.insMain{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.insCard{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:20px;min-width:0;overflow-wrap:anywhere}
+.insCard h3{margin:0 0 6px;font-size:17px}
+.insCard p,.insCard summary,.insCard code{font-size:13px;line-height:1.55;color:var(--text-2)}
+.insCard summary{cursor:pointer;padding:9px 0;font-weight:550;color:var(--text)}
+.insCard .insRow{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;white-space:normal;padding:11px 4px;border:0;border-top:1px solid var(--border);border-radius:0;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.insRow>*{min-width:0}
+.insRow strong{text-align:right;font-weight:600;color:var(--text-2)}
+button.insRow strong{color:var(--accent)}
+.insRow.attention strong{color:var(--warn)}
+.insCard button.insRow:hover{background:var(--surface-2)}
+.insCard pre{font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:840px){.insMain{grid-template-columns:minmax(0,1fr)}.topology .archModes button svg{display:none}}
+@media(max-width:410px){.topology .archModes button{font-size:11px;padding-inline:2px}.insCard{padding:14px}}
+.insCard details>button:not(.insRow),.insCard>button:not(.insRow){margin:6px 6px 0 0;padding:7px 11px}
+.insCard input{padding:6px;background:var(--surface-2);border:1px solid var(--border);color:var(--text);border-radius:6px}
+.insCard select{background:var(--surface-2);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:9px;max-width:100%;margin:8px 0}
+.insKPIs{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.intelligence .insKPIs>button{display:block;white-space:normal;overflow-wrap:anywhere;text-align:left;padding:16px 18px;background:var(--surface);border:1px solid var(--border);border-radius:12px}
+.intelligence .insKPIs>button:hover{border-color:var(--accent)}
+.insKPIs strong{display:block;color:var(--accent);font-size:26px;font-weight:620;margin:7px 0;font-variant-numeric:tabular-nums}
+.insKPIs small{display:block;color:var(--text-2);font-size:13px}
+.insKPIs small:first-child{color:var(--text);font-weight:600}
+@media(max-width:800px){.insKPIs{grid-template-columns:repeat(2,minmax(0,1fr))}.intelligence .insKPIs>button{padding:12px}}
+@media(max-width:480px){.insTabs button{flex:1 1 40%}}

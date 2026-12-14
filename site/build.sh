@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from a clean release checkout after npm ci and pip install -e '.[architecture]'.
+# Run from a clean release checkout with Helm on PATH after npm ci and pip install -e '.[architecture]'.
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -20,4 +20,5 @@ SAMPLE
 python -m keel analyze "$sample/orders" "$sample/dispatch" --architecture --lock-snapshot "$sample/locks.json" \
     --schema-catalog "$sample/catalog.json" --portable --out site/topology --quiet
 python -m keel analyze "$repo" --portable --out site/keel-map --quiet
+PYTHONPATH=".:${PYTHONPATH:-}" python site/insights_sample.py
 echo "Built the shop, portfolio and Keel maps."

@@ -30,7 +30,7 @@ def fingerprint(name):
     return hashlib.sha256(name.encode()).hexdigest()
 
 
-def write_attempts(batch):
+def database_spans(batch):
     """Join within one export and trace, stopping at the nearest server.
     Raw SQL, parameters and collection identifiers never enter the collector.
     """
@@ -45,10 +45,17 @@ def write_attempts(batch):
         attrs = attributes(span)
         operation = attrs.get("db.operation.name", attrs.get("db.operation"))
         name = attrs.get("db.collection.name", attrs.get("db.sql.table"))
-        if not isinstance(operation, str) or operation.upper() not in {"INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT"}:
+        if not isinstance(operation, str) or operation.upper() not in {"INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT", "SELECT"}:
             continue
         if not isinstance(name, str) or not 0 < len(name) <= 256:
             continue
+        try:
+            elapsed = (int(span["endTimeUnixNano"]) - int(span["startTimeUnixNano"])) / 1e6
+            if not 0 <= elapsed < 1e12:
+                elapsed = None
+        except (TypeError, ValueError, OverflowError, KeyError):
+            elapsed = None
+        failed = (span.get("status") or {}).get("code") in (2, "STATUS_CODE_ERROR")
         for _ in range(64):
             parent = span.get("parentSpanId")
             if not isinstance(parent, str):
@@ -57,7 +64,7 @@ def write_attempts(batch):
             if not span:
                 break
             if span.get("kind") in (2, "SPAN_KIND_SERVER"):
-                attempts[id(span)].append(fingerprint(name))
+                attempts[id(span)].append((fingerprint(name), operation.upper(), elapsed, failed))
                 break
     return attempts
 
@@ -65,7 +72,7 @@ def write_attempts(batch):
 def spans(doc):
     batch = [(attributes(resource.get("resource", {})).get("service.name"), span)
              for resource in doc["resourceSpans"] for scope in resource.get("scopeSpans", []) for span in scope.get("spans", [])]
-    attempts = write_attempts(batch)
+    attempts = database_spans(batch)
     for service, span in batch:
         if span.get("kind") not in (2, "SPAN_KIND_SERVER"):
             continue
@@ -103,6 +110,9 @@ def summarize_rows(g, rows):
         if node["kind"] == "table" and node.get("change") != "removed" and node.get("name"):
             tables[fingerprint(node["name"])].append(node["id"])
     attempts = defaultdict(Counter)
+    timings = defaultdict(list)
+    db_errors = Counter()
+    correlations = Counter()
     samples = defaultdict(list)
     errors = defaultdict(Counter)
     skipped = 0
@@ -131,9 +141,16 @@ def summarize_rows(g, rows):
         # Only OTLP processing supplies a tuple. Do not accept evidence from
         # arbitrary fields of a JSON HTTP access log.
         if isinstance(item.get("db_attempts"), tuple):
-            for digest in item["db_attempts"]:
+            for digest, operation, elapsed, failed in item["db_attempts"]:
                 hits = tables.get(digest, ())
-                attempts[nid][hits[0] if len(hits) == 1 else None] += 1
+                table = hits[0] if len(hits) == 1 else None
+                if operation != "SELECT":
+                    attempts[nid][table] += 1
+                if table is not None and elapsed is not None:
+                    key = nid, table, operation
+                    timings[key].append(elapsed)
+                    db_errors[key] += failed
+                    correlations[key] += failed and (status >= 400 or bool(item.get("error")))
         if status >= 400 or item.get("error"):
             errors[nid][str(status) if status >= 400 else "span error"] += 1
     results = []
@@ -151,7 +168,15 @@ def summarize_rows(g, rows):
             start = min(step["start"] for step in trace)
             target = replay if failed else successful
             target.append([{**step, "start": round((step["start"] - start) / 1e6, 2)} for step in sorted(trace, key=lambda s: s["start"])[:50]])
-    return dict(replay=replay[-20:], successful=successful, routes=sorted(results, key=lambda x: (-x["failed"], -x["p95"])), skipped=skipped)
+    operations = []
+    for key, durations in timings.items():
+        nid, table, operation = key
+        p95 = sorted(durations)[math.ceil(.95 * len(durations)) - 1]
+        operations.append(dict(id=nid, table=table, operation=operation, count=len(durations),
+                               p95=round(p95, 2), errors=db_errors[key], concurrentErrors=correlations[key]))
+    operations.sort(key=lambda row: (-row["concurrentErrors"], -row["p95"]))
+    from .business import metrics
+    return dict(business=metrics(g, {"routes": results}), operations=operations, replay=replay[-20:], successful=successful, routes=sorted(results, key=lambda x: (-x["failed"], -x["p95"])), skipped=skipped)
 
 
 def snapshot(g, label):
