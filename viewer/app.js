@@ -846,7 +846,7 @@
     ["tests", "Tests", cov ? `${fmtPct(headCov())}%` : "–", cov && fmtPct(headCov()) < 60],
     ["issues", "Issues", liveFindings.length, liveFindings.some((f) => f.severity === "high")],
     ["people", "People", authors.length],
-    ...(G.runtime || G.history ? [["evidence", "Activity", G.runtime?.routes.length ?? G.history.length]] : []),
+    ["evidence", "Monitor", G.runtime?.routes.length ?? G.history?.length ?? ""],
     ...(G.compare ? [["compare", "Compare", G.compare.envs.reduce((a, e) => a + e.new.length, 0) ? "new" : "", G.compare.envs.some((e) => e.new.some((f) => f.severity === "high"))]] : []),
   ].filter(([k]) => !(UI.hideTabs || []).includes(k))
    .sort((a, b) => (UI.tabOrder ? (UI.tabOrder.indexOf(a[0]) + 1 || 99) - (UI.tabOrder.indexOf(b[0]) + 1 || 99) : 0));
@@ -1157,7 +1157,7 @@
       `<button class="reviewFinding" data-fid="${esc(f.id)}"><small>${esc(f.category)} · ${esc(f.severity)}${introduced.has(f.id)?" · new":""}</small>${esc(f.title)}</button>`).join(""):filters[key].map(n=>row(n)).join("");
     const securityReported=findings.some(f=>f.category==="security");
     const hints={changed:"code edited in this change",affected:"code that uses the edited code",tests:"tests that go through it",issues:"issues in the code it touches",new:"issues that came in with it",security:"security issues in the code it touches"};
-    return picker+story(d,changed,affected,tests,related,introduced)+impactReport(d)
+    return picker+story(d,changed,affected,tests,related,introduced)+impactReport(d)+'<button class="btn" data-swipe>Compare architecture</button>'
       +(key==="changed"&&!state.reviewFilter?`<div class="grp">What changed, floor by floor</div>${changeByFloor(changed)||'<div class="note">No mapped code changed.</div>'}`:"")
       +`<section class="reviewSummary"><small>Lists</small>
       <div class="reviewFilters">${Object.entries(labels).map(([k,label])=>`<button data-review-filter="${k}" aria-pressed="${k===key&&!!state.reviewFilter}" title="${hints[k]}">${label}<small>${hints[k]}</small><b>${k==="security"&&!securityReported?"—":filters[k].length}</b></button>`).join("")}</div>
@@ -1169,6 +1169,132 @@
     if(e.target.id==="liveHead")state.liveHead=e.target.value;
     if(e.target.id==="mergesRef")loadMerges(e.target.value);
   });
+  const priorityRank={high:3,medium:2,low:1};
+  const priorities=[...liveFindings].sort((a,b)=>priorityRank[b.severity]-priorityRank[a.severity]||
+    (b.endpoints?.length||0)-(a.endpoints?.length||0));
+  function triage(){
+    const gaps=cov?.endpoints?cov.endpoints.total-cov.endpoints.covered:null;
+    const urgent=priorities.filter(f=>f.severity==="high").length;
+    return `<section class="triage">
+      <button data-goto="issues"><b>${urgent}</b> high priority</button>
+      <button data-goto="tests"><b>${gaps??"—"}</b> APIs without linked tests</button>
+      <button data-goto="impact">${G.diff?`<b>${G.diff.changed.length}</b> changed · ${G.diff.impacted.length} affected`:G.reviews?.length?"Compare saved branches →":"Changes · no base loaded"}</button>
+      <h3>Review first</h3>
+      ${priorities.slice(0,3).map(f=>`<button data-fid="${esc(f.id)}"><small>${esc(f.severity)} · ${esc(f.category)}</small>${md(f.title)}
+        <small>${esc(f.file?.split("/").at(-1)||"")}${f.endpoints?.length?" · "+f.endpoints.length+" linked APIs":""}</small></button>`).join("")||"<p>No product findings supplied.</p>"}
+    </section>`;
+  }
+  // Keep imported reports in this tab only. Never interpolate report text as markup.
+  let monitorPage = "Traffic", imported = [], importStatus = "";
+  const monitorPages = ["Traffic","Traces","Releases","Security"];
+  function monitor() {
+    const rt = G.runtime, routes = (rt?.routes || []).filter(r=>byId.has(r.id));
+    let html = '<div class="monitorNav">' + monitorPages.map(p=>
+      `<button data-monitor="${p}" aria-pressed="${p===monitorPage}">${p}</button>`).join("") + '</div>';
+    if(G.meta.example) html += '<div class="note">Sample data · simulated shop activity</div>';
+    if (monitorPage==="Security") {
+      html += `<div class="note"><strong>Import a SARIF report</strong><p>Review an existing report from your team. Files stay in this tab. Refresh to clear.</p>
+        <input type="file" aria-label="Select SARIF report" id="reportFile" accept=".json,.sarif" />
+        <p role="status">${esc(importStatus)}</p></div>`;
+      for (const x of imported) {
+        html += `<details class="note"><summary>${esc(x.level)} · ${esc(x.rule)}</summary>
+          <p>${esc(x.message)}</p><strong>Recommended action</strong><p>${esc(x.help)}</p>
+          ${x.unit ? row(x.unit,"Source",'data-dtab="code"',x.file+" · "+x.line) : "No matching source unit"}</details>`;
+      }
+      return html;
+    }
+    if(monitorPage==="Releases"){
+      const items=G.history||[];
+      if(!items.length)return html+'<div class="note">Compare releases by passing ordered Git references.<p><code>keel analyze . --history v1.0.0 v1.1.0</code></p></div>';
+      for(const [i,item] of items.entries()){
+        const prev=items[i-1], before=new Set(prev?.endpoints), now=new Set(item.endpoints);
+        const changes=prev?[...item.endpoints.filter(x=>!before.has(x)).map(x=>"+ "+x),
+          ...prev.endpoints.filter(x=>!now.has(x)).map(x=>"− "+x)]:[];
+        const delta=(a,b)=>b==null||a===b?"":` (${a>b?"+":""}${a-b})`;
+        html+=`<div class="grp">${esc(item.label)}</div><div class="note">${["units","links","issues"].map(k=>item[k]+" "+k+delta(item[k],prev?.[k])).join(" · ")}
+          <p>${item.endpoints.length} APIs${delta(item.endpoints.length,prev?.endpoints.length)}</p>
+          ${item.layers?.map((n,j)=>esc(G.meta.layers[j]?.name)+" · "+n+delta(n,prev?.layers?.[j])).join("<br>")||""}
+          ${changes.length?`<details><summary>${changes.length} API changes</summary>${changes.map(esc).join("<br>")}</details>`:""}</div>`;
+      }
+      return html;
+    }
+    if(!rt) return html+`<div class="note"><strong>No traffic connected</strong><p>Import server spans or HTTP logs with a known sample duration.</p>
+      <code>keel analyze . --telemetry traces.json --window-seconds 300</code>
+      <p>For a rolling five-minute view, send OTLP HTTP JSON to the local receiver at /v1/traces.</p>
+      <code>keel watch . --otlp-port 4318</code></div>`;
+    html+=`<div class="note">${rt.live?"Live · rolling five minutes":"Recorded traffic"}${rt.truncated?" · partial sample":""} · ${rt.skipped} unmatched or invalid records</div>`;
+    if(monitorPage==="Traces"){
+      for(const [label,group] of [["Failed",rt.replay],["No observed errors",rt.successful]]){
+        html+='<div class="grp">'+label+'</div>';
+        if(!group?.length)html+='<div class="note">No matching trace IDs in this sample.</div>';
+        for(const [i,steps] of (group||[]).entries()){
+          html+=`<details class="note"><summary>Trace ${i+1} · ${steps.length} recorded calls</summary>`+
+            steps.filter(s=>byId.has(s.id)).map(s=>row(byId.get(s.id),esc(s.ms)+" ms",'data-dtab="load"', "+"+s.start+" ms · "+(s.error?"Failed ":"")+s.status)).join("")+"</details>";
+        }
+      }
+      return html;
+    }
+    html+='<div class="note">Select a route to compare measured latency with its load model. Add <code>--calibration points.json</code> for measured load tests.</div>';
+    const groups = new Map();
+    for(const r of routes){
+      const n=byId.get(r.id),key=[n.server,n.group || n.file].filter(Boolean).join(" / ") || "Other routes";
+      if(!groups.has(key))groups.set(key,{key,failed:0,rows:[]});
+      const g=groups.get(key);g.rows.push(r);g.failed+=r.failed;
+    }
+    if(!groups.size)html+='<div class="note">Waiting for traffic matching mapped endpoints.</div>';
+    for(const g of [...groups.values()].sort((a,b)=>b.failed-a.failed)){
+      html+=`<div class="grp">${esc(g.key)} · ${g.failed} errors</div>`;
+      for(const r of g.rows){
+        const summary=Object.entries(r.errors).map(([status,count])=>status+" × "+count).join(", ");
+        html+=row(byId.get(r.id),esc(r.p95)+" ms p95",'data-dtab="load"',r.count+" calls · "+(summary||"no errors"));
+      }
+    }
+    return html;
+  }
+  $("#list").addEventListener("click",event=>{
+    const page=event.target.closest("[data-monitor]")?.dataset.monitor;
+    if(!monitorPages.includes(page))return;
+    monitorPage=page;renderList();$("#list").scrollTop=0;
+    $("#list [aria-pressed=true]")?.focus();
+  });
+  let importVersion=0;
+  $("#list").addEventListener("change",async event=>{
+    if(event.target.id!=="reportFile")return;
+    const file=event.target.files[0],version=++importVersion;
+    if(!file)return;
+    try{
+      if(file.size>10000000)throw Error();
+      const doc=JSON.parse(await file.text());
+      if(version!==importVersion)return;
+      const files=new Map(),rows=[];
+      for(const n of nodes){
+        if(!n.file||n.change==="removed")continue;
+        if(!files.has(n.file))files.set(n.file,[]);
+        files.get(n.file).push(n);
+      }
+      for(const run of doc.runs){
+        const rules=new Map((run.tool?.driver?.rules||[]).map(r=>[r.id,r]));
+        for(const result of run.results||[]){
+          const loc=result.locations?.[0]?.physicalLocation;
+          const file=String(loc?.artifactLocation?.uri||"").replace(/^\.\//,"");
+          const line=loc?.region?.startLine;
+          const unit=Number.isInteger(line)?files.get(file)?.filter(n=>n.line<=line&&line<=(n.endLine||n.line))
+            .sort((a,b)=>(a.endLine-a.line)-(b.endLine-b.line))[0]:null;
+          const rule=rules.get(result.ruleId);
+          rows.push({unit,file,line,level:result.level||rule?.defaultConfiguration?.level||"warning",
+            rule:result.ruleId||"Finding",message:result.message?.text||result.message?.markdown||"See original report.",
+            help:rule?.help?.text||rule?.help?.markdown||"Review the affected code with its owner and verify the fix with the original reporting tool."});
+        }
+      }
+      imported=rows;
+      importStatus=rows.length+" findings · "+rows.filter(x=>x.unit).length+" linked to source";
+    }catch{
+      if(version!==importVersion)return;
+      imported=[];importStatus="Choose a valid SARIF JSON file up to 10 MB.";
+    }
+    if(state.tab==="evidence")renderList();
+  });
+
   function renderList() {
     if(state.tab==="routes" && window.routeList) return window.routeList();
     let html = "";
@@ -1185,7 +1311,7 @@
           ${card("Priority issues", high, `${liveFindings.length} found in total`, "issues", { color: high ? STATE.medium : STATE.ok })}
           ${card("Database tables", counts.table || 0, `${counts.external || 0} outside services`, "explore")}
         </div>`) + `
-        <div class="note">The whole system in plain words, section by section. Click a section to open it. Each floor of the map is labelled: hover a label to see what it means.</div>`
+        ${triage()}`
         + (G.brief || []).map((b) => `<div class="brief ${TONE[b.tone]}" data-goto="${BRIEF_GOTO[b.key] || (CAT[b.key] ? "issues" : "explore")}" data-cat="${CAT[b.key] ? b.key : ""}">
             <h4>${esc(b.title)}</h4><p>${mdb(b.summary ?? b.text ?? "")}</p>${briefPoints(b.points || [])}</div>`).join("");
     } else if (state.tab === "explore") {
@@ -1296,31 +1422,7 @@
           + pick.endpointsAdded.slice(0, 30).map((n) => `<div class="row k"><span class="dot" style="color:${STATE.ok}">+</span><span class="nm">${esc(n)}</span></div>`).join("")
           + pick.endpointsRemoved.slice(0, 30).map((n) => `<div class="row k"><span class="dot" style="color:${SEV.high}">−</span><span class="nm">${esc(n)}</span></div>`).join("") : "");
     } else if (state.tab === "evidence") {
-      const rt = G.runtime;
-      html = "";
-      if (rt) {
-        if (rt.live) html += `<div class="note">Live · up to five minutes of server spans${rt.truncated ? " · truncated" : ""}</div>`;
-        for (const [i, steps] of (rt.replay || []).entries()) {
-          html += `<details class="note"><summary>Failed trace ${i+1} · ${steps.length} observed calls</summary>` +
-            steps.filter(s=>byId.has(s.id)).map(s => row(byId.get(s.id), esc(s.ms)+" ms", 'data-dtab="load"', "+"+s.start+" ms · "+(s.error?"Failed ":"")+s.status)).join("") + "</details>";
-        }
-        const routes = rt.routes.filter(r => byId.has(r.id));
-        html += `<div class="note">Observed server requests · ${rt.skipped} records unmatched or invalid. Select an API to compare the model.</div>`;
-        for (const failing of [true, false]) {
-          html += `<div class="grp">${failing ? "Failures grouped by route and status" : "Other traffic"}</div>`;
-          for (const r of routes.filter(r => Boolean(r.failed) === failing)) {
-            const summary = Object.entries(r.errors).map(([status, count]) => status+" × "+count).join(", ");
-            html += row(byId.get(r.id), esc(r.p95)+" ms p95", 'data-dtab="load"', r.count+" calls · "+(summary || "no errors"));
-          }
-        }
-      }
-      for (const [i, item] of (G.history || []).entries()) {
-        const prev = G.history[i-1];
-        const changes = prev ? [...item.endpoints.filter(x=>!prev.endpoints.includes(x)).map(x=>"+ "+x),
-          ...prev.endpoints.filter(x=>!item.endpoints.includes(x)).map(x=>"− "+x)] : [];
-        html += `<div class="grp">${esc(item.label)}</div><div class="note">${item.units} units · ${item.links} links · ${item.issues} issues · ${item.endpoints.length} APIs
-        ${changes.length ? `<details><summary>${changes.length} API changes</summary>${changes.map(esc).join("<br>")}</details>` : ""}</div>`;
-      }
+      html = monitor();
     } else if (state.tab === "people") {
       // who knows which code: ownership, areas, what each person touched lately, and where the team depends on one person
       const area = (n) => { const parts = (n.file || "").split("/"); return parts.length > 2 ? parts.slice(0, 2).join("/") : parts.length > 1 ? parts[0] : "(root)"; };
@@ -2422,6 +2524,7 @@
   requestAnimationFrame(placeFloorLabels);
   // loading screen: every step done, then fade out
   for (const [id, cls] of [["#boot-s1", "done"], ["#boot-s2", "done"], ["#boot-s3", "done"]]) { const el = $(id); if (el) el.className = cls; }
+  window.loadStage?.(4,"Workspace ready");
   $("#boot").classList.add("ready");
   requestAnimationFrame(() => $("#boot").classList.add("gone"));
   const fromHash = decodeURIComponent(location.hash.slice(1));
@@ -2450,7 +2553,7 @@
               const badge = $('#tabs [data-tab="evidence"] .n');
               if (badge) badge.textContent=G.runtime.routes.length;
               if (state.tab==="work" && !$("#list").contains(document.activeElement)) renderList();
-              if (state.tab === "evidence" && !$("#list details[open]")) renderList();
+              if (state.tab === "evidence" && ["Traffic","Traces"].includes(monitorPage) && !$("#list details[open]") && !$("#list").contains(document.activeElement)) renderList();
               if (state.dtab === "load" && state.sel && !sim.run && !$("#right").contains(document.activeElement)) renderDetail();
             }
           }
