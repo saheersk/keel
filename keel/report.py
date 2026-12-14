@@ -130,7 +130,18 @@ def wiring(g: dict, by_id: dict) -> list:
     return out
 
 
-SECTIONS = (header, change_impact, plain_words, issues, test_coverage, wiring)
+def architecture(g, by_id):
+    if "architecture" not in g:
+        return []
+    data = g["architecture"]
+    counts = collections.Counter(item["kind"] for item in data["resources"])
+    links = collections.Counter(item["kind"] for item in data["links"])
+    return ["### Architecture", "", *(f"- {k} · {v}" for k, v in sorted(counts.items())),
+            "", "Relationships", "", *(f"- {k} · {v}" for k, v in sorted(links.items())),
+            "", f"Skipped or partially parsed files · {len(data['warnings'])}. Open Architecture for evidence.", ""]
+
+
+SECTIONS = (header, architecture, change_impact, plain_words, issues, test_coverage, wiring)
 
 
 def render(g: dict) -> str:

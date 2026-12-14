@@ -14,7 +14,8 @@ license = { text = "MIT" }
 keel = "keel.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
+architecture = ["sqlglot>=27,<30", "graphql-core>=3.2,<3.3", "python-hcl2>=7,<8"]
+dev = ["pytest>=8", "ruff>=0.6", "sqlglot>=27,<30", "graphql-core>=3.2,<3.3", "python-hcl2>=7,<8"]
 
 [tool.setuptools]
 packages = ["keel", "keel.analyzers"]

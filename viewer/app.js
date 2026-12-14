@@ -1176,6 +1176,7 @@
     const gaps=cov?.endpoints?cov.endpoints.total-cov.endpoints.covered:null;
     const urgent=priorities.filter(f=>f.severity==="high").length;
     return `<section class="triage">
+      ${G.architecture?'<button data-architecture>Explore architecture →<small>Repositories, data, messaging, contracts and infrastructure</small></button>':""}
       <button data-goto="issues"><b>${urgent}</b> high priority</button>
       <button data-goto="tests"><b>${gaps??"—"}</b> APIs without linked tests</button>
       <button data-goto="impact">${G.diff?`<b>${G.diff.changed.length}</b> changed · ${G.diff.impacted.length} affected`:G.reviews?.length?"Compare saved branches →":"Changes · no base loaded"}</button>
