@@ -117,7 +117,13 @@ def link_http(nodes: dict, edges: list, calls: list) -> list:
     runs = served_by(nodes, edges)
     unresolved = []  # front-end calls whose URL keel could not work out (a generic wrapper building it at runtime)
     hosts = {"api.stripe.com": "Stripe", "api.openai.com": "OpenAI", "graph.facebook.com": "Facebook / Meta"}
+    trpc_routes = [(e, segments(e["path"])) for e in endpoints if "trpc" in segments(e["path"])]
     for c in calls:
+        if c.get("trpc") is not None:
+            hit = trpc_endpoint(c["trpc"], trpc_routes)
+            if hit:
+                edges.append({"source": c["source"], "target": hit["id"], "kind": "http", "line": c["line"]})
+            continue  # a tRPC call with no tRPC route mapped is not a missing endpoint: the route may live elsewhere
         url = c["path"]
         try:
             host = urlsplit(url).hostname if re.match("^https?://", url) else None
@@ -173,6 +179,25 @@ def link_http(nodes: dict, edges: list, calls: list) -> list:
             nodes[mid]["candidates"] = ambiguous
         edges.append({"source": c["source"], "target": mid, "kind": "http", "line": c["line"]})
     return unresolved
+
+
+def trpc_endpoint(procedure: list, routes: list) -> dict | None:
+    """The route a tRPC client call goes through. `procedure` is the client path (viewer.bookings.confirm).
+    A route like /api/trpc/{trpc} serves every procedure; /api/trpc/bookings/{trpc} serves those under
+    `bookings`. The route whose fixed parts after "trpc" all appear in the procedure, and the most of them
+    (then the deepest), wins."""
+    best, top = [], (-1, -1)
+    for e, segs in routes:
+        fixed = [s for s in segs[segs.index("trpc") + 1:] if not s.startswith(("{", ":", "["))]
+        if not all(f in procedure for f in fixed):
+            continue
+        # more fixed parts first; then the deeper router (viewer.bookings.x goes to /trpc/bookings, not /trpc/viewer)
+        score = (len(fixed), max((procedure.index(f) for f in fixed), default=-1))
+        if score > top:
+            best, top = [e], score
+        elif score == top:
+            best.append(e)
+    return best[0] if len(best) == 1 else None
 
 
 def link_tests(nodes: dict, edges: list, tests: list) -> None:

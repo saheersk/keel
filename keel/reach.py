@@ -12,7 +12,7 @@ from .linking import segments, segments_match
 SYSTEM = re.compile(r"/(webhooks?|hooks|callback|callbacks|cron|jobs?|health|healthz|status|ping|ready|live|metrics|oauth|sso|saml|stripe|paypal|slack|github|twilio|internal|admin/tasks|_next|well-known)(/|$)", re.I)
 
 REASONS = {
-    "trpc": "Called through tRPC, which keel does not follow yet",
+    "trpc": "A tRPC route no client call in this map goes through (keel reads trpc.x.y.useQuery() style calls)",
     "tests-only": "Only tests call it",
     "system": "Called by outside systems (webhooks, OAuth callbacks, cron, health checks)",
     "method": "The front end calls this address with a different method",

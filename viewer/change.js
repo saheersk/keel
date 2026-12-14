@@ -23,7 +23,8 @@
     // No watch list: fall back to the API requests and screens the change goes through.
     const doors = [...touched].map(id => byId.get(id)).filter(n => n && (n.k === 'endpoint' || n.k === 'page') && n.change !== 'removed');
     doors.sort((a, b) => (a.k === 'endpoint' ? 0 : 1) - (b.k === 'endpoint' ? 0 : 1) || (changed.has(b.id) ? 1 : 0) - (changed.has(a.id) ? 1 : 0));
-    return {kind: 'door', items: doors.map(n => ({id: n.id, label: nodeName(n.id), note: changed.has(n.id) ? 'edited' : n.k === 'page' ? 'screen' : 'reached'}))};
+    const where = n => (n.file || '').split('/').filter(x => !/^(apps|packages|src|pages|app|modules|index\.\w+|page\.\w+)$/.test(x)).slice(-2).join('/').replace(/\.[jt]sx?$/, '');
+    return {kind: 'door', items: doors.map(n => ({id: n.id, label: n.k === 'page' ? `${nodeName(n.id)} · ${where(n)}` : nodeName(n.id), note: changed.has(n.id) ? 'edited' : n.k === 'page' ? 'screen' : 'API'}))};
   }
 
   function facts() {

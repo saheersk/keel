@@ -121,6 +121,9 @@ def compute(cur: dict, before: dict, change: dict, found: list, old: list) -> di
     return report
 
 
+WIDE_REACH = 10  # entry points (API requests, jobs, screens): past this, a change deserves a careful look even if it is clean
+
+
 def risk(r: dict) -> dict:
     """One word for the whole change, and the reasons behind it, worst first."""
     why = []
@@ -143,6 +146,9 @@ def risk(r: dict) -> dict:
         why.append(("medium", f"{n} request{'s' if n != 1 else ''} do more database or outside work" if n else "new performance issues"))
     if rel["new"]:
         why.append(("medium", f"{len(rel['new'])} new reliability issue{'s' if len(rel['new']) > 1 else ''}"))
+    entries, screens = perf["reached"], len(r["api"]["screens"])
+    if entries + screens >= WIDE_REACH:
+        why.append(("medium", f"reaches {entries + screens} entry points ({entries} API requests or jobs, {screens} screens)"))
     if tests["code"] and tests["untestedCount"] / tests["code"] > 0.5:
         why.append(("medium", f"{tests['untestedCount']} of {tests['code']} changed parts have no test"))
     elif tests["untestedCount"]:
