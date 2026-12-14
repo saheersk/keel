@@ -547,7 +547,7 @@ body[data-view="map"] :is(#graph,#floors,#map-review,#jump){display:none!importa
 .work article{border-top:1px solid var(--edge);padding-top:10px;display:grid;gap:6px}
 .seg:has([data-profile]),.seg:has([data-sprof]){flex-wrap:wrap;max-height:100px;overflow:auto}
 [data-profile],[data-sprof]{overflow-wrap:anywhere;min-width:80px}
-</style></head>
+</style><link rel="stylesheet" href="workspace.css"></head>
 <body data-view="3d">
 <div id="graph"></div>
 <div class="fx vignette"></div><div class="fx scan"></div>
@@ -555,7 +555,7 @@ body[data-view="map"] :is(#graph,#floors,#map-review,#jump){display:none!importa
 <div id="system"></div>
 <div id="atlas"></div>
 <header class="hud" id="top">
-  <div class="brand"><div class="reactor"></div><div><b>KEEL</b><small id="meta"></small></div></div>
+  <div class="brand"><div class="reactor"></div><div><b>Keel</b><small id="meta"></small></div></div>
   <div class="views" id="views" title="how to draw the map"></div>
   <div class="gauges" id="gauges"></div>
 </header>
@@ -573,11 +573,11 @@ body[data-view="map"] :is(#graph,#floors,#map-review,#jump){display:none!importa
       <svg class="boot-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#081612" stroke="rgba(125,255,168,.35)"/><path fill="#8fffc0" d="M5 6h6v20H5zM14 14 21 6h7l-9 10 9 10h-7l-7-8z"/></svg>
       <div class="boot-word">KEEL</div>
     </div>
-    <div class="boot-name" id="boot-name">mapping your system</div>
+    <div class="boot-name" id="boot-name">Opening your workspace</div>
     <svg class="boot-graph" viewBox="-22 6 262 124" aria-hidden="true"><line class="fl" x1="24" y1="16" x2="236" y2="16"/><text class="lb" x="-20" y="18">SCREENS</text><line class="fl" x1="24" y1="42" x2="236" y2="42"/><text class="lb" x="-20" y="44">APP LOGIC</text><line class="fl" x1="24" y1="68" x2="236" y2="68"/><text class="lb" x="-20" y="70">API</text><line class="fl" x1="24" y1="94" x2="236" y2="94"/><text class="lb" x="-20" y="96">SERVER</text><line class="fl" x1="24" y1="120" x2="236" y2="120"/><text class="lb" x="-20" y="122">DATA</text><path class="ed" style="--d:0.27s" d="M40 16L70 42"/><path class="ed" style="--d:0.27s" d="M120 16L70 42"/><path class="ed" style="--d:0.27s" d="M120 16L170 42"/><path class="ed" style="--d:0.27s" d="M200 16L170 42"/><path class="ed" style="--d:0.46s" d="M70 42L50 68"/><path class="ed" style="--d:0.46s" d="M70 42L120 68"/><path class="ed" style="--d:0.46s" d="M170 42L120 68"/><path class="ed" style="--d:0.46s" d="M170 42L190 68"/><path class="ed" style="--d:0.66s" d="M50 68L85 94"/><path class="ed" style="--d:0.66s" d="M120 68L85 94"/><path class="ed" style="--d:0.66s" d="M120 68L155 94"/><path class="ed" style="--d:0.66s" d="M190 68L155 94"/><path class="ed" style="--d:0.85s" d="M85 94L60 120"/><path class="ed" style="--d:0.85s" d="M85 94L120 120"/><path class="ed" style="--d:0.85s" d="M155 94L180 120"/><circle class="nd" style="--d:0.17s" cx="40" cy="16" r="4.2"/><circle class="nd" style="--d:0.17s" cx="120" cy="16" r="4.2"/><circle class="nd" style="--d:0.17s" cx="200" cy="16" r="4.2"/><circle class="nd" style="--d:0.36s" cx="70" cy="42" r="4.2"/><circle class="nd" style="--d:0.36s" cx="170" cy="42" r="4.2"/><circle class="nd" style="--d:0.56s" cx="50" cy="68" r="4.2"/><circle class="nd" style="--d:0.56s" cx="120" cy="68" r="4.2"/><circle class="nd" style="--d:0.56s" cx="190" cy="68" r="4.2"/><circle class="nd" style="--d:0.76s" cx="85" cy="94" r="4.2"/><circle class="nd" style="--d:0.76s" cx="155" cy="94" r="4.2"/><rect class="nd data" style="--d:0.95s" x="54" y="116" width="12" height="8" rx="2"/><rect class="nd data" style="--d:0.95s" x="114" y="116" width="12" height="8" rx="2"/><rect class="nd data" style="--d:0.95s" x="174" y="116" width="12" height="8" rx="2"/><circle class="sig" r="2" opacity="0"><set attributeName="opacity" to="1" begin="1.1s"/><animateMotion dur="2.2s" begin="1.1s" repeatCount="indefinite" path="M120 16L170 42L120 68L155 94L180 120"/></circle></svg>
     <ol class="boot-steps">
-      <li id="boot-s1" class="on">Reading graph.js <b id="boot-units"></b></li>
-      <li id="boot-s2">Laying out 5 floors <b id="boot-links"></b></li>
+      <li id="boot-s1" class="on">Loading the code map <b id="boot-units"></b></li>
+      <li id="boot-s2">Positioning layers <b id="boot-links"></b></li>
       <li id="boot-s3">Linking calls, tests and owners <b></b></li>
     </ol>
     <div class="boot-bar"><i></i></div>
@@ -587,7 +587,10 @@ body[data-view="map"] :is(#graph,#floors,#map-review,#jump){display:none!importa
 <script src="graph.js"></script>
 <script>
   (function (K, d) {
-    if (!K) return;
+    if (!K) {
+      d.getElementById("boot-name").textContent="Could not read graph.js. Rebuild the map and keep its files together.";
+      return;
+    }
     var n = (K.nodes || []).length, e = (K.edges || []).length, f = function (x) { return x.toLocaleString(); };
     d.getElementById("boot-name").textContent = (K.meta && K.meta.name ? K.meta.name : "your system") + (K.meta && K.meta.head ? " · " + (K.meta.branch || "") + "@" + K.meta.head : "");
     d.getElementById("boot-units").textContent = f(n) + " units";
@@ -598,5 +601,5 @@ body[data-view="map"] :is(#graph,#floors,#map-review,#jump){display:none!importa
 </script>
 <script src="work.js"></script><script src="app.js"></script>
 <script src="failures.js"></script><script src="system.js"></script><script src="atlas.js"></script>
-</body>
+<script src="workspace.js"></script></body>
 </html>

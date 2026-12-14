@@ -229,6 +229,19 @@
     }
     return (S.extCallers = out);
   }
+  function serviceIcon(b) {
+    const glyphs={
+      client:"M3 4h18v13H3zM8 21h8m-4 0v-4",
+      db:"M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0",
+      cache:"M3 7l9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5",
+      queue:"M2 7h5v10H2zM10 7h5v10h-5zM18 7h4v10h-4z",
+      ext:"M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3q-8 9 0 18 8-9 0-18",
+      api:"M3 4h18v6H3zM3 14h18v6H3zM6 7h1m-1 10h1"
+    };
+    const type=b.id==="replica"?"db":b.id==="queue"?"queue":b.kind;
+    const tint=({db:"#7bbdfd",client:"#c3a5ff",cache:"#ffaf78",ext:"#f8d080",queue:"#fb9db3"})[type]||"#74e6c2";
+    return `<g transform="translate(12 9) scale(.78)"><path d="${glyphs[type]||glyphs.api}" stroke="${tint}" stroke-width="1.8" stroke-linejoin="round" fill="none"/></g>`;
+  }
   function layout(sys) {
     const boxes = [];
     const add = (id, x, y, title, sub, kind = "", extra = {}) => { const b = { id, x, y, w: 170, h: 78, title, sub, kind, ...extra }; boxes.push(b); return b; };
@@ -325,6 +338,8 @@
       for (const b of boxes) starts.set(b.x, Math.min(starts.get(b.x) ?? Infinity, b.y));
       for (const b of boxes) b.y += 32 - starts.get(b.x);
     }
+    const minY=Math.min(...boxes.map(b=>b.y));
+    for(const box of boxes){box.x*=1.18;box.y=35+(box.y-minY)*1.12;box.w+=34;}
     return { boxes, links: links.filter((l) => ids.has(l[0]) && ids.has(l[1])) };
   }
   function boxLoad(b, r) {
@@ -511,7 +526,8 @@
     const svg = port.querySelector("svg");
     const {width, height} = svg.viewBox.baseVal;
     const fit = Math.min(port.clientWidth / width, port.clientHeight / height);
-    const scale = mode === "fit" ? fit : mode === "read" ? Math.max(1, Math.min(1.4, fit)) : mode;
+    // readable: show everything when it still reads well at 80% or more, otherwise 100% and scroll
+    const scale = mode === "fit" ? fit : mode === "read" ? (fit >= 0.8 ? Math.min(1.4, fit) : 1) : mode;
     svg.style.width = width * scale + "px";
     svg.style.height = height * scale + "px";
     $(".sys-scale").textContent = Math.round(scale * 100) + "%";
@@ -654,8 +670,8 @@
           ${links.map((l, i) => `<path id="sl${i}" d="${path(l)}" fill="none" stroke="${C.edge}" opacity="${connected(l) ? (links.length > 30 && !focusBox ? 0.35 : 1) : 0.09}" stroke-width="1.4" ${l[2] === "ext" || l[2] === "job" ? 'stroke-dasharray="4 4"' : ""}/>`).join("")}
           <g id="syspk"></g>
           ${boxes.map((b) => { const u = boxLoad(b, r); const col = b.kind === "client" ? C.ok : tone(u);
-            return `<g class="sbox ${S.pick === b.id ? "picked" : ""}" role="button" tabindex="0" aria-label="${esc(b.title)}: show what it does" data-box="${esc(b.id)}" transform="translate(${b.x},${b.y})"><rect width="${b.w}" height="${b.h}" rx="6" fill="rgba(10,20,17,.92)" stroke="${active === b.id ? color : col}" stroke-width="${active === b.id ? 3 : 1}"/>
-              <title>${esc(b.title)} · ${esc(b.sub)}</title><text x="12" y="22" class="sb-t">${esc(short(b.title,18))}</text><text x="12" y="39" class="sb-s">${active === b.id ? (S.repaired ? "Fix simulated" : "Simulated outage") : esc(short(b.sub,21))}</text>
+            return `<g class="sbox ${S.pick === b.id ? "picked" : ""}" role="button" tabindex="0" aria-label="${esc(b.title)}: show what it does" data-box="${esc(b.id)}" transform="translate(${b.x},${b.y})"><rect width="${b.w}" height="${b.h}" rx="11" fill="#141c2a" stroke="${active === b.id ? color : col}" stroke-width="${active === b.id ? 3 : 1}"/>
+              <title>${esc(b.title)} · ${esc(b.sub)}</title>${serviceIcon(b)}<text x="38" y="23" class="sb-t">${esc(short(b.title,18))}</text><text x="12" y="39" class="sb-s">${active === b.id ? (S.repaired ? "Fix simulated" : "Simulated outage") : esc(short(b.sub,21))}</text>
               ${b.kind === "client" ? "" : `<rect x="12" y="52" width="${b.w - 64}" height="7" rx="2" fill="rgba(125,255,168,.08)"/><rect x="12" y="52" width="${Math.min(1, u) * (b.w - 64)}" height="7" rx="2" fill="${col}"/>
               <text x="${b.w - 12}" y="59" text-anchor="end" class="sb-v" fill="${col}">${b.kind === "ext" || b.kind === "int" ? fmt(r.load.ext) + "/s" : u >= 2 ? fmt(u) + "× over" : Math.round(u * 100) + "%"}</text>`}</g>`; }).join("")}
         </svg></div>
@@ -684,30 +700,35 @@
     port.scrollTo(left, top);
     resizeBoard.observe(port);
     S.paths = links.map((_, i) => $(`#sl${i}`));
+    S.lengths=S.paths.map(path=>path.getTotalLength());
   }
 
   // moving dots: one stream per link, the rate follows traffic, red share follows the failure rate
   function tick() {
     S.raf = requestAnimationFrame(tick);
     const g = $("#syspk");
+    if(document.body.classList.contains("motion")){if(g?.firstChild)g.replaceChildren();return}
     if (!g || !S.paths?.length || document.body.dataset.view !== "system") return;
     const r = S.result;
-    const spawn = Math.min(1.5, 0.08 + Math.log10(1 + S.rps) * 0.12);
+    const now=performance.now(), dt=Math.min(2.5,(now-(S.lastTick||now-16.67))/16.67);S.lastTick=now;
+    const spawn = dt*Math.min(1.5, 0.08 + Math.log10(1 + S.rps) * 0.12);
     S.streams.forEach(({l, i}) => {
       if (Math.random() < spawn * Math.min(1, 12 / S.streams.length) * (l[2] === "req" ? 1 : 0.5)) S.packets.push({ i, t: 0, bad: Math.random() < r.fail, speed: 0.006 + Math.random() * 0.006 });
     });
     if (S.packets.length > 400) S.packets.splice(0, S.packets.length - 400);
-    let out = "";
+    let drawn=0;
     S.packets = S.packets.filter((pk) => {
-      pk.t += pk.speed;
+      pk.t += pk.speed*dt;
       const el = S.paths[pk.i];
       if (!el || pk.t >= 1) return false;
       if (pk.bad && pk.t > 0.8) return false;  // failed requests die before they arrive
-      const pt = el.getPointAtLength(pk.t * el.getTotalLength());
-      out += `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="2.6" fill="${pk.bad ? C.bad : C.ok}"/>`;
+      const pt=el.getPointAtLength(pk.t*S.lengths[pk.i]);
+      let dot=g.children[drawn++];
+      if(!dot){dot=document.createElementNS("http://www.w3.org/2000/svg","circle");dot.setAttribute("r","2.8");g.append(dot)}
+      dot.setAttribute("cx",pt.x);dot.setAttribute("cy",pt.y);dot.setAttribute("fill",pk.bad?C.bad:C.ok);
       return true;
     });
-    g.innerHTML = out;
+    while(g.childElementCount>drawn)g.lastChild.remove();
   }
 
   function mount() {

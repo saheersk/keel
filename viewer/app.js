@@ -12,6 +12,12 @@
 
   // ================================================================ vocabulary
   const LAYERS = (G.meta.layers || []).map((l) => (typeof l === "string" ? { name: l, about: "" } : l));
+  // Older snapshots identified some Next.js API exports as screens.
+  const handled = new Set(G.edges.filter(e=>e.kind==="handles").map(e=>e.target));
+  for(const n of G.nodes)if(handled.has(n.id)&&n.lang==="ts"&&/(^|\/)(pages|app)\/api\//.test(n.file||"")){
+    n.kind="handler";n.layer=3;
+  }
+  for(const n of G.nodes)if(n.kind==="page" && /^export const [A-Z_]+:\s*Record<.*ReactNode/.test(n.code||""))n.kind="component";
   const KINDS = {
     page:             { label: "Screen",           size: 5,   shape: "box" },
     component:        { label: "Component",        size: 1.4, shape: "cube" },
@@ -27,12 +33,12 @@
     external:         { label: "Outside service",  size: 5,   shape: "portal" },
     test:             { label: "Test",             size: 1.4, shape: "tetra" },
   };
-  const GREENS = ["#a9ead0", "#7fc8ae", "#c6f59a", "#5fc795", "#e1e8a8", "#c6ff8a"];
+  const GREENS = ["#83baff","#b09bff","#62e8c5","#f5bb73","#77ceef","#b4de7e"];
   const VIEWS = {
-    map: { label: "Map", bg: "#070f0d", floor: GREENS, dim: "#1b2b26", bloom: 0 },
-    "2d": { label: "2D", hidden: true, bg: "#070f0d", floor: GREENS, dim: "#1b2b26", bloom: 0 },
-    "3d": { label: "3D", bg: "#070f0d", floor: GREENS, dim: "#16241f", bloom: 0.16 },
-    system: { label: "System", bg: "#070f0d", floor: GREENS, dim: "#16241f", bloom: 0 },
+    map: { label: "Map", bg: "#0b0e15", floor: GREENS, dim: "#1b2b26", bloom: 0 },
+    "2d": { label: "2D", hidden: true, bg: "#0b0e15", floor: GREENS, dim: "#1b2b26", bloom: 0 },
+    "3d": { label: "3D", bg: "#0b0e15", floor: GREENS, dim: "#16241f", bloom: 0.16 },
+    system: { label: "System", bg: "#0b0e15", floor: GREENS, dim: "#16241f", bloom: 0 },
   };
   const EDGE = {
     http: "#7dffa8", calls: "#8fb8a8", renders: "#a9ead0", handles: "#7dffa8", depends: "#5c7a6e",
@@ -259,15 +265,17 @@
   const KEY_KINDS = new Set(["page", "endpoint", "missing_endpoint", "handler", "service", "job", "table", "external", "test"]);
   const important = (n) => KEY_KINDS.has(n.k) || n.change || n.worst === "high" || n.worst === "medium" || (n.degree || 0) >= 8
     || (state.flow && state.flow.all.has(n.id)) || n.id === state.sel;
-  const visible = (n) => state.tour ? state.tour.points.has(n?.id) : !!n && !state.hiddenFloors.has(n.layer) && (state.listFocus ? state.listFocus.has(n.id) || (n.k === "test" && state.listFocusTests) : state.detail === "all" || important(n) || (LIBRARY && nodes.length > 3000)) && (!state.isolate || !state.flow || state.flow.all.has(n.id));
+  const visible = (n) => state.tour ? state.tour.points.has(n?.id) : !!n && !state.hiddenFloors.has(n.layer) && (state.listFocus ? state.listFocus.has(n.id) || (!state.prOnly && n.k === "test" && state.listFocusTests) : state.detail === "all" || important(n) || (LIBRARY && nodes.length > 3000)) && (!state.isolate || !state.flow || state.flow.all.has(n.id));
   const nodeColor = (n) => state.tour ? (n.id===state.focus ? "#93ffbf" : n.id===state.tour.cur?.from ? "#e3f1ff" : "#48756a") : (n.id === state.focus ? "#88ffc2" : inScope(n) ? baseColor(n) : theme().dim);
   const nodeScale = (n) => (n.id === state.focus ? 1.35 : inScope(n) ? 1 : 0.45) * (KINDS[n.k]?.size ?? 1.5) * (1 + Math.sqrt(n.degree || 0) * 0.15);
   const activeLink = l => state.tour ? idOf(l.target) === state.focus : state.flow?.links.has(l);
   const linkColor = (l) => {
     if(state.tour) return activeLink(l)?"#93ffbf":"#264d40";
+    if(!state.flow && state.colorMode==="change" && l.change)return l.change==="removed"?STATE.removed:STATE.added;
+    if(document.body.classList.contains("theme"))return state.flow ? (state.flow.links.has(l)?"#076484":"rgba(63,88,111,.05)") : "rgba(30,81,125,.19)";
     if (state.flow) return state.flow.links.has(l) ? EDGE[l.kind] ?? "#8fb8a8" : "rgba(60,90,80,0.04)";
     if (state.colorMode === "change") return l.change === "removed" ? STATE.removed : l.change === "added" ? STATE.added : "rgba(80,120,100,0.06)";
-    return "rgba(125,255,168,0.07)";
+    return "rgba(117,211,199,0.13)";
   };
 
   // ================================================================ problem chips: colour only where something matters
@@ -306,30 +314,18 @@
   }
 
   function nodeObject(n) {
-    const g = new THREE.Group();
     const dim = !state.tour && !inScope(n);
-    const s = Math.cbrt(nodeScale(n)) * 4.2;
+    const s = Math.cbrt(nodeScale(n)) * (dim ? 3 : n.id===state.sel ? 7 : important(n) ? 5.2 : 4.2);
     const shape = state.view === "2d" ? "flat" : state.view === "3d" ? (["page", "table", "external"].includes(n.k) ? "box" : "cube") : KINDS[n.k]?.shape ?? "cube";
     const mesh = new THREE.Mesh(geo[shape], material(nodeColor(n), dim));
     mesh.scale.setScalar(state.tour ? (n.id===state.focus || n.id===state.tour.cur?.from ? 17 : 9) : s);
-    g.add(mesh);
-    const labelled = !state.tour && !dim && (state.labels === "all" || (state.labels !== "none" && (["page", "table", "external", "job", "missing_endpoint"].includes(n.k) || (state.flow && state.flow.all.has(n.id)) || n.id === state.sel)));
-    if (labelled) {
-      const txt = shortName(n);
-      const t = new SpriteText(txt.length > 40 ? txt.slice(0, 39) + "…" : txt, n.k === "page" || n.k === "table" ? 3.4 : 2.6,
-        n.id === state.sel ? "#ffffff" : "#b9d6c8");
-      t.fontFace = MONO;
-      t.material.depthWrite = false;
-      t.position.y = s * 0.9 + 4;
-      g.add(t);
-    }
     // Status text lives in a screen-space review list, independent of zoom.
     const chip = chipFor(n);
-    if (chip && !state.tour) {
+    if (chip && !state.tour && !dim) {
       mesh.material = material(chip.color, false);
       if (!state.sel) mesh.scale.multiplyScalar(1.28);
     }
-    return g;
+    return mesh;
   }
 
   // Limit GPU objects and force calculations for the overview. Search still uses the full index.
@@ -351,6 +347,8 @@
       if (visible(n) && !keep.has(n.id)) { shown.push(n); keep.add(n.id); }
     }
     for (const id of [state.sel,state.focus]) if (id && !keep.has(id) && byId.has(id)) { shown.push(byId.get(id)); keep.add(id); }
+    // Keep stable ordering when an existing unit is selected. Reordering starts a new force simulation.
+    shown.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
     return {nodes:shown,links:links.filter(l => keep.has(idOf(l.source)) && keep.has(idOf(l.target))).slice(0,4000)};
   }
   function problemTab(n) {
@@ -430,16 +428,17 @@
     .nodeVisibility(visible)
     .linkVisibility((l) => visible(byId.get(idOf(l.source))) && visible(byId.get(idOf(l.target))))
     .linkColor(linkColor).linkOpacity(0.7)
-    .linkWidth((l) => (activeLink(l) ? state.tour ? 3 : 1 : 0))
-    .linkDirectionalParticles((l) => (activeLink(l) ? 2 : 0))
+    .linkWidth((l) => (activeLink(l) ? state.tour ? 3 : 1.45 : 0))
+    .linkDirectionalParticles((l) => (activeLink(l) && !document.body.classList.contains("motion") ? 2 : 0))
     .linkDirectionalParticleWidth(2.2).linkDirectionalParticleSpeed(0.006)
     .linkDirectionalParticleColor((l) => EDGE[l.kind] ?? "#fff")
     .linkDirectionalArrowLength((l) => (activeLink(l) ? 4 : 0)).linkDirectionalArrowRelPos(1)
     .linkDirectionalArrowColor((l) => EDGE[l.kind] ?? "#fff")
+    .onNodeRightClick((n,event)=>{event.preventDefault();window.keelMenu?.(n.id,event)})
     .onNodeClick(n => state.tour ? tourMove(state.tour.steps.findIndex(s=>s.id===n.id)-state.tour.i) : inspect(n))
     .onBackgroundClick(() => { if (!state.tour) select(null); })
     .onEngineStop(() => { if (state.fitPending) { state.fitPending = false; fit(); } })
-    .cooldownTicks(240).warmupTicks(30);
+    .cooldownTicks(large?65:110).warmupTicks(1);
   graph.d3Force("charge").strength(-60).distanceMax(520);
   const RADIUS = 620;  // keep every floor inside its disc, so loose units do not drift off and shrink the view
   graph.d3Force("contain", () => {
@@ -465,9 +464,9 @@
     // 3D: square pixel-grid floors with a thin outline in the floor's colour
     const grid = new THREE.GridHelper(1400, 36, 0x7dffa8, 0x1f3a30);
     grid.position.y = y;
-    for (const m of [].concat(grid.material)) { m.transparent = true; m.opacity = 0.14; m.depthWrite = false; }
+    for (const m of [].concat(grid.material)) { m.transparent = true; m.opacity = 0.055; m.depthWrite = false; }
     scenery["3d"].add(grid);
-    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(1400, 1400)), new THREE.LineBasicMaterial({ color: VIEWS["3d"].floor[i], transparent: true, opacity: 0.35 }));
+    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(1400, 1400)), new THREE.LineBasicMaterial({ color: VIEWS["3d"].floor[i], transparent: true, opacity: 0.24 }));
     edge.rotation.x = -Math.PI / 2; edge.position.y = y; scenery["3d"].add(edge);
     // 2D: one column per floor, read left to right
     const colm = new THREE.Mesh(new THREE.PlaneGeometry(PER_ROW * CELL + 30, 2400), new THREE.MeshBasicMaterial({ color: VIEWS["2d"].floor[i], transparent: true, opacity: 0.025, depthWrite: false }));
@@ -478,6 +477,7 @@
 
   function applyView(view) {
     if (state.tour) { stopTour(); renderDetail(); }
+    clearTimeout(state.fitTimer);state.fitPending=false;
     localStorage.setItem("keel.view", view);
     document.body.dataset.view = view;
     if (view === "system") {  // the system-design board lives in system.js; the 3D scene pauses behind it
@@ -488,6 +488,7 @@
     }
     graph.resumeAnimation();
     state.view = view;
+    if(state.tab==="routes")state.scope=null;
     matCache.forEach((m) => m.dispose()); matCache.clear();
     for (const [k, g] of Object.entries(scenery)) g.visible = k === view;
     graph.backgroundColor(theme().bg);
@@ -507,19 +508,35 @@
     state.fitPending = true;
     graph.d3ReheatSimulation();
     clearTimeout(state.fitTimer);
-    state.fitTimer = setTimeout(() => { state.fitPending = false; fit(); }, view === "2d" ? 300 : 2200);
+    state.fitTimer = setTimeout(() => { state.fitPending = false; fit(); }, view === "2d" ? 220 : 450);
     renderViews(); refresh();
   }
 
   // fit the visible units into the space between the side panels
+  // Hidden panels have a zero rect, not a usable canvas boundary.
+  function sceneBounds() {
+    const left = Math.max(...["#tabs","#left"].map(id => $(id).getBoundingClientRect().right)) + 16;
+    const right = innerWidth - $("#right").offsetWidth - 16;
+    const top = $("#top").offsetHeight + 12;
+    const bottom = innerHeight - $("#bar").offsetHeight - 18;
+    return {left, right, top, bottom};
+  }
   function fit() {
+    if(state.tour || state.view!=="3d")return;
     const side = $("#left").getBoundingClientRect().right;
-    graph.zoomToFit(700, state.view === "2d" ? 60 + side / 2 : 60 + side / 3, (n) => visible(n));
+    if(state.view==="3d"){
+      const shown=graph.graphData().nodes.filter(n=>visible(n)&&inScope(n));
+      if(shown.length)return frameIds(new Set(shown.map(n=>n.id)),650);
+    }
+    graph.zoomToFit(650,Math.min(innerHeight*.21,60+side/3),visible);
   }
   function refresh() {
-    if (large || state.scope || state.scoped) {
+    if(!state.tour && (state.view==="map"||state.view==="system"))return;
+    if (!state.tour && (large || state.scope || state.scoped)) {
       const data = sceneData();
-      if (state.view !== "map" && state.view !== "system") graph.graphData(data);
+      const prior=graph.graphData();
+      if(prior.nodes.length!==data.nodes.length || prior.links.length!==data.links.length ||
+          prior.nodes.some((n,i)=>n!==data.nodes[i]) || prior.links.some((l,i)=>l!==data.links[i])) graph.graphData(data);
       state.scoped = !!state.scope;
       $("#meta").innerHTML = esc(G.meta.name + " · " + data.nodes.length + " of " + nodes.length + " units") + (state.scope ? ` · inside one part <button class="scope-x" data-unscope title="show the whole map again">× show all</button>` : " · search all");
     }
@@ -531,11 +548,15 @@
   function flyTo(n, dist = 110) {
     clearTimeout(state.fitTimer);
     state.fitPending = false;
-    if (n?.x === undefined) return;
+    if (n?.x === undefined) {
+      requestAnimationFrame(()=>{if(state.sel===n?.id)fit()});
+      return;
+    }
     controls.autoRotate = false;
     if (state.view === "2d") return graph.cameraPosition({ x: n.x, y: n.y, z: dist * 3.2 }, { x: n.x, y: n.y, z: 0 }, 900);
+    if(state.flow?.all.size>1)return frameIds(state.flow.all,550);
     const target = {x:n.x, y:n.y, z:n.z || 0};
-    graph.cameraPosition({ x: target.x, y: target.y + dist * 0.32, z: target.z + dist }, target, 650);
+    graph.cameraPosition({ x: target.x, y: target.y + dist * 0.32, z: target.z + dist }, target, document.body.classList.contains("motion")?0:540);
   }
 
   // frame a set of units: centred on them, never closer than a few units' width. zoomToFit cannot do this for a path of
@@ -544,45 +565,102 @@
     clearTimeout(state.fitTimer);
     state.fitPending = false;
     const ns = graph.graphData().nodes.filter((n) => ids.has(n.id) && Number.isFinite(n.x) && Number.isFinite(n.y));
-    if (!ns.length) return fit();
-    controls.autoRotate = false;
+    if (!ns.length) return;
+    if(state.sel || state.flow)controls.autoRotate = false;
     const lo = { x: Infinity, y: Infinity, z: Infinity }, hi = { x: -Infinity, y: -Infinity, z: -Infinity };
     for (const n of ns) for (const a of ["x", "y", "z"]) { const v = n[a] || 0; lo[a] = Math.min(lo[a], v); hi[a] = Math.max(hi[a], v); }
     const c = { x: (lo.x + hi.x) / 2, y: (lo.y + hi.y) / 2, z: (lo.z + hi.z) / 2 };
-    const r = Math.max(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z) / 2;
     const half = Math.tan(((graph.camera().fov || 40) * Math.PI) / 360);  // visible half-height per unit of distance
-    const dist = Math.max(320, (r / half) * 1.45);  // room for the top bar and the bottom bar
+    const {left,right,top,bottom}=sceneBounds();
+    const available=Math.max(240,right-left);
+    const horizontal=(hi.x-lo.x)/2;
+    const vertical=(hi.y-lo.y)/2+(hi.z-lo.z)*.13;
+    const dist=Math.max(320,(Math.max(vertical*1.16*innerHeight/Math.max(180,bottom-top),horizontal*innerHeight/available*1.14)/half)+(hi.z-lo.z)*.35);
+    if(document.body.classList.contains("motion"))ms=0;  // room for the top bar and the bottom bar
     if (state.view === "2d") return graph.cameraPosition({ x: c.x, y: c.y, z: dist * 1.5 }, c, ms);
     graph.cameraPosition({ x: c.x, y: c.y + dist * 0.3, z: c.z + dist }, c, ms);
   }
 
   // ================================================================ floor labels, pinned to the floors on screen
   function renderFloors() {
-    $("#floors").innerHTML = LAYERS.map((l, i) => perFloor[i] ? `<div class="fl ${state.hiddenFloors.has(i) ? "off" : ""} ${state.focusFloor === i ? "focus" : ""}" data-floor="${i}" style="--c:${floorColor(i)}" title="click: highlight this floor">
-        <span class="no">${i + 1}</span><div><span class="nm">${esc(l.name)}</span><span class="ct">${perFloor[i]}</span><span class="ab">${esc(l.about)}</span></div>
+    const counts = Array(LAYERS.length).fill(0);
+    for(const n of graph.graphData().nodes)if(visible(n))counts[n.layer]++;
+    scenery["3d"].children.forEach((mesh,i)=>mesh.visible=!!counts[Math.floor(i/2)]);
+    $("#floors").innerHTML = LAYERS.map((l, i) => perFloor[i] ? `<div class="fl ${!counts[i]?"empty":""} ${state.hiddenFloors.has(i) ? "off" : ""} ${state.focusFloor === i ? "focus" : ""}" data-floor="${i}" style="--c:${floorColor(i)}" title="click: highlight this floor">
+        <span class="no">${i + 1}</span><div><span class="nm">${esc(l.name)}</span><span class="ct" title="Visible / total · ${counts[i]} / ${perFloor[i]}">${counts[i]}</span><span class="ab">${esc(l.about)}</span></div>
         <span class="eye" data-eye="${i}" title="${state.hiddenFloors.has(i) ? "show" : "hide"} this floor">${state.hiddenFloors.has(i) ? "◌" : "◉"}</span></div>` : "").join("");
   }
   const tmp = new THREE.Vector3();
+  // Project labels in CSS pixels so zoom never makes the text unreadable.
+  const names=document.createElement("div");
+  names.id="nodeNames";document.body.append(names);
+  let lastNames=0;
+  function labelNodes(cam,left,right,top,bottom){
+    if(performance.now()-lastNames<60)return;
+    lastNames=performance.now();
+    if(state.labels==="none"){names.replaceChildren();return}
+    const used=[], placed=document.createDocumentFragment();
+    const priority=n=>n.id===state.sel?1e8:((n.degree||0)+(n.k==="endpoint"?50:0));
+    const candidates=graph.graphData().nodes.filter(n=>visible(n)&&inScope(n)&&Number.isFinite(n.x)
+      &&(state.labels==="all"||state.flow||["endpoint","page","table","external","job","missing_endpoint"].includes(n.k)));
+    for(const n of candidates.sort((a,b)=>priority(b)-priority(a))){
+      tmp.set(n.x,n.y,n.z||0).project(cam);
+      const x=Math.round((1+tmp.x)*innerWidth/2), y=Math.round((1-tmp.y)*innerHeight/2)-35;
+      if(tmp.z>1||tmp.z< -1||x<left||x>right||y<top||y>bottom)continue;
+      const text=shortName(n),width=Math.min(195,text.length*8+24);
+      const l=Math.max(left,Math.min(x-width/2,right-width));
+      if(right-left<width||used.some(b=>l<b.r+5&&l+width>b.l-5&&Math.abs(y-b.y)<33))continue;
+      used.push({l,r:l+width,y});
+      const el=document.createElement("button");
+      el.style.cssText=`left:${l}px;top:${y}px;width:${width}px;--t:${floorColor(n.layer)}`;
+      el.textContent=text;el.title=n.name;el.dataset.unit=n.id;el.onclick=()=>select(n.id,{fly:true});placed.append(el);
+      if(used.length>=(state.labels==="all"?50:15))break;
+    }
+    // Keep hovered labels in place across camera frames.
+    for(const item of placed.children){
+      const index=Array.prototype.indexOf.call(placed.children,item);
+      const existing=names.children[index];
+      if(!existing){names.append(item.cloneNode(true));names.lastChild.onclick=item.onclick;continue}
+      if(existing.title!==item.title){existing.textContent=item.textContent;existing.title=item.title}
+      existing.onclick=item.onclick;
+      if(existing.style.cssText!==item.style.cssText)existing.style.cssText=item.style.cssText;
+    }
+    while(names.childElementCount>placed.childElementCount)names.lastChild.remove();
+  }
   function placeFloorLabels() {
-    if(state.tour){pinTourLabels();requestAnimationFrame(placeFloorLabels);return;}
+    if(state.tour){if(graph.camera().view?.enabled)graph.camera().clearViewOffset();pinTourLabels();requestAnimationFrame(placeFloorLabels);return;}
+    if(state.view!=="3d"){if(graph.camera().view?.enabled)graph.camera().clearViewOffset();requestAnimationFrame(placeFloorLabels);return}
     const cam = graph.camera();
-    const left = $("#left").getBoundingClientRect().right + 16;
-    const right = state.sel ? $("#right").getBoundingClientRect().left - 16 : innerWidth - 16;
-    const top = $("#top").getBoundingClientRect().bottom + 10, bottom = $("#bar").getBoundingClientRect().top - 30;
-    document.querySelectorAll(".fl").forEach((el) => {
-      const i = +el.dataset.floor;
-      if (state.view === "2d") tmp.set(colX(i), 0, 0); else tmp.set(0, layerY(i), 0);
-      tmp.project(cam);
-      const sx = ((tmp.x + 1) / 2) * innerWidth, sy = ((1 - tmp.y) / 2) * innerHeight;
-      if (state.view === "2d") {  // clamp the label to its column's width on screen
-        tmp.set(colX(i) + (PER_ROW * CELL) / 2, 0, 0).project(cam);
-        el.style.maxWidth = Math.max(60, 2 * (((tmp.x + 1) / 2) * innerWidth - sx)) + "px";
-      } else el.style.maxWidth = "";
-      const x = state.view === "2d" ? sx - el.offsetWidth / 2 : left;
-      const y = state.view === "2d" ? top : sy - el.offsetHeight / 2;
-      const off = tmp.z > 1 || (state.view === "2d" ? x < left - 20 || x + el.offsetWidth > right + 20 : y < top || y > bottom);
-      el.style.visibility = off ? "hidden" : "visible";
-      el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    const {left,right,top,bottom}=sceneBounds();
+    const xOffset=Math.round((innerWidth-left-right)/2);
+    const yOffset=Math.round((innerHeight-top-bottom)/2);
+    const view=cam.view;
+    if(!view?.enabled || view.offsetX!==xOffset || view.offsetY!==yOffset ||
+       view.fullWidth!==innerWidth || view.fullHeight!==innerHeight)
+      cam.setViewOffset(innerWidth,innerHeight,xOffset,yOffset,innerWidth,innerHeight);
+    // Project the floor centres, then pack labels into the visible height.
+    // Even when a plane is outside the camera, its label remains reachable.
+    const panels=[...document.querySelectorAll("#floors .fl")];
+    const space=right-left;
+    const mobile=space<450;
+    const gap=Math.min(40,(bottom-top-8)/Math.max(1,panels.length));
+    const rail=$("#floors");
+    rail.classList.toggle("compact",space<700);
+    rail.classList.toggle("narrow",mobile);
+    rail.style.visibility=space<135?"hidden":"visible";
+    labelNodes(cam,left+(mobile?0:space<700?130:196),right,top+(mobile?88:38),bottom);
+    const positions=panels.map(el=>{
+      const i=Number(el.dataset.floor);
+      tmp.set(0,layerY(i)-8,0).project(cam);
+      return {el,y:(1-tmp.y)*innerHeight/2-16};
+    }).sort((a,b)=>a.y-b.y);
+    let prior=top-gap;
+    positions.forEach(({el,y},index)=>{
+      const maxY=bottom-gap*(panels.length-index);
+      const py=mobile?top+Math.floor(index/2)*28:Math.min(maxY,Math.max(prior+gap,y));
+      prior=py;
+      const px=left+(mobile?(index%2)*space/2:0);
+      el.style.transform='translate('+Math.round(px)+'px,'+Math.round(py)+'px)';
     });
     requestAnimationFrame(placeFloorLabels);
   }
@@ -590,7 +668,7 @@
     const eye = e.target.closest("[data-eye]");
     const fl = e.target.closest("[data-floor]");
     if (eye) { const i = +eye.dataset.eye; state.hiddenFloors.has(i) ? state.hiddenFloors.delete(i) : state.hiddenFloors.add(i); refresh(); return; }
-    if (fl) { const i = +fl.dataset.floor; state.focusFloor = state.focusFloor === i ? null : i; state.hiddenFloors.delete(i); refresh(); }
+    if (fl) { const i = +fl.dataset.floor; state.focusFloor = state.focusFloor === i ? null : i; state.hiddenFloors.delete(i); refresh(); fit(); }
   };
 
   // ================================================================ selection
@@ -606,15 +684,15 @@
     if (id) state.focusFloor = null;
     state.dtab = dtab || "overview";
     refresh(); renderDetail(); renderList();
-    history.replaceState(null, "", id ? "#" + encodeURIComponent(id) : location.pathname);
+    history.replaceState(history.state, "", id ? "#" + encodeURIComponent(id) : location.pathname);
     if (id && state.view === "map") { if (reveal) window.keelAtlas?.reveal(id); }
     else if (id && fly) flyTo(byId.get(id));
-    if (!id && state.view !== "map") fit();
+    if (!id && state.view === "3d") fit();
   }
 
   // ================================================================ top bar
   const fmtPct = (a) => (a && a.total ? Math.round((100 * a.covered) / a.total) : 0);
-  $("#meta").textContent = `${G.meta.name} · ${G.meta.branch || "-"}@${G.meta.head || "-"}${G.meta.dirty ? "*" : ""} · ${nodes.length} units · ${new Date(G.meta.generated).toLocaleString()}`;
+  $("#meta").textContent = [G.meta.name, G.meta.branch, nodes.length.toLocaleString()+" units"].filter(Boolean).join("  /  ");
   function renderViews() {
     $("#views").innerHTML = Object.entries(VIEWS).filter(([, v]) => !v.hidden).map(([k, v], i) => `<button data-view="${k}" class="${state.view === k ? "on" : ""}" title="${v.label} view (key ${i + 1})">${v.label}</button>`).join("");
   }
@@ -637,10 +715,11 @@
   // ================================================================ left panel: one tab per question
   const work = actionBoard(G, liveFindings, esc, renderList);
   const TABS = [
+    ...(counts.endpoint ? [["routes","Flows",counts.endpoint]] : []),
     ["brief", "Brief", (G.brief || []).length],
     ...(G.actions ? [["work","Health",liveFindings.length]] : []),
 
-    ...(G.diff ? [["impact", "Change", G.diff.changed.length, true]] : []),
+    ["impact", "PR map", G.diff?.changed.length ?? ""],
     ["explore", "Explore", nodes.length],
     ["tests", "Tests", cov ? `${fmtPct(headCov())}%` : "–", cov && fmtPct(headCov()) < 60],
     ["issues", "Issues", liveFindings.length, liveFindings.some((f) => f.severity === "high")],
@@ -657,7 +736,7 @@
     if (!list) { state.listFocus = null; state.listFocusTests = false; }
     else {
       const ids = new Set(list.map((n) => n.id));
-      for (const n of list) for (const l of out.get(n.id) || []) ids.add(idOf(l.target));
+      if(!state.prOnly)for (const n of list) for (const l of out.get(n.id) || []) ids.add(idOf(l.target));
       state.listFocus = ids; state.listFocusTests = tests;
     }
     if (state.view === "2d") layout2d();
@@ -665,11 +744,12 @@
   }
   function goTab(tab, cat = null) {
     if (state.sel && state.tab !== tab) select(null);
+    if (tab!==state.tab) {state.q=""; $("#q").value=""; $("#list").scrollTop=0;}
     state.tab = tab; state.catFilter = cat;
-    if (tab !== "tests" && state.listFocus) { setListFocus(null); state.prOnly = false; }
+    if ((tab !== "tests" || state.prOnly) && state.listFocus) { setListFocus(null); state.prOnly = false; }
     if (tab === "tests") { state.colorMode = "coverage"; state.hiddenFloors.delete(5); }
     else if (tab === "issues" || tab === "compare") state.colorMode = "issues";
-    else if (tab === "impact") state.colorMode = "change";
+    else if (tab === "impact" && G.diff) state.colorMode = "change";
     else if (["coverage", "issues", "change"].includes(state.colorMode)) { state.colorMode = "floor"; state.hiddenFloors.add(5); }
     syncControls(); renderTabs(); renderList(); refresh();
   }
@@ -699,7 +779,7 @@
   const TONE = { good: "green", warn: "", bad: "red", info: "" };
   const BRIEF_GOTO = { overview: "explore", flows: "explore", tests: "tests", people: "people", change: "impact" };
   const card = (label, value, sub, goto, { mint = false, cat = "", color } = {}) =>
-    `<div class="card ${mint ? "mint" : ""}" data-goto="${goto}" data-cat="${cat}"><div class="cl">${label}</div><div>${pixels(value, color || (mint ? "#0b1a14" : "#7dffa8"))}<div class="cs">${sub}</div></div></div>`;
+    `<div class="card ${mint ? "mint" : ""}" data-goto="${goto}" data-cat="${cat}"><div class="cl">${label}</div><div><strong class="metric">${esc(value)}</strong><div class="cs">${sub}</div></div></div>`;
 
   function libraryCards() {
     const fns = nodes.filter((n) => n.layer === 3 || n.layer === 1);
@@ -710,22 +790,61 @@
     return `<div class="bento">
           ${card("Functions and classes", fns.length, `across ${files} files`, "explore", { mint: true })}
           ${cov ? card("Code a test reaches", `${pct}%`, `${cov.tests} tests · ${fns.length - reached} untested`, "tests", { color: pct >= 80 ? STATE.ok : STATE.medium }) : ""}
-          ${card("Problems worth a look", high, `${liveFindings.length} found in total`, "issues", { color: high ? STATE.medium : STATE.ok })}
+          ${card("Priority issues", high, `${liveFindings.length} found in total`, "issues", { color: high ? STATE.medium : STATE.ok })}
           ${(() => { const top = [...fns].sort((a, b) => b.degree - a.degree)[0]; return card("Most connected unit", top?.degree || 0, `links · ${esc(top?.name || "-")}`, "explore"); })()}
         </div>`;
   }
+  function reviewPanel(){
+    const d=G.diff, pairs=G.reviews||[];
+    const base=state.baseChoice||d?.base||pairs[0]?.base;
+    const heads=pairs.filter(p=>p.base===base);
+    const options=(items,value)=>[...new Set(items)].map(name=>
+      `<option ${name===value?"selected":""}>${esc(name)}</option>`).join("");
+    const picker=pairs.length?`<section class="reviewPicker">
+      <label>Base<select id="reviewBase">${options(pairs.map(p=>p.base),base)}</select></label>
+      <label>Compare<select id="reviewHead">${options(heads.map(p=>p.head),d?.head)}</select></label>
+      <button class="btn" data-review>Open comparison</button>
+      ${d?.key?'<a href="../../index.html">Return to full map</a>':""}</section>`:"";
+    if(!d)return picker+`<div class="note">${pairs.length?
+      "Choose two saved Git revisions to see changes, affected features and findings. These comparisons use local snapshots.":
+      "No comparison loaded. This map contains only one snapshot. Generate a map with two Git revisions to see changes."}</div>`+
+      (pairs.length?"":'<pre class="reviewCommand">keel analyze . --base main --head HEAD\nkeel branches . --base main --head feature-a --head feature-b</pre>');
+    const changed=d.changed.map(id=>byId.get(id)).filter(Boolean);
+    const affected=d.impacted.map(id=>byId.get(id)).filter(Boolean);
+    const touched=new Set([...d.changed,...d.impacted]);
+    const tests=[...changed,...affected].filter(n=>n.k==="test"&&n.change!=="removed");
+    const introduced=new Set(d.newFindings||[]);
+    const related=findings.filter(f=>touched.has(f.node)||touched.has(f.cause)||introduced.has(f.id));
+    const filters={changed,affected,tests,issues:related,new:related.filter(f=>introduced.has(f.id)),security:related.filter(f=>f.category==="security")};
+    const key=state.reviewFilter||"changed";
+    const labels={changed:"Changed",affected:"Affected",tests:"Tests to rerun",issues:"Related issues",new:"New issues",security:"Security"};
+    const content=["issues","new","security"].includes(key)?filters[key].map(f=>
+      `<button class="reviewFinding" data-fid="${esc(f.id)}"><small>${esc(f.category)} · ${esc(f.severity)}${introduced.has(f.id)?" · new":""}</small>${esc(f.title)}</button>`).join(""):filters[key].map(n=>row(n)).join("");
+    const securityReported=findings.some(f=>f.category==="security");
+    return picker+`<section class="reviewSummary"><small>Git comparison · snapshot diff</small>
+      <strong>${esc(d.base)} → ${esc(d.head||"working tree")}</strong>
+      ${d.before?`<code>${esc(d.before)} → ${esc(d.after)}</code>`:""}
+      <button class="btn" data-pronly>${state.prOnly?"Show full map":"View changes in 3D"}</button>
+      <div class="reviewFilters">${Object.entries(labels).map(([k,label])=>`<button data-review-filter="${k}" aria-pressed="${k===key}">${label}<b>${k==="security"&&!securityReported?"—":filters[k].length}</b></button>`).join("")}</div>
+      </section>`+(content||`<div class="note">${key==="security"&&!securityReported?"No security results supplied. Security status is unknown.":"No matching entries in this comparison."}</div>`);
+  }
+  $("#list").addEventListener("change",e=>{
+    if(e.target.id==="reviewBase"){state.baseChoice=e.target.value;renderList()}
+  });
   function renderList() {
+    if(state.tab==="routes" && window.routeList) return window.routeList();
     let html = "";
+
     if (state.tab === "work") html = work(state.q || "");
-    else if (state.q && !["people", "brief"].includes(state.tab)) {
+    else if (state.q && state.tab !== "people") {
       const hits = nodes.filter(matches).sort((a, b) => a.name.toLowerCase().indexOf(state.q) - b.name.toLowerCase().indexOf(state.q) || b.degree - a.degree).slice(0, 80);
       html = group(`${hits.length >= 80 ? "first 80" : hits.length} matches`, hits, (n) => row(n, `<span>${n.layer + 1} ${esc(LAYERS[n.layer]?.name ?? "")}</span>`));
     } else if (state.tab === "brief") {
       const high = liveFindings.filter((f) => f.severity !== "low").length;
       html = (LIBRARY ? libraryCards() : `<div class="bento">
-          ${card("Front doors into the server (API endpoints)", counts.endpoint || 0, `${counts.page || 0} screens use them`, "explore", { mint: true })}
-          ${cov ? card("API endpoints a test reaches", `${fmtPct(cov.endpoints)}%`, `${cov.tests} tests`, "tests", { color: fmtPct(cov.endpoints) >= 80 ? STATE.ok : STATE.medium }) : ""}
-          ${card("Problems worth a look", high, `${liveFindings.length} found in total`, "issues", { color: high ? STATE.medium : STATE.ok })}
+          ${card("API endpoints", counts.endpoint || 0, `${counts.page || 0} screens use them`, "explore", { mint: true })}
+          ${cov ? card("API test reach", `${fmtPct(cov.endpoints)}%`, `${cov.tests} tests`, "tests", { color: fmtPct(cov.endpoints) >= 80 ? STATE.ok : STATE.medium }) : ""}
+          ${card("Priority issues", high, `${liveFindings.length} found in total`, "issues", { color: high ? STATE.medium : STATE.ok })}
           ${card("Database tables", counts.table || 0, `${counts.external || 0} outside services`, "explore")}
         </div>`) + `
         <div class="note">The whole system in plain words, section by section. Click a section to open it. Each floor of the map is labelled: hover a label to see what it means.</div>`
@@ -778,9 +897,9 @@
         queueMicrotask(() => setListFocus(focusIds, tf === "tests"));
         const shownUntested = untested.filter((n) => tf !== "writes" || risk(n).writes.length).filter((n) => tf !== "external" || risk(n).external.length);
         const fcard = (label, value, sub, key, opts) => card(label, value, sub, "tests", opts).replace('data-goto="tests"', `data-tfilter="${key}"`).replace('class="card', `class="card ${tf === key ? "picked" : ""}`);
-        html = `<div class="bento">${fcard(LIBRARY ? "Code a test reaches" : "API endpoints a test reaches", `${fmtPct(headCov())}%`, `${headCov().covered} of ${headCov().total} · show all`, "all", { mint: true })}
-            ${fcard("Untested entry points", untested.length, "click to list them", "untested", { color: untested.length ? STATE.high : STATE.ok })}</div>
-          <div class="filters">${Object.entries(F).map(([k, [l, n]]) => `<button class="btn ${tf === k ? "on" : ""}" data-tfilter="${k}">${l}${n === null ? "" : " " + n}</button>`).join("")}</div>`
+        html = `<div class="bento">${fcard(LIBRARY ? "Code a test reaches" : "API test reach", `${fmtPct(headCov())}%`, `${headCov().covered} of ${headCov().total} · show all`, "all", { mint: true })}
+            ${fcard("Untested", untested.length, "View gaps", "untested", { color: untested.length ? STATE.high : STATE.ok })}</div>
+          <div class="filters">${Object.entries(F).map(([k, [l, n]]) => `<button class="btn ${tf === k ? "on" : ""}" data-tfilter="${k}"><span>${l}</span>${n === null ? "" : "<b>" + n + "</b>"}</button>`).join("")}</div>`
           + (tf === "all" ? `<div class="note">${cov.measured ? "Measured line coverage plus static reach" : "Static reach"}: which code each test runs through. <span class="chipx" style="background:${STATE.high}">untested</span> markers indicate gaps in static reach. Select a marker or open the review list to see test ideas.</div>`
             + `<div style="padding:8px 0 4px">${meter("API endpoints", cov.endpoints)}${meter("Server code", cov.backend)}${meter("DB tables", cov.tables)}${meter("App screens", cov.frontend)}</div>`
             + (!cov.frontendTests && cov.frontend.total ? `<div class="callout">No tests for the web or mobile screens: a broken button is only caught by a person.</div>` : "") : "")
@@ -799,14 +918,14 @@
       const sevBtns = `<div class="filters sev">${[["", "All severities"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]]
         .map(([v, l]) => `<button class="btn ${(state.sevFilter || "") === v ? "on" : ""}" data-sev="${v}" ${v ? `style="--sev:${SEV[v]}"` : ""}>${v ? `<i class="sevdot" style="background:${SEV[v]}"></i>` : ""}${l} ${base.filter((f) => (!state.catFilter || f.category === state.catFilter) && (!v || f.severity === v)).length}</button>`).join("")}
         ${guesses ? `<button class="btn ${state.showGuesses ? "on" : ""}" data-guesses title="findings matched only by a name: often not real">${state.showGuesses ? "Hide" : "Show"} ${guesses} guesses</button>` : ""}</div>`;
-      html = `<div class="note">Grouped by kind of problem. Each has a plain-English explanation, the technical detail, a fix and a Claude Code prompt. Not a real problem? Hide it with <code>ignore</code> in keel.json.</div>
+      html = `<div class="note">Grouped by kind of problem. Select a finding to see its impact and suggested fix.</div>
         <div class="filters">${[["", "All", base.filter(bySev).length], ...cats.map((c) => [c, CAT[c].label, base.filter((f) => f.category === c && bySev(f)).length])]
           .map(([c, l, n]) => `<button class="btn ${(state.catFilter || "") === c ? "on" : ""}" data-filter="${c}">${l} ${n}</button>`).join("")}</div>${sevBtns}`
         + cats.filter((c) => !state.catFilter || c === state.catFilter).map((c) => {
           const fs = shown.filter((f) => f.category === c);
           if (!fs.length) return `<div class="grp">${CAT[c].icon} ${CAT[c].label}</div><div class="note" style="color:${STATE.ok}">${state.sevFilter ? "none at this severity" : "✓ nothing found"}</div>`;
           return `<div class="grp">${CAT[c].icon} ${CAT[c].label} · ${fs.length}</div>` + fs.map((f) =>
-            `<div class="row k ${state.fid === f.id ? "sel" : ""}" data-id="${esc(f.cause || f.node)}" data-fid="${esc(f.id)}" data-dtab="issues" title="${esc(f.title.replace(/`/g, ""))}"><span class="dot" style="color:${SEV[f.severity]}"></span><span class="nm">${esc(f.title.replace(/`/g, ""))}</span>
+            `<div class="row k ${state.fid === f.id ? "sel" : ""}" data-id="${esc(f.cause || f.node)}" data-fid="${esc(f.id)}" data-dtab="issues" title="${esc(f.title.replace(/`/g, ""))}"><span class="dot" style="color:${SEV[f.severity]}"></span><span class="nm">${esc(f.title.replace(/`/g, ""))}<span class="sub">${esc(f.file?.split("/").slice(-2).join("/")||byId.get(f.node)?.name||"")}${f.line?":"+esc(f.line):""}</span></span>
               <span class="aside">${f.scope === "dev" ? '<span class="tag">dev</span>' : ""}<span class="chipx" style="background:${SEV[f.severity]}">${f.severity}</span></span></div>`).join("");
         }).join("");
     } else if (state.tab === "compare") {
@@ -916,15 +1035,7 @@
           + risky.slice(0, 12).map(([ar, v]) => { const who = [...v.people.keys()][0]; return `<div class="row k" data-author="${esc(who)}"><span class="dot" style="color:${authorColor(who)}"></span><span class="nm">${esc(ar)}</span><span class="aside">${v.units} units · ${esc(who)}</span></div>`; }).join("") : "")
         + (authors.length <= 1 ? `<div class="callout">Only one author in the history, so every part has a single owner. This view comes alive with a team.</div>` : "");
     } else if (state.tab === "impact") {
-      const d = G.diff;
-      const ch = d.changed.map((x) => byId.get(x)).filter(Boolean);
-      const all = [...ch, ...d.impacted.map((x) => byId.get(x)).filter(Boolean)];
-      const eps = all.filter((n) => n.k === "endpoint"), pages = all.filter((n) => n.k === "page");
-      html = `<div class="filters"><button class="btn ${state.prOnly ? "on" : ""}" data-pronly title="show only what this branch changes and what runs that code, in 3D">◎ Only this PR on the map</button></div>
-        <div class="bento">${card("Units changed", ch.length, `${esc(d.base)} → ${esc(d.head || "working tree")}`, "impact", { mint: true })}
-          ${card("Endpoints affected", eps.length, `${pages.length} screens`, "impact", { color: STATE.impacted })}</div>`
-        + group("Changed · endpoints that depend on each", ch.sort((a, b) => (d.radius?.[b.id]?.endpoints || 0) - (d.radius?.[a.id]?.endpoints || 0)), (n) => row(n, `<span>${d.radius?.[n.id]?.endpoints ?? 0} ep</span>`))
-        + group("Endpoints affected", eps) + group("Screens affected", pages);
+      html=reviewPanel();
     }
     if (state.tab === "brief" && G.mapping?.total) {
       const m=G.mapping;
@@ -936,15 +1047,26 @@
     $("#list").innerHTML = html || `<div class="note">Nothing here.</div>`;
   }
   $("#list").onclick = (e) => {
+    if(e.target.closest("[data-review]")){
+      const pair=G.reviews.find(p=>p.base===$("#reviewBase").value&&p.head===$("#reviewHead").value);
+      if(pair&&/^[a-f0-9]{16}$/.test(pair.key))location.href=(G.diff?.key?"../../":"")+"reviews/"+pair.key+"/index.html";
+      return;
+    }
+    const filter=e.target.closest("[data-review-filter]");
+    if(filter){state.reviewFilter=filter.dataset.reviewFilter;renderList();return}
     const ex = e.target.closest("[data-explore]");
     if (ex) { state.explore = ex.dataset.explore; renderList(); return; }
     const tfl = e.target.closest("[data-tfilter]");
     if (tfl) { state.testFilter = tfl.dataset.tfilter; renderList(); $("#list").scrollTop = 0; return; }
     if (e.target.closest("[data-pronly]")) {
+      if(state.sel)select(null);
+      state.scope=null;
+      if(state.view!=="3d")applyView("3d");
+      state.hiddenFloors.delete(5);
       state.prOnly = !state.prOnly;
       setListFocus(state.prOnly ? [...G.diff.changed, ...G.diff.impacted].map((x) => byId.get(x)).filter(Boolean) : null, true);
       state.colorMode = "change"; syncControls(); refresh(); renderList();
-      if (state.prOnly && state.view !== "map") { const side = $("#left").getBoundingClientRect().right; setTimeout(() => graph.zoomToFit(800, 80 + side / 3, (n) => state.listFocus?.has(n.id)), 60); }
+      requestAnimationFrame(fit);
       return;
     }
     const ce = e.target.closest("[data-cmpenv]");
@@ -1026,7 +1148,7 @@
     if (state.view === "map") {  // the Map shows the problem unit's own flow
       select(id, { dtab: "issues", reveal: false });  // open the flow from where you are: Esc comes back here
       window.keelAtlas?.showFlow(id);
-      state.fid = f.id; renderList();
+      state.fid = f.id; renderDetail(); renderList();
       return;
     }
     if (state.view === "system") applyView("3d");
@@ -1095,7 +1217,7 @@
   function loadCode(c) {
     if (!codeLoads.has(c)) codeLoads.set(c, new Promise((res) => {
       const s = document.createElement("script");
-      s.src = `code/c${c}.js`; s.onload = res; s.onerror = () => { codeLoads.delete(c); res(); };
+      s.src = `code/c${c}.js`; s.onload = res; s.onerror = () => { for(const n of nodes) if(n.cc===c)delete n.cc; codeLoads.delete(c); res(); };
       document.head.appendChild(s);
     }));
     return codeLoads.get(c);
@@ -1105,7 +1227,7 @@
     const box = $("#right");
     box.classList.toggle("open", !!n);
     if (!n) return;
-    const issues = findingsOf.get(n.id) || [];
+    const issues = [...(findingsOf.get(n.id) || [])].sort((a,b)=>Number(b.id===state.fid)-Number(a.id===state.fid));
     const tabs = [["overview", "Overview"], ["walk", "Walk through"], ...(n.k === "endpoint" ? [["load", "Load"]] : []), ["code", "Code"],
       ["issues", `Issues${issues.length ? " " + issues.length : ""}`], ["tests", "Tests"], ["links", "Links"]];
     if (!tabs.some(([k]) => k === state.dtab)) state.dtab = "overview";
@@ -1119,18 +1241,25 @@
           ${changeTag(n)}
           ${n.tests !== undefined && n.k !== "test" ? `<span class="tag ${n.tests ? "ok" : "bad"}">${n.tests ? plural(n.tests, "test") : "untested"}</span>` : ""}
           ${issues.length ? `<span class="chipx" style="background:${SEV[n.worst]}">${plural(issues.length, "issue")}</span>` : ""}</div>
-        <h2>${esc(n.name)}</h2>
+        <h2>${esc(n.name).replaceAll("/","<wbr>/")}</h2>
         ${n.file ? (href ? `<a href="${href}" title="open in VS Code">${esc(n.file)}${n.line ? ":" + n.line : ""} ↗</a>` : `<a>${esc(n.file)}${n.line ? ":" + n.line : ""}</a>`) : ""}
         <div class="actions">
-          <button class="btn ${state.isolate ? "on" : ""}" data-act="isolate" title="hide everything that is not part of this flow">◎ Isolate</button>
-          <button class="btn" data-act="tour" title="read the flow one step at a time">▶ Walk through</button>
-          <button class="btn" data-act="frame" title="center the camera on it">⌖ Focus</button>
+          <button class="btn ${state.isolate ? "on" : ""}" data-act="isolate" title="hide everything that is not part of this flow">Isolate</button>
+          <button class="btn" data-act="tour" title="read the flow one step at a time">Walk through</button>
+          <button class="btn" data-act="frame" title="center the camera on it">Focus</button>
         </div>
       </div>
       <div class="dtabs">${tabs.map(([k, l]) => `<button data-dtab="${k}" class="${state.dtab === k ? "on" : ""}">${l}</button>`).join("")}</div>
       <div class="dbody">${detailBody(n, issues)}</div>`;
   }
 
+  function affectedFeatures(issue) {
+    const affected = [...new Set([...(issue.endpoints||[]), ...issuePath(issue).all])]
+      .map(id=>byId.get(id)).filter(n=>n&&["page","endpoint"].includes(n.k));
+    return '<h3>Affected screens and APIs · inferred</h3><div class="affected">'+
+      (affected.length ? affected.map(n=>'<button data-id="'+esc(n.id)+'">'+esc(n.name)+'</button>').join("") :
+        "No screen or endpoint linked to this finding.")+'</div>';
+  }
   function detailBody(n, issues) {
     const f = state.flow;
     if (state.dtab === "load") return loadBody(n);
@@ -1179,28 +1308,30 @@
     if (state.dtab === "code") {
       if (!n.code && n.cc !== undefined) {  // big maps keep source in code/cN.js, fetched on first look
         loadCode(n.cc).then(renderDetail);
-        return `<div class="note" style="padding:0">Loading the code…</div>`;
+        return `<div class="note" style="padding:0"><div class="loading-code" aria-label="Loading code"></div></div>`;
       }
       if (!n.code) {
         const h = n.k === "endpoint" ? outOf(n.id, "handles")[0] : null;
-        if (h && !h.code && h.cc !== undefined) { loadCode(h.cc).then(renderDetail); return `<div class="note" style="padding:0">Loading the code…</div>`; }
+        if (h && !h.code && h.cc !== undefined) { loadCode(h.cc).then(renderDetail); return `<div class="note" style="padding:0"><div class="loading-code" aria-label="Loading code"></div></div>`; }
         return h && h.code ? `<div class="note" style="padding:0 0 8px">An endpoint's code is its handler, <code>${esc(h.name)}</code>:</div>` + codeBlock(h) : `<div class="note" style="padding:0">No source for this unit (${esc(KINDS[n.k].label)}).</div>`;
       }
       return `<div class="note" style="padding:0 0 8px">Highlighted lines call another unit: click to jump there.${n.lineCoverage !== undefined ? ` Measured coverage <b>${Math.round(n.lineCoverage * 100)}%</b>; red lines never ran in tests.` : ""}</div>` + codeBlock(n);
     }
     if (state.dtab === "issues") {
-      if (!issues.length) return `<div class="callout green" style="margin:0">No security, performance or readability issues found here.</div>`;
+      if (!issues.length) return `<div class="callout green" style="margin:0">No findings from the enabled checks for this unit.</div>`;
       return issues.map((x, i) => `
         <div class="issue">
           <div class="kindline" style="margin:0 0 6px"><span class="chipx" style="background:${SEV[x.severity]}">${x.severity}</span><span>${CAT[x.category].icon} ${CAT[x.category].label}</span>${x.scope === "dev" ? '<span class="tag">dev only</span>' : ""}</div>
           <div class="ititle">${md(x.title)}</div>
+          <h3>Impact</h3><div class="plain">${md(x.plain)}</div>
+          ${affectedFeatures(x)}
+          <h3>Suggested fix</h3><div class="plain repair">${md(x.fix)}</div>
+          <details class="proof"><summary>Technical detail & source</summary><div class="doc" style="border-color:var(--cyan)">${md(x.tech)}${x.line && n.file && vsc(n, x.line) ? ` <a href="${vsc(n, x.line)}">line ${x.line} ↗</a>` : ""}</div>
+          ${n.code ? codeBlock(n) : '<button class="btn" data-dtab-go="code">Open source</button>'}</details>
           <p>Owner · ${esc(x.owner || "Unassigned")} (${esc(x.ownerSource || "no history")})</p>
           <div class="actions"><button class="btn" data-handoff="${esc(x.id)}">Share handoff</button>
           <button class="btn" data-assign="${esc(x.id)}">Copy assignment</button></div>
-          <h3>For everyone</h3><div class="plain">${md(x.plain)}</div>
-          <h3>For the engineer</h3><div class="doc" style="border-color:var(--cyan)">${md(x.tech)}${x.line && n.file && vsc(n, x.line) ? ` <a href="${vsc(n, x.line)}">line ${x.line} ↗</a>` : ""}</div>
-          <h3>Suggested fix</h3><div class="plain">${md(x.fix)}</div>
-          <div class="actions"><button class="btn" data-copy="${i}">⧉ Copy prompt for Codex or Claude Code</button><button class="btn" data-ignore="${esc(x.id)}" title="copy the keel.json entry that hides this">⊘ Not a problem</button></div>
+          <div class="actions"><button class="btn" data-copy="${(findingsOf.get(n.id)||[]).indexOf(x)}">Copy fix prompt</button><button class="btn" data-ignore="${esc(x.id)}" title="copy the keel.json entry that hides this">Copy ignore rule</button></div>
         </div>`).join("");
     }
     if (state.dtab === "tests") {
@@ -1246,7 +1377,7 @@
     const act = t.closest("[data-act]")?.dataset.act;
     if (act === "close") return select(null);
     if (act === "back") { const prev = state.trail.pop(); return select(prev, { fly: true, keepTrail: true }); }
-    if (act === "isolate") { state.isolate = !state.isolate; refresh(); renderDetail(); return; }
+    if (act === "isolate") { state.isolate = !state.isolate; refresh(); renderDetail(); if(state.view==="3d")fit(); return; }
     if (act === "frame") return flyTo(n);
     if (act === "tour") return startTour();
     if (state.tour && (act || t.closest("[data-dtab]"))) stopTour();
@@ -1473,7 +1604,7 @@
     return ({
       renders: `${a} displays ${b} as part of the screen.`,
       calls: `${a} calls ${b} to perform part of its work.`,
-      http: `${a} sends a ${n.method} request to ${n.path}. This is where the call crosses into the server.`,
+      http: `${a} sends a ${n.method} request. The server receives it at the route above.`,
       handles: `The server routes ${a} to ${b}. This function handles the request.`,
       depends: `Before ${a} can run, the server asks ${b} for a value or a check.`,
       reads: `${a} looks up records in ${b}. This step reads stored data.`,
@@ -1490,10 +1621,69 @@
     if (!state.tour || !windowEl) return;
     const {x,y,width,height}=windowEl.getBoundingClientRect();
     const host=$("#graph");
-    Object.assign(host.style,{left:x+"px",top:y+"px",width:width+"px",height:height+"px",overflow:"hidden"});
+    const steps=state.tour.mode!=="3d";
+    Object.assign(host.style,{left:x+"px",top:y+"px",width:width+"px",height:height+"px",overflow:"hidden",visibility:steps?"hidden":""});
+    if(steps){graph.pauseAnimation();return wireBoard();}
+    graph.resumeAnimation();
     graph.width(width).height(height);
-    const dist=Math.max(930, 920*height/Math.max(width,1));
-    graph.cameraPosition({x:0,y:state.view==="2d"?0:dist*.28,z:dist},{x:0,y:0,z:0},0);
+    followStep(0);
+  }
+  // 3D: keep the current step and the one it came from in the middle, close enough to read
+  function followStep(ms=650) {
+    const t=state.tour, s=t?.cur;
+    if(!s)return;
+    const a=t.points.get(s.id), b=t.points.get(s.from)||a;
+    const cx=(a.x+b.x)/2, cy=(a.y+b.y)/2, cz=(a.z+b.z)/2;
+    const span=Math.max(260,Math.hypot(a.x-b.x,a.y-b.y)*1.9);
+    graph.cameraPosition({x:cx,y:cy+span*.32,z:cz+span*1.15},{x:cx,y:cy,z:cz},ms);
+  }
+  // Steps: where this step came from, the step itself (with other branches beside it) and what it calls next
+  const TB_COLORS=["#83baff","#b09bff","#62e8c5","#f5bb73","#77ceef","#b4de7e"];
+  const VERB={renders:"shows",calls:"calls",http:"HTTP request",handles:"handled by",depends:"needs first",reads:"reads",
+    writes:"writes",external:"calls out to",enqueues:"queues",runs:"runs",tests:"tests"};
+  function tourBoard(t) {
+    const s=t.steps[t.i], n=byId.get(s.id);
+    const at=new Map(t.steps.map((x,i)=>[x,i]));
+    const card=(step)=>{
+      const i=at.get(step), u=byId.get(step.id), f=Math.min(u.layer??3,5);
+      const kind=i===t.i?"now":i<t.i?"done":i===t.i+1?"next":"later";
+      return `<button class="tb-card ${kind}" data-step="${i}" data-unit="${esc(step.id)}" style="--t:${TB_COLORS[f]}" title="${esc(u.name)}">
+        <i>${kind==="done"?"✓":String(i+1).padStart(2,"0")}</i><div><small>${esc(LAYERS[u.layer]?.name||"")} · ${esc(KINDS[u.k]?.label||u.kind)}</small>
+        <strong>${esc(shortName(u))}</strong></div></button>`;
+    };
+    const parent=s.from?t.steps.find(x=>x.id===s.from):null;
+    const sibs=parent?t.steps.filter(x=>x.from===s.from):[s];
+    const me=sibs.indexOf(s), row=sibs.slice(Math.max(0,me-1),me+2);
+    const kids=t.steps.filter(x=>x.from===s.id).slice(0,4);
+    const next=t.steps[t.i+1];
+    const group=(cap,html)=>`<div class="tb-group"><small>${cap}</small><div class="tb-row">${html}</div></div>`;
+    const floors=[...new Set(t.steps.map(x=>byId.get(x.id).layer))].sort((a,b)=>a-b);
+    t.wires=[...(parent?row.map(x=>[parent.id,x.id,x.edge,x===s]):[]),...kids.map(x=>[s.id,x.id,x.edge,x===next])];
+    return `<div class="tourBoard"><div class="tb-top"><div class="tb-floors" aria-label="Floors this request passes through">${floors.map(l=>
+        `<span class="${l===n.layer?"on":""}" style="--t:${TB_COLORS[Math.min(l,5)]}">${esc(LAYERS[l]?.name||"")}</span>`).join("<b>›</b>")}</div>
+        <div class="tb-mode" role="group" aria-label="How to show the path"><button data-mode="path" aria-pressed="true">Steps</button><button data-mode="3d" aria-pressed="false">3D</button></div></div>
+      <div class="tb-stage"><svg aria-hidden="true"></svg>
+        ${parent?group("Came from",card(parent)):group("Start","<span class=\"tb-note\">The request starts here.</span>")}
+        ${group(row.length>1?"Now · other branches beside it run separately":"Now",row.map(card).join(""))}
+        ${kids.length?group("Calls next",kids.map(card).join("")):group("Then",next?`<span class="tb-note">This branch ends here. Next, the path continues from <b>${esc(shortName(byId.get(next.from)||byId.get(next.id)))}</b>.</span>`:"<span class=\"tb-note\">End of the path.</span>")}
+      </div></div>`;
+  }
+  function wireBoard() {
+    const t=state.tour, stage=$("#tour .tb-stage");
+    if(!t||!stage||!stage.clientWidth)return;
+    const svg=stage.querySelector("svg"), o=stage.getBoundingClientRect();
+    const box=id=>stage.querySelector(`[data-unit="${CSS.escape(id)}"]`)?.getBoundingClientRect();
+    svg.innerHTML=(t.wires||[]).map(([a,b,kind,hot],i)=>{
+      const p=box(a), q=box(b);
+      if(!p||!q)return "";
+      const x=p.left+p.width/2-o.left+stage.scrollLeft, y=p.bottom-o.top+stage.scrollTop, u=q.left+q.width/2-o.left+stage.scrollLeft, v=q.top-o.top+stage.scrollTop, m=(y+v)/2;
+      const d=`M${x} ${y} C${x} ${m} ${u} ${m} ${u} ${v}`;
+      const col=hot?"#7ff0cf":"#53647c";
+      return `<path d="${d}" fill="none" stroke="${col}" stroke-width="${hot?2:1.3}" ${hot?"":'stroke-dasharray="4 5"'}/>
+        <circle cx="${u}" cy="${v}" r="3" fill="${col}"/>
+        <text x="${(x+u)/2+8}" y="${m+4}" class="${hot?"hot":""}">${esc(VERB[kind]||kind||"")}</text>
+        ${hot?`<circle r="3.2" fill="${col}"><animateMotion path="${d}" dur="1.6s" begin="-${i*.4}s" repeatCount="indefinite"/></circle>`:""}`;
+    }).join("");
   }
   function prepareTourMap(t) {
     const rows = LAYERS.map(()=>[]);
@@ -1512,6 +1702,7 @@
     t.spin=controls.autoRotate;
     controls.autoRotate=false;
     bloom.enabled=false;
+    graph.resumeAnimation();
     graph.graphData({nodes:[...t.points.values()],links:t.route});
     sizeTourMap();
     t.observer=new ResizeObserver(sizeTourMap);
@@ -1519,14 +1710,14 @@
   }
   function pinTourLabels() {
     const t=state.tour;
-    if(!t?.cur) return;
+    if(!t?.cur || t.mode!=="3d") return;
     const area=$("#tour .map-window");
     for(const el of area.querySelectorAll("[data-pin]")){
       const n=t.points.get(el.dataset.pin);
       const pos=graph.graph2ScreenCoords(n.x,n.y,n.z);
       const offset=el.classList.contains("current")?18:-el.offsetHeight-18;
       const x=Math.max(4,Math.min(area.clientWidth-el.offsetWidth-4,pos.x-el.offsetWidth/2));
-      const y=Math.max(4,Math.min(area.clientHeight-el.offsetHeight-4,pos.y+offset));
+      const y=Math.max(4,Math.min(area.clientHeight-el.offsetHeight-54,pos.y+offset));
       el.style.transform=`translate(${x}px,${y}px)`;
     }
   }
@@ -1546,7 +1737,7 @@
       calls:"The call site below shows the arguments available in source. The return value depends on the execution path.",
     };
     const note=notes[s.edge] || (parent ? stepWhy(s) : "Use Next to follow this feature. The bright node marks the current step. Click another node to jump there.");
-    return `<section class="payload"><small>${parent?"WHAT MOVES HERE":"HOW TO READ THE MAP"}</small>${esc(note)}${call ? `<code>${esc(call.slice(0,240))}</code>` : ""}</section>`;
+    return `<section class="payload"><small>${parent?"What gets passed":"How to follow this path"}</small>${esc(note)}${call ? `<code>${esc(call.slice(0,240))}</code>` : ""}</section>`;
   }
   function startTour(index = 0, playing = false) {
     if (!state.sel) return;
@@ -1554,15 +1745,15 @@
     stopSim();
     clearTimeout(state.fitTimer); state.fitPending = false;
     const steps = walkthrough(state.sel);
-    state.tour = {root:state.sel, steps, i:index, playing, delay:5000};
+    state.tour = {root:state.sel, steps, i:index, playing, delay:2000, mode:localStorage.getItem("keel.tourMode")==="3d"?"3d":"path"};
     document.body.classList.add("touring");
     const panel = $("#tour");
     panel.classList.add("open");
     panel.innerHTML = `<header class="reader-head"><div>
-      <small>KEEL &nbsp; / &nbsp; REQUEST WALKTHROUGH</small>
+      <small>Request walkthrough &nbsp; · &nbsp; Inferred from code</small>
       <strong>${esc(byId.get(state.sel).name)}</strong>
       <progress max="${steps.length}"></progress></div>
-      <button data-t="stop">Exit walkthrough ×</button></header>
+      <button data-t="stop">Exit ×</button></header>
       <div class="reader"><nav class="steps" aria-label="Request path">
         ${steps.map((s,i) => {
           const n = byId.get(s.id);
@@ -1570,7 +1761,7 @@
         }).join("")}
       </nav><div class="map-window"></div><div class="read-pane"><article aria-live="polite"></article></div></div>
       <footer class="reader-controls"><div><button data-t="prev">← Back</button><button class="primary" data-t="next">Next →</button></div>
-      <div><button data-t="play">Play</button><select aria-label="Time per step"><option value="2500">2.5 sec</option><option selected value="5000">5 sec</option><option value="9000">9 sec</option></select></div></footer>`;
+      <span class="position"></span><div><button data-t="play">Play</button><select aria-label="Time per step"><option selected value="2000">2 sec</option><option value="5000">5 sec</option><option value="9000">9 sec</option></select></div></footer>`;
     prepareTourMap(state.tour);
     panel.querySelector("select").onchange = e => { state.tour.delay = Number(e.target.value); schedule(); };
     showStep();
@@ -1597,7 +1788,7 @@
     document.body.classList.remove("touring");
     $("#tour").classList.remove("open");
     $("#tour").replaceChildren();
-    graph.resumeAnimation();
+    if(state.view==="3d")graph.resumeAnimation();else graph.pauseAnimation();
     graph.width(innerWidth).height(innerHeight);
     refresh(); fit();
   }
@@ -1608,15 +1799,34 @@
     graph.nodeThreeObject(nodeObject).linkColor(linkColor).linkWidth(graph.linkWidth())
       .linkDirectionalParticles(graph.linkDirectionalParticles()).linkDirectionalArrowLength(graph.linkDirectionalArrowLength());
     const pin=(unit,active)=>`<button data-pin="${esc(unit.id)}" class="${active?"current":""}">${active?"Now":"From"} · ${esc(unit.name)}</button>`;
-    panel.querySelector(".map-window").innerHTML=`<span class="map-hint">Drag to rotate · Select a unit to jump</span>${parent ? pin(parent,false):""}${pin(n,true)}`;
+    if(t.mode!=="3d"){
+      panel.querySelector(".map-window").innerHTML=tourBoard(t);
+      requestAnimationFrame(wireBoard);
+    }else{
+    panel.querySelector(".map-window").innerHTML=`<span class="map-hint">Drag to rotate · Select a step</span>
+      <div class="tb-mode floating" role="group" aria-label="How to show the path"><button data-mode="path" aria-pressed="false">Steps</button><button data-mode="3d" aria-pressed="true">3D</button></div>${parent ? pin(parent,false):""}${pin(n,true)}`;
+    const strip=document.createElement("div");
+    strip.className="tourTrail";
+    for(const [idx,label] of [[t.i-1,"Previous"],[t.i,"Now"],[t.i+1,"Next"]]){
+      if(!t.steps[idx])continue;
+      const b=document.createElement("button");
+      b.dataset.step=idx;
+      const name=byId.get(t.steps[idx].id).name;
+      b.textContent=label+" · "+name;b.title=name;b.disabled=idx===t.i;
+      strip.append(b);
+    }
+    panel.querySelector(".map-window").append(strip);
     pinTourLabels();
+    followStep();
+    }
     if (!next) t.playing=false;
 
     const issue=findingsOf.get(n.id)?.[0];
     const source=parent && s.line ? parent : n;
     panel.querySelector("article").innerHTML=`
-      <div class="eyeline">Step ${t.i+1} of ${t.steps.length} &nbsp; / &nbsp; ${esc(LAYERS[n.layer].name)}</div>
+      <div class="eyeline">${esc(LAYERS[n.layer].name)} · ${esc(KINDS[n.k]?.label||n.kind)}</div>
       <h2>${esc(actionNames[s.edge] || (n.k==="page" ? "Start on the screen" : "Start here"))}</h2>
+      <div class="stepName">${esc(n.name).replaceAll("/","<wbr>/")}</div>
       <p>${esc(stepSummary(s,n,parent))}</p>
       ${transferNotes(s,n,parent)}
       ${n.doc ? `<p>${esc(n.doc.slice(0,220))}</p>` : ""}
@@ -1627,14 +1837,16 @@
         ${n.tests !== undefined ? `<button data-inspect="tests">${n.tests ? plural(n.tests,"linked test") : "Review test gap"} →</button>` : ""}
         ${n.code || n.cc !== undefined ? '<button data-inspect="code">View code ↗</button>' : ""}
       </div>
-      <div class="next-up">${next ? `Next in this walkthrough &nbsp; <strong>${esc(byId.get(next.id).name)}</strong>` : "End of this path. Replay it or return to the map."}
-      <small>Inferred from source. Branches may run separately. Repeated units appear once.${t.steps.length>=80?" Showing the first 80 steps.":""}</small></div>`;
+      <div class="next-up">${next ? `Next ·  <strong>${esc(byId.get(next.id).name)}</strong>` : "End of this path. Replay it or return to the map."}
+      <small>Branches can run separately. Each unit appears once.${t.steps.length>=80?" Showing the first 80 steps.":""}</small></div>`;
     panel.querySelector(".read-pane").scrollTop=0;
     panel.querySelector("[aria-current]")?.removeAttribute("aria-current");
     const row=panel.querySelector(`[data-step="${t.i}"]`);
     row.setAttribute("aria-current","true");
+    panel.querySelectorAll(".steps [data-step]").forEach(b=>b.classList.toggle("complete",+b.dataset.step<t.i));
     row.scrollIntoView({block:"nearest"});
     panel.querySelector("progress").value=t.i+1;
+    panel.querySelector(".position").textContent="Step "+(t.i+1)+" of "+t.steps.length;
     panel.querySelector("[data-t=prev]").disabled=!t.i;
     panel.querySelector("[data-t=next]").disabled=!next;
     panel.querySelector("[data-t=play]").textContent=t.playing?"Pause":next?"Play":"Replay";
@@ -1648,6 +1860,7 @@
   $("#tour").onclick = e => {
     const b=e.target.closest("button"), t=state.tour;
     if (!b || !t) return;
+    if (b.dataset.mode) { t.mode=b.dataset.mode; localStorage.setItem("keel.tourMode",t.mode); sizeTourMap(); return showStep(); }
     if (b.dataset.pin) return tourMove(t.steps.findIndex(s=>s.id===b.dataset.pin)-t.i);
     if (b.dataset.step !== undefined) return tourMove(Number(b.dataset.step)-t.i);
     if (b.dataset.inspect) return select(t.cur.id,{fly:true,dtab:b.dataset.inspect});
@@ -1687,7 +1900,7 @@
   $("#colorMode").onchange = (e) => { state.colorMode = e.target.value; state.author = null; if (state.colorMode === "coverage") state.hiddenFloors.delete(5); refresh(); renderList(); };
   $("#labels").onchange = (e) => { state.labels = e.target.value; refresh(); };
   $("#glow").onchange = (e) => { localStorage.setItem("keel.glow", e.target.checked ? "1" : "0"); bloom.enabled = e.target.checked && theme().bloom > 0; };
-  $("#spin").onchange = (e) => { localStorage.setItem("keel.spin", e.target.checked ? "1" : "0"); controls.autoRotate = e.target.checked && state.view !== "2d"; };
+  $("#spin").onchange = (e) => { localStorage.setItem("keel.spin", e.target.checked ? "1" : "0"); controls.autoRotate = e.target.checked && state.view !== "2d" && !document.body.classList.contains("motion"); };
 
   addEventListener("keydown", (e) => {
     if (["INPUT","SELECT"].includes(e.target.tagName) && e.key !== "Escape") return;
@@ -1716,21 +1929,21 @@
   }
   if (location.search === "?tab=tests") goTab("tests");
   renderTabs(); renderList(); syncControls();
-  window.keel = { graph, select, state, byId, startTour, goTab, applyView, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample };
+  window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample };
   applyView(new URLSearchParams(location.search).has("simulate") ? "system" : state.view);
   requestAnimationFrame(placeFloorLabels);
   // loading screen: every step done, then fade out
   for (const [id, cls] of [["#boot-s1", "done"], ["#boot-s2", "done"], ["#boot-s3", "done"]]) { const el = $(id); if (el) el.className = cls; }
   $("#boot").classList.add("ready");
-  setTimeout(() => $("#boot").classList.add("gone"), 700);
+  requestAnimationFrame(() => $("#boot").classList.add("gone"));
   const fromHash = decodeURIComponent(location.hash.slice(1));
   if (fromHash && byId.has(fromHash)) {
     if (location.search === "?walk") {
       if (state.view === "system") applyView("3d");
       select(fromHash); startTour();
-    } else state.deepLinkTimer = setTimeout(() => select(fromHash, { fly: true }), 2400);
+    } else state.deepLinkTimer = setTimeout(() => select(fromHash, { fly: true }), state.view==="3d"?420:0);
   }
-  window.keel = { graph, select, state, byId, startTour, goTab, applyView, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample };
+  window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample };
 
   // keel watch: the map reloads itself when the code changes, on the same tab and the same unit
   const liveTab = sessionStorage.getItem("keel.liveTab");

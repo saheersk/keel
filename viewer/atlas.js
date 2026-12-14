@@ -5,14 +5,14 @@
   if (!G) return;
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const FLOORS = ["Screens", "App logic", "API", "Server logic", "Data & outside", "Tests"];
-  const FC = ["#a9ead0", "#7fc8ae", "#c6f59a", "#5fc795", "#e1e8a8", "#c6ff8a"];
+  const FLOORS = G.meta.layers.map(l=>l.name||l);
+  const FC = ["#83baff","#b09bff","#62e8c5","#f5bb73","#77ceef","#b4de7e"];
   const SEV = ["", "#9fb8ad", "#ff8a1f", "#ff4545"];
   const SEVR = { low: 1, medium: 2, high: 3 };
   const EC = { http: "#7dffa8", calls: "#8fb8a8", renders: "#a9ead0", handles: "#7dffa8", depends: "#5c7a6e", reads: "#e1e8a8",
     writes: "#ff8a1f", enqueues: "#ffc23d", runs: "#ffc23d", external: "#e8f0ea", tests: "#c6ff8a" };
-  const TAG = { page: "SCREEN", component: "PART", hook: "APP", endpoint: "API", missing_endpoint: "MISSING", handler: "HANDLER", service: "SERVICE",
-    function: "FN", method: "FN", class: "CLASS", table: "TABLE", external: "OUTSIDE", job: "JOB", test: "TEST", queue: "QUEUE" };
+  const TAG = { page: "SCREEN", component: "Component", hook: "Hook", endpoint: "API", missing_endpoint: "MISSING", handler: "HANDLER", service: "SERVICE",
+    function: "Function", method: "Method", class: "CLASS", table: "TABLE", external: "OUTSIDE", job: "JOB", test: "TEST", queue: "QUEUE" };
   const MAX_ITEMS = 80;             // boxes drawn at one level; bigger folders are split into named ranges
   const FLOW_DOWN = 160, FLOW_UP = 60;
 
@@ -170,7 +170,10 @@
   const cache = new Map();
   function level(view) {
     const key = view.flow ? "f:" + view.flow : view.lens + ":" + view.g.gid + ":" + S.tests;
-    if (cache.has(key)) return cache.get(key);
+    if (cache.has(key)){
+      const level=cache.get(key);
+      return Object.assign(level,place(level.items,level.ghosts,view));
+    }
     let items, index = new Map();
     if (view.flow) {
       const set = flowOf(view.flow);
@@ -231,13 +234,30 @@
     for (const it of items) {
       if (it.g) {
         const c = it.g.count;
-        it.w = Math.round(170 + Math.min(110, Math.sqrt(c) * 5)); it.h = 88;
+        it.w = Math.max(188,Math.min(350,Math.ceil(it.g.name.length*8.6+50)),Math.round(182+Math.min(120,Math.sqrt(c)*5))); it.h = 88;
         it.floor = it.g.floor;
-      } else { it.w = 230; it.h = 54; it.floor = floorOf(it.u); }
+      } else { it.w = Math.min(400,Math.max(220,it.u.name.length*8+32)); it.h = 64; it.floor = floorOf(it.u); }
     }
     const area = items.reduce((a, it) => a + (it.w + GAP) * (it.h + GAP), 0);
     const aspect = cv ? Math.max(1, vw() / Math.max(1, vh())) : 1.5;
-    const wrapAt = LABEL_W + Math.max(520, Math.min(W, Math.sqrt(area * aspect) * 1.1));
+    // Try candidate row widths and maximise the fitted text scale.
+    let wrapAt=LABEL_W+520, best=-1;
+    const rowsByLayer=Array.from({length:6},(_,f)=>items.filter(it=>it.floor===f));
+    for(let width=360;width<=Math.max(W,Math.sqrt(area*aspect)*1.5);width+=40){
+      let height=40, used=0;
+      for(const row of rowsByLayer){
+        if(!row.length)continue;
+        let x=0,h=0;
+        for(const it of row){
+          if(x&&x+it.w>width){height+=h+GAP;x=h=0}
+          used=Math.max(used,x+it.w);
+          x+=it.w+GAP;h=Math.max(h,it.h);
+        }
+        height+=h+ROW_GAP;
+      }
+      const score=Math.min(vw()/(used+LABEL_W+(ghosts.length?320:16)),vh()/Math.max(height,ghosts.length*68+40));
+      if(score>best){best=score;wrapAt=LABEL_W+width}
+    }
     const rows = [];
     let y = 0, maxX = LABEL_W + 200;
     for (let f = 0; f < 6; f++) {
@@ -255,6 +275,16 @@
       maxX = Math.max(maxX, ...row.map((it) => it.x + it.w));
       y += ROW_GAP;
     }
+    // Centre shorter rows so their connections stay near the main column.
+    const lines=new Map();
+    for(const it of items){
+      if(!lines.has(it.y))lines.set(it.y,[]);
+      lines.get(it.y).push(it);
+    }
+    for(const line of lines.values()){
+      const dx=(maxX-Math.max(...line.map(it=>it.x+it.w)))/2;
+      for(const item of line)item.x+=dx;
+    }
     const right = maxX + 16;
     for (const r of rows) r.right = right;
     let gy = 0;
@@ -271,15 +301,18 @@
   const vw = () => cv.clientWidth, vh = () => cv.clientHeight;
   const toScreen = (x, y) => [(x - S.cam.x) * S.cam.k + vw() / 2, (y - S.cam.y) * S.cam.k + vh() / 2];
   const toWorld = (sx, sy) => [(sx - vw() / 2) / S.cam.k + S.cam.x, (sy - vh() / 2) / S.cam.k + S.cam.y];
-  const fitCam = (b, pad = 1.08) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2, k: Math.min(vw() / (b.w * pad), vh() / (b.h * pad), 2.2) });
+  const fitCam = (b, pad = 1.08) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2, k: Math.max(.001,Math.min(vw() / (b.w * pad), vh() / (b.h * pad), 1.55)) });
   const draw = () => { S.dirty = true; };
 
-  function open(view, { from } = {}) {
+  let future=[];
+  function open(view, { from, traversing=false } = {}) {
+    if(!traversing)future=[];
     S.view = view; S.L = level(view);
     syncHistory();
     const fit = fitCam(S.L.box);
-    if (from) { S.cam = { ...from }; animate(fit, 320); } else S.cam = fit;
-    S.alpha = 0; S.fade = performance.now();
+    if(from && from.k>.01){S.cam={...from};animate(fit,310)}
+    else {S.cam={...fit,k:fit.k*.94};animate(fit,215)}
+    S.alpha = document.body.classList.contains("motion")?1:0; S.fade = performance.now();
     S.hover = null;
     syncScope(); renderBar(); draw();
   }
@@ -294,13 +327,16 @@
     if (!S.stack.length) return;
     S.anim = null;  // going back always wins over a zoom still in progress
     const from = S.view;
-    const prev = to === undefined ? S.stack.pop() : S.stack.splice(to)[0];
+    const path=S.stack.splice(to??S.stack.length-1);
+    const prev=path.shift();
+    future=[...path,from,...future];
     S.view = prev; S.L = level(prev);
     // start zoomed into the box we came out of, then pull back
     const it = S.L.items.find((i) => (from.g && i.g === from.g) || (from.flow && i.u?.id === from.flow));
-    open(prev, { from: it ? fitCam(it, 1.15) : null });
+    open(prev, { traversing:true, from: it ? fitCam(it, 1.15) : null });
   }
   function animate(to, ms, done) {
+    if(document.body.classList.contains("motion")){S.anim=null;S.cam=to;done?.();draw();return}
     const from = { ...S.cam }, t0 = performance.now();
     S.anim = { step(t) {
       const p = Math.min(1, (t - t0) / ms), e = p < .5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2;
@@ -317,18 +353,25 @@
   function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
   function text(s, x, y, px, color, weight = 400, maxW) {
     if (px < 6.5) return;
-    ctx.font = `${weight} ${px}px "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace`;
-    ctx.fillStyle = color;
+    ctx.font = `${weight} ${px}px system-ui`;
+    ctx.fillStyle = document.body.classList.contains("theme") ? (weight>=500?"#182e47":"#445f77") : color;
+    // a list of stats ("214 units · 11 issues · …") loses whole items from the end, never half a word
+    if (maxW && s.includes(" · ")) {
+      const parts = s.split(" · ");
+      while (parts.length > 1 && ctx.measureText(parts.join(" · ")).width > maxW) parts.pop();
+      s = parts.join(" · ");
+    }
     if (maxW && ctx.measureText(s).width > maxW) {
       let lo = 0, hi = s.length;
       while (lo < hi) { const m = (lo + hi + 1) >> 1; ctx.measureText(s.slice(0, m) + "…").width <= maxW ? (lo = m) : (hi = m - 1); }
-      s = s.slice(0, lo) + "…";
+      const tail=Math.floor(lo*.48);
+      s = s.slice(0,lo-tail) + "…" + (tail?s.slice(-tail):"");
     }
-    ctx.fillText(s, x, y);
+    if(maxW)ctx.fillText(s,x,y,Math.max(1,maxW));else ctx.fillText(s,x,y);
   }
   function frame(t) {
     requestAnimationFrame(frame);
-    if (!S.mounted || document.body.dataset.view !== "map") return;
+    if (!S.mounted || document.body.dataset.view !== "map" || !cv.clientWidth) return;
     if (S.anim) S.anim.step(t);
     if (S.alpha < 1) { S.alpha = Math.min(1, (t - S.fade) / 220); S.dirty = true; }
     if (S.pulse && t - S.pulse.t < 1600) S.dirty = true;
@@ -348,8 +391,8 @@
       const [x0, y0] = toScreen(0, r.top), [x1, y1] = toScreen(r.right, r.bottom);
       ctx.fillStyle = FC[r.f] + "0b"; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
       ctx.strokeStyle = FC[r.f] + "30"; ctx.lineWidth = 1; ctx.strokeRect(x0 + .5, y0 + .5, x1 - x0, y1 - y0);
-      text(`${r.f + 1} ${FLOORS[r.f].toUpperCase()}`, x0 + 12 * k, y0 + 30 * k, 13 * k, FC[r.f], 700, (LABEL_W - 16) * k);
-      text(`${r.n} here`, x0 + 12 * k, y0 + 50 * k, 12.5 * k, "#6f8d80");
+      text(`${r.f + 1} ${FLOORS[r.f]}`, x0 + 12 * k, y0 + 30 * k, 13 * k, FC[r.f], 700, (LABEL_W - 16) * k);
+      text(`${r.n} ${r.n===1?"item":"items"}`, x0 + 12 * k, y0 + 50 * k, 12.5 * k, "#92a4bc");
     }
     // links: curved, thicker when more calls go that way; the hovered box keeps its links bright
     const hi = S.hover;
@@ -359,7 +402,7 @@
       const [ax, ay] = toScreen(a.x + a.w / 2, a.y + (b.y > a.y ? a.h : b.y < a.y ? 0 : a.h / 2));
       const [bx, by] = toScreen(b.x + b.w / 2, b.y + (b.y > a.y ? 0 : b.y < a.y ? b.h : b.h / 2));
       if (Math.max(ax, bx) < 0 || Math.min(ax, bx) > w || Math.max(ay, by) < 0 || Math.min(ay, by) > h) continue;
-      ctx.strokeStyle = EC[l.kind] || "#8fb8a8";
+      ctx.strokeStyle = document.body.classList.contains("theme")?"#176b80":EC[l.kind] || "#8fb8a8";
       ctx.globalAlpha = S.alpha * (hi ? (on ? .95 : .05) : links.length > 40 ? .16 : .38);
       ctx.lineWidth = Math.max(.6, Math.min(6, (1 + Math.log2(l.n)) * Math.sqrt(k)));
       const dy = (by - ay) * .5 || 40 * k;
@@ -377,16 +420,17 @@
     // ghosts: places outside this level that it talks to
     if (ghosts.length) {
       const [gx, gy] = toScreen(S.L.ghostX, -16);
-      text("TALKS TO, OUTSIDE THIS LEVEL", gx, gy, 12 * k, "#6f8d80", 600);
+      text("TALKS TO, OUTSIDE THIS LEVEL", gx, gy, 12 * k, "#92a4bc", 600);
     }
     for (const gh of ghosts) {
       if (!visible(gh.x, gh.y, gh.w, gh.h)) continue;
       const [x, y] = toScreen(gh.x, gh.y);
       rr(x, y, gh.w * k, gh.h * k, 6 * k);
-      ctx.fillStyle = hi === gh ? "rgba(125,255,168,.10)" : "rgba(13,24,20,.55)"; ctx.fill();
-      ctx.setLineDash([4 * k, 3 * k]); ctx.strokeStyle = "rgba(125,255,168,.35)"; ctx.stroke(); ctx.setLineDash([]);
+      const light = document.body.classList.contains("theme");
+      ctx.fillStyle = light ? (hi === gh ? "#e2f6f0" : "#f4f8fb") : hi === gh ? "rgba(125,255,168,.10)" : "rgba(13,24,20,.55)"; ctx.fill();
+      ctx.setLineDash([4 * k, 3 * k]); ctx.strokeStyle = light ? "#8fb3c4" : "rgba(125,255,168,.35)"; ctx.stroke(); ctx.setLineDash([]);
       text("↗ " + gh.g.name, x + 12 * k, y + 22 * k, 13.5 * k, "#d3e9de", 600, (gh.w - 24) * k);
-      text(`${gh.out ? gh.out + " calls out" : ""}${gh.out && gh.in ? " · " : ""}${gh.in ? gh.in + " calls in" : ""}`, x + 12 * k, y + 41 * k, 11.5 * k, "#6f8d80");
+      text(`${gh.out ? gh.out + " calls out" : ""}${gh.out && gh.in ? " · " : ""}${gh.in ? gh.in + " calls in" : ""}`, x + 12 * k, y + 41 * k, 11.5 * k, "#92a4bc");
     }
     // boxes
     for (const it of items) {
@@ -400,7 +444,7 @@
       const prFade = S.pr && !ch && !im;
       ctx.globalAlpha = S.alpha * (prFade ? .25 : 1);
       rr(x, y, bw, bh, 7 * k);
-      ctx.fillStyle = focus ? "rgba(125,255,168,.16)" : isHi ? "rgba(125,255,168,.10)" : "rgba(10,20,17,.92)";
+      ctx.fillStyle = document.body.classList.contains("theme")?(focus||isHi?"#cff7ee":"#ffffff"):focus ? "rgba(125,255,168,.16)" : isHi ? "rgba(125,255,168,.10)" : "#151d29";
       ctx.fill();
       ctx.lineWidth = focus || isHi ? 2 : 1;
       ctx.strokeStyle = pulse ? `rgba(125,255,168,${.4 + pulse * .6})` : focus ? "#7dffa8" : (FC[it.floor] + (isHi ? "ff" : "66"));
@@ -408,13 +452,13 @@
       if (S.pr && (ch || im)) { rr(x, y, bw, bh, 7 * k); ctx.lineWidth = ch ? 2.5 : 1.5; ctx.strokeStyle = ch ? "#ffc23d" : "rgba(255,194,61,.5)"; ctx.setLineDash(ch ? [] : [5, 4]); ctx.stroke(); ctx.setLineDash([]); }
       if (pulse) { rr(x - 6 * pulse * k, y - 6 * pulse * k, bw + 12 * pulse * k, bh + 12 * pulse * k, 9 * k); ctx.strokeStyle = `rgba(125,255,168,${pulse * .5})`; ctx.stroke(); }
       if (sev >= 2) { ctx.fillStyle = SEV[sev]; ctx.fillRect(x, y + 6 * k, 3 * k, bh - 12 * k); }
-      if (bw < 26) continue;
+      if (bw < 38) continue;
       if (it.g) {
         const g = it.g;
         const icon = g.kind === "file" ? "▤ " : g.kind === "range" ? "⋯ " : g.kind === "data" ? "⛁ " : g.kind === "outside" ? "↗ " : "▸ ";
-        text(icon + g.name, x + 12 * k, y + 25 * k, 15 * k, "#e4f3ea", 600, bw - 24 * k);
-        const parts = [`${fmt(g.count)} units`, g.eps ? `${fmt(g.eps)} API` : "", g.issues ? `${fmt(g.issues)} issues` : "", g.changed ? `Δ ${g.changed} changed` : "", S.pr && g.impacted ? `${g.impacted} affected` : ""].filter(Boolean);
-        text(parts.join(" · "), x + 12 * k, y + 46 * k, 12.5 * k, "#8aa89a", 400, bw - 24 * k);
+        text((k>.75?icon:"") + g.name, x + 12 * k, y + (k>.64?25:45) * k, Math.max(10,15 * k), "#e4f3ea", 600, bw - 24 * k);
+        const parts = [`${fmt(g.count)} ${g.count===1?"unit":"units"}`, g.eps ? `${fmt(g.eps)} API` : "", g.issues ? `${fmt(g.issues)} issues` : "", g.changed ? `Δ ${g.changed} changed` : "", S.pr && g.impacted ? `${g.impacted} affected` : ""].filter(Boolean);
+        if(k>.64)text(parts.join(" · "), x + 12 * k, y + 46 * k, 12.5 * k, "#8aa89a", 400, bw - 24 * k);
         // floor mix: what this part of the code is made of
         let fx = x + 12 * k; const fw = bw - 24 * k, fy = y + bh - 14 * k;
         for (let f = 0; f < 6; f++) {
@@ -422,24 +466,43 @@
           const sw = fw * g.floors[f] / g.count;
           ctx.fillStyle = FC[f]; ctx.fillRect(fx, fy, Math.max(1, sw - 1), 6 * k); fx += sw;
         }
-        if (g.untested && g.eps) text(`${g.untested} untested API`, x + 12 * k, y + bh - 24 * k, 11.5 * k, "#ff8a1f");
+        if (k>.76 && g.untested && g.eps) text(`${g.untested} untested API`, x + 12 * k, y + bh - 24 * k, 11.5 * k, "#ff8a1f");
       } else {
         const u = it.u;
         text((u.method ? u.method + " " : (TAG[u.kind] || u.kind.toUpperCase()) + " "), x + 12 * k, y + 20 * k, 11 * k, FC[it.floor], 700);
-        text(u.kind === "endpoint" ? u.path || u.name : u.name, x + 12 * k, y + 40 * k, 13.5 * k, "#e4f3ea", 500, bw - 24 * k);
+        text(u.kind === "endpoint" ? u.path || u.name : u.name, x + 12 * k, y + 40 * k, Math.max(10,13.5 * k), "#e4f3ea", 500, bw - 24 * k);
         const n = issuesOf.get(u.id);
-        if (n) text(`⚠ ${n}`, x + bw - 42 * k, y + bh - 8 * k, 11 * k, SEV[sev] || "#9fb8ad", 600);
+        if(k>1.2 && u.file)text(u.file.split("/").pop(),x+12*k,y+55*k,10*k,"#abbcd2",400,bw-64*k);
+        if (n && k>.7) text(`⚠ ${n}`, x + bw - 42 * k, y + bh - 8 * k, 11 * k, SEV[sev] || "#9fb8ad", 600);
         if (changed.has(u.id)) text(`Δ ${u.change || "changed"}`, x + bw - 92 * k, y + 20 * k, 10.5 * k, "#ffc23d", 700);
         else if (S.pr && impacted.has(u.id)) text("affected", x + bw - 78 * k, y + 20 * k, 10.5 * k, "rgba(255,194,61,.8)", 600);
-        if (S.view.flow && it.step && bw > 60) text(it.step > 0 ? `step ${it.step}` : "calls this", x + bw - (it.step > 0 ? 62 : 78) * k, y + 20 * k, 10.5 * k, it.step > 0 ? "#7dffa8" : "#6f8d80", 600);
+        if (S.view.flow && !changed.has(u.id) && !im && bw > 100) text(it.step > 0 ? `Downstream · ${it.step}` : it.step < 0 ? "Caller" : "Selected", x + bw - (it.step > 0 ? 95 : 64) * k, y + 20 * k, 10.5 * k, it.step > 0 ? "#7dffa8" : "#92a4bc", 600);
       }
     }
     ctx.globalAlpha = 1;
+    drawOverview();
     tip();
   }
   const fmt = (n) => (n >= 10000 ? Math.round(n / 1000) + "k" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n));
 
   // ------------------------------------------------------------ hover card
+  function drawOverview(){
+    const mini=$("#overviewMap"), box=S.L.box, {x,y,k}=S.cam;
+    mini.hidden=vw()<530 || (k<=fitCam(box).k*1.06 && S.L.items.length<18);
+    if(mini.hidden)return;
+    const pen=mini.getContext("2d");
+    const scale=Math.min(300/box.w,178/box.h);
+    const dx=160-(box.x+box.w/2)*scale,dy=99-(box.y+box.h/2)*scale;
+    pen.clearRect(0,0,320,198);
+    for(const i of S.L.items){
+      pen.fillStyle=FC[i.floor];
+      pen.fillRect(dx+i.x*scale,dy+i.y*scale,i.w*scale,i.h*scale);
+    }
+    pen.strokeStyle="#fff";pen.lineWidth=3;
+    pen.strokeRect(dx+(x-vw()/2/k)*scale,dy+(y-vh()/2/k)*scale,vw()/k*scale,vh()/k*scale);
+    mini.onclick=e=>animate({k,x:(e.offsetX*320/mini.clientWidth-dx)/scale,y:(e.offsetY*198/mini.clientHeight-dy)/scale},200);
+  }
+
   function tip() {
     const t = $("#atlas-tip"), it = S.hover;
     if (!it || S.anim) { t.hidden = true; return; }
@@ -469,8 +532,8 @@
   function crumbs() {
     const views = [...S.stack, S.view];
     return views.map((v, i) => {
-      const label = v.flow ? "flow of " + (units.get(v.flow)?.name || "?") : v.g.name;
-      return i === views.length - 1 ? `<b>${esc(label)}</b>` : `<a data-crumb="${i}">${esc(label)}</a>`;
+      const label = v.flow ? "Flow · " + (units.get(v.flow)?.name || "?") : v.g.name;
+      return i === views.length - 1 ? `<b>${esc(label)}</b>` : `<button class="pathLink" data-crumb="${i}">${esc(label)}</button>`;
     }).join(" <span>›</span> ");
   }
   // one + or − press: zoom about the middle; past the edge of this level it goes in or out a level
@@ -490,7 +553,13 @@
     animate(to || { ...S.cam, k, x: dir < 0 && k === fit.k ? fit.x : S.cam.x, y: dir < 0 && k === fit.k ? fit.y : S.cam.y }, 200);
   }
   // one browser-history entry per level, so Back (button, Alt+←, trackpad swipe) goes up instead of leaving
+  function forward(){
+    if(!future.length)return;
+    S.stack.push(S.view);
+    open(future.shift(),{traversing:true});
+  }
   function syncHistory() {
+    if(S.popping)return;
     const depth = S.stack.length, cur = history.state?.keelMap;
     if (cur === depth) return;
     if (typeof cur === "number" && cur > depth) {  // went up with Esc or ← Back: rewind the history to match
@@ -503,20 +572,22 @@
     if (S.rewinding) { S.rewinding = false; return; }
     if (document.body.dataset.view !== "map" || !S.mounted) return;
     const want = e.state?.keelMap ?? 0;
+    if(want>S.stack.length){S.popping=true;while(future.length&&want>S.stack.length)forward();S.popping=false;}
     if (want < S.stack.length) { S.popping = true; up(want); S.popping = false; }
   });
   function renderBar() {
     const n = S.L.items.length;
     $("#atlas-bar").innerHTML = `
-      <div class="crumbs">${S.stack.length ? `<button class="back" data-up title="go back up one level (Esc, Backspace or the browser Back)">← Back</button>` : ""}${crumbs()}</div>
+      <div class="crumbs">${S.stack.length ? `<button class="back" data-up title="go back up one level (Esc, Backspace or the browser Back)">← Back</button>` : ""}${future.length?'<button class="back" data-forward title="Go forward">Forward →</button>':""}${crumbs()}</div>
       <div class="ctl">
         <span class="seg"><button data-lens="folders" class="${S.lens === "folders" ? "on" : ""}">Folders</button><button data-lens="api" class="${S.lens === "api" ? "on" : ""}">API</button></span>
         <label><input type="checkbox" id="atlas-tests" ${S.tests ? "checked" : ""}> tests</label>
-        ${G.diff ? `<button data-pr class="${S.pr ? "on" : ""}" title="highlight what this branch changes (${esc(G.diff.base)} → ${esc(G.diff.head)}) and what runs that code">Δ This PR · ${changed.size} changed · ${impacted.size} affected</button>` : ""}
-        <button data-fit>Fit</button>
-        <button data-3d title="show what is inside this level in 3D">3D of this ↗</button>
+        ${G.diff ? `<button data-pr class="${S.pr ? "on" : ""}" title="Highlight the comparison (${esc(G.diff.base)} → ${esc(G.diff.head)}) and what runs that code">Diff · ${changed.size} changed · ${impacted.size} affected</button>` : ""}
+        <button data-export title="Save the visible diagram as a PNG">Export</button>
+        <button data-3d title="show what is inside this level in 3D">Open in 3D</button>
       </div>`;
-    $("#atlas-hint").textContent = `${n} boxes here · scroll to zoom · drag to move · click a box to go inside · + and − to go in and out · Esc to go back`;
+    const trail=$("#atlas-bar .crumbs");trail.scrollLeft=trail.scrollWidth;
+    $("#atlas-hint").textContent = `${n} groups · Scroll to zoom · Drag to pan · Esc to return`;
   }
 
   // the 3D view shows only what is inside the level you are on
@@ -531,7 +602,13 @@
   // ------------------------------------------------------------ input
   function bind() {
     let drag = null, moved = false, lastClick = 0;
-    cv.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, cam: { ...S.cam } }; moved = false; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener("contextmenu",e=>{
+      e.preventDefault();
+      const it=hit(e.offsetX,e.offsetY);
+      if(it?.u)window.keelMenu?.(it.u.id,e);
+      else if(it?.g)window.keelGroup?.(it.g.name,e,()=>goTo(it.g));
+    });
+    cv.addEventListener("pointerdown", (e) => { if(e.button!==0)return; drag = { x: e.clientX, y: e.clientY, cam: { ...S.cam } }; moved = false; cv.setPointerCapture(e.pointerId); });
     cv.addEventListener("pointermove", (e) => {
       const r = cv.getBoundingClientRect();
       if (drag) {
@@ -544,6 +621,7 @@
       if (h !== S.hover) { S.hover = h; cv.style.cursor = h ? "pointer" : "grab"; draw(); }
     });
     cv.addEventListener("pointerup", (e) => {
+      if(!drag || e.button!==0)return;
       const wasDrag = moved; drag = null;
       if (wasDrag) return;
       const r = cv.getBoundingClientRect();
@@ -571,11 +649,25 @@
     }, { passive: false });
     $("#atlas-bar").addEventListener("click", (e) => {
       if (e.target.closest("[data-up]")) { up(); return; }
+      if(e.target.closest("[data-forward]")){forward();return}
       const c = e.target.closest("[data-crumb]");
       if (c) { up(+c.dataset.crumb); return; }
       const l = e.target.closest("[data-lens]");
       if (l && l.dataset.lens !== S.lens) { S.lens = l.dataset.lens; localStorage.setItem("keel.mapLens", S.lens); S.stack = []; open({ lens: S.lens, g: lens(S.lens).root }); return; }
       if (e.target.closest("[data-pr]")) { S.pr = !S.pr; renderBar(); draw(); return; }
+      if(e.target.closest("[data-export]")){
+        const image=document.createElement("canvas");
+        image.width=cv.width;image.height=cv.height;
+        const pen=image.getContext("2d");
+        pen.fillStyle=document.body.classList.contains("theme")?"#eef4fa":"#0b1019";
+        pen.fillRect(0,0,image.width,image.height);pen.drawImage(cv,0,0);
+        image.toBlob(blob=>{
+          if(!blob)return;
+          const a=document.createElement("a");
+          a.download="keel-map.png";a.href=URL.createObjectURL(blob);a.click();
+          setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+        });return;
+      }
       if (e.target.closest("[data-fit]")) { animate(fitCam(S.L.box), 260); return; }
       if (e.target.closest("[data-3d]")) { syncScope(); window.keel?.applyView("3d"); }
     });
@@ -591,7 +683,7 @@
       else step(d === "in" ? 1 : -1);
     });
     addEventListener("keydown", (e) => {
-      if (document.body.dataset.view !== "map" || e.target?.matches?.("input, textarea, select")) return;
+      if (!cv.clientWidth || document.body.dataset.view !== "map" || e.target?.matches?.("input, textarea, select")) return;
       if (e.key === "Escape" || e.key === "Backspace") { e.preventDefault(); up(); }
       else if (e.key === "+" || e.key === "=") step(1);
       else if (e.key === "-") step(-1);
@@ -622,11 +714,17 @@
     if (!S.mounted) {
       S.mounted = true;
       wrap = $("#atlas");
-      wrap.innerHTML = `<div id="atlas-bar"></div><canvas id="atlas-cv"></canvas><div id="atlas-tip" hidden></div><div id="atlas-hint"></div>
+      wrap.innerHTML = `<div id="atlas-bar"></div><canvas id="atlas-cv"></canvas><canvas id="overviewMap" width="320" height="198" title="Click to reposition the map" hidden></canvas><div id="atlas-tip" hidden></div><div id="atlas-hint"></div>
         <div id="atlas-zoom"><button data-step="in" title="zoom in · goes inside the box in the middle when it fills the view (+)">+</button><button data-step="out" title="zoom out · goes back up a level when the whole level is in view (−)">−</button><button data-step="fit" title="fit this level (0)">Fit</button><button data-step="up" title="go back up one level (Esc)">↑</button></div>`;
       cv = $("#atlas-cv"); ctx = cv.getContext("2d"); dpr = Math.min(2, devicePixelRatio || 1);
       bind();
-      new ResizeObserver(draw).observe(cv);  // the details drawer opening or the window resizing
+      new ResizeObserver(()=>{
+        if(vw()&&vh()&&S.L){
+          Object.assign(S.L,place(S.L.items,S.L.ghosts,S.view));
+          S.cam=fitCam(S.L.box);
+          S.anim=null;draw();
+        }
+      }).observe(cv);  // the details drawer opening or the window resizing
       const t0 = performance.now();
       open({ lens: S.lens, g: lens(S.lens).root });
       window.keelAtlas.buildMs = Math.round(performance.now() - t0);
@@ -665,6 +763,6 @@
     S.stack.push(S.view);
     open({ lens: S.lens, flow: id });
   }
-  window.keelAtlas = { mount, reveal, openPart, scopeIds, enterItem, showFlow, up: () => up(), state: S };
+  window.keelAtlas = { draw, mount, reveal, openPart, scopeIds, enterItem, showFlow, up: () => up(), state: S };
   if (document.body.dataset.view === "map") mount();
 })();

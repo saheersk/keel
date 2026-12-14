@@ -234,7 +234,7 @@ for (const file of files) {
   const tops = [];
   const lineOf = (n) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
   const endOf = (n) => sf.getLineAndCharacterOfPosition(n.getEnd()).line + 1;
-  const isPageFile = /(^|\/)(pages|app|routes|screens|views)\//.test(r);
+  const isPageFile = !/(^|\/)pages\/api\/|(^|\/)app\/api\//.test(r) && /(^|\/)(pages|app|routes|screens|views)\//.test(r);
   let defaultName = null;
 
   const addDecl = (name, node, body, exported) => {
@@ -242,7 +242,7 @@ for (const file of files) {
     const usesJsx = (function has(n) { return ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxFragment(n) || ts.forEachChild(n, has); })(body);
     let kind = "function";
     if (/^use[A-Z]/.test(name)) kind = "hook";
-    else if (/^[A-Z]/.test(name) && usesJsx) kind = isPageFile && exported ? "page" : "component";
+    else if (/^[A-Z]/.test(name) && usesJsx) kind = isPageFile && exported && !ts.isObjectLiteralExpression(body) ? "page" : "component";
     decls.set(name, id);
     tops.push({ id, name, node: body, kind });
     nodes.push({ id, name, kind, lang: "ts", file: r, line: lineOf(node), endLine: endOf(node), group: app || r.split("/")[0], app, hash: hash(node.getText(sf)), exported, doc: docOf(node, sf), code: codeOf(node, sf) });
