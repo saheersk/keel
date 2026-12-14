@@ -69,7 +69,7 @@ def cmd_analyze(args) -> None:
 
 
 def cmd_watch(args) -> None:
-    watch.run(args.repo, args.out or (args.repo / ".keel"), args.port, base=args.base, repos=args.repos, open_browser=not args.no_open, telemetry=args.telemetry, otlp_port=args.otlp_port)
+    watch.run(args.repo, args.out or (args.repo / ".keel"), args.port, base=args.base, repos=args.repos, open_browser=not args.no_open, telemetry=args.telemetry, otlp_port=args.otlp_port, include_architecture=args.architecture)
 
 
 def cmd_status(args) -> None:
@@ -242,6 +242,7 @@ def parser() -> argparse.ArgumentParser:
     w.add_argument("repos", type=Path, nargs="*", help="additional repositories to link")
     w.add_argument("--base", help="also show what changed since this git ref")
     w.add_argument("--out", type=Path, help="output folder (default: <repo>/.keel)")
+    w.add_argument("--architecture", action="store_true", help="include architecture and watched business journeys")
     inputs = w.add_mutually_exclusive_group()
     inputs.add_argument("--otlp-port", type=int, help="receive OTLP HTTP JSON on loopback /v1/traces")
     inputs.add_argument("--telemetry", type=Path, help="refresh when this JSON or JSONL file changes")

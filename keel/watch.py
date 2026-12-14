@@ -32,6 +32,7 @@ def run(
     rounds: int | None = None,
     telemetry: Path | None = None,
     otlp_port=None,
+    include_architecture: bool = False,
 ) -> None:
     """Map `repo`, serve the viewer, and rebuild on every save. `rounds` stops after that many rebuilds (for tests)."""
     repo = repo.resolve()
@@ -46,6 +47,11 @@ def run(
 
     def build():
         graph = pipeline.build(repo, base, repos=repos)
+        if include_architecture:
+            from . import architecture, config
+
+            roots, _ = pipeline.repository_roots(repo, repos, config.load(repo))
+            architecture.attach(graph, roots, None, None, base=base)
         if receiver:
             graph["runtime"] = receiver.snapshot(graph)
         if telemetry:
