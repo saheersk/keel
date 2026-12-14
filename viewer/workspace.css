@@ -1406,3 +1406,45 @@ button.insRow strong{color:var(--accent)}
 .insKPIs small:first-child{color:var(--text);font-weight:600}
 @media(max-width:800px){.insKPIs{grid-template-columns:repeat(2,minmax(0,1fr))}.intelligence .insKPIs>button{padding:12px}}
 @media(max-width:480px){.insTabs button{flex:1 1 40%}}
+
+/* Change-first home: the answer to "what does this change touch?" before the map */
+#changeHome{position:fixed;inset:var(--top) 0 0 0;z-index:11;overflow:auto;background:radial-gradient(ellipse at 50% -10%,color-mix(in srgb,var(--accent) 9%,transparent),transparent 60%),var(--bg);color:var(--text)}
+#changeHome[hidden]{display:none}
+body.changeOpen .spaces [aria-pressed=true]:not(#changeBtn){color:var(--dim);background:transparent;border-color:transparent}
+body.changeOpen #changeBtn{color:var(--cyan);background:color-mix(in srgb,var(--cyan) 10%,var(--glass));border-color:color-mix(in srgb,var(--cyan) 16%,transparent)}
+.ch-wrap{max-width:1120px;margin:0 auto;padding:44px 32px 60px;display:grid;gap:18px}
+.ch-kicker{font:600 11px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+.ch-title{font:650 clamp(24px,3vw,34px)/1.15 system-ui;margin:0;letter-spacing:-.01em;overflow-wrap:anywhere}
+.ch-meta{color:var(--text-3);font-size:13px}.ch-meta .plus{color:var(--ok);font-style:normal}.ch-meta .minus{color:var(--bad);font-style:normal}
+.ch-verdict{display:flex;gap:16px;align-items:center;padding:18px 20px;border-radius:14px;border:1px solid var(--border);background:var(--surface-1)}
+.ch-verdict b{font-size:18px}.ch-verdict p{margin:4px 0 0;color:var(--text-2);line-height:1.5}
+.ch-level{flex:none;font:700 12px/1 var(--mono);text-transform:uppercase;letter-spacing:.06em;padding:9px 11px;border-radius:8px}
+.ch-verdict.high{border-color:color-mix(in srgb,var(--bad) 45%,var(--border))}.ch-verdict.high .ch-level{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+.ch-verdict.medium{border-color:color-mix(in srgb,var(--warn) 40%,var(--border))}.ch-verdict.medium .ch-level{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.ch-verdict.low .ch-level{background:var(--accent-soft);color:var(--ok)}
+.ch-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.ch-card{border:1px solid var(--border);border-radius:14px;background:var(--surface-1);padding:16px 16px 10px;display:grid;gap:6px;align-content:start;border-top:3px solid var(--border)}
+.ch-card.bad{border-top-color:var(--bad)}.ch-card.warn{border-top-color:var(--warn)}.ch-card.ok{border-top-color:var(--ok)}
+.ch-card header{display:flex;justify-content:space-between;align-items:baseline}
+.ch-card h3{margin:0;font:600 13px system-ui;color:var(--text-2);text-transform:uppercase;letter-spacing:.05em}
+.ch-card header b{font:650 26px var(--mono)}.ch-card.bad header b{color:var(--bad)}.ch-card.warn header b{color:var(--warn)}.ch-card.ok header b{color:var(--ok)}
+.ch-card>p{margin:0;color:var(--text-2);font-size:13.5px;line-height:1.5}
+.ch-card ul{list-style:none;margin:4px 0 0;padding:0;display:grid}
+.ch-item{width:100%;display:flex;justify-content:space-between;gap:10px;text-align:left;background:none;border:0;border-top:1px solid var(--border);padding:8px 2px;color:var(--text);font:13px var(--mono);cursor:pointer}
+.ch-item:hover span{color:var(--accent)}.ch-item span{overflow-wrap:anywhere}.ch-item small{flex:none;color:var(--text-3);font:12px system-ui}
+.ch-more{border-top:1px solid var(--border);padding:8px 2px;color:var(--text-3);font-size:12.5px}
+.ch-empty{color:var(--text-3)!important;font-size:13px}
+.ch-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ch-actions button,.ch-steps>button,.ch-cmd button{font:600 13.5px system-ui;padding:11px 15px;border-radius:10px;border:1px solid var(--border-strong);background:var(--surface-2);color:var(--text);cursor:pointer}
+.ch-actions button:hover,.ch-cmd button:hover{border-color:var(--accent)}
+#changeHome .primary{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.ch-actions .quiet{background:transparent;border-color:transparent;color:var(--text-3)}
+.ch-status{color:var(--ok);font-size:13px}
+.ch-foot{color:var(--text-3);font-size:12.5px;margin:0}
+.ch-start{max-width:720px;padding-top:12vh}
+.ch-lead{color:var(--text-2);font-size:16px;line-height:1.6;margin:0}
+.ch-steps{display:grid;gap:12px;justify-items:start}
+.ch-cmd{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 16px;border:1px solid var(--border);border-radius:12px;background:var(--surface-1);width:100%;box-sizing:border-box}
+.ch-cmd small{color:var(--text-3);width:100%}.ch-cmd code{flex:1;font:14px var(--mono);color:var(--accent)}
+.ch-hint{color:var(--text-3);font-size:13px;margin:0}.ch-hint code{font-family:var(--mono)}
+@media(max-width:760px){.ch-grid{grid-template-columns:1fr}.ch-wrap{padding:26px 16px 110px}.ch-verdict{flex-direction:column;align-items:flex-start}}
