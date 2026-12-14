@@ -160,3 +160,18 @@ Use an approved monitoring export. Leave out credentials, query text, customers 
 For a readiness scorecard, report visibility by category before calculating a score. Use declared service count as a denominator for mapped builds, deployed revisions and assigned owners. Report missing inventory as unknown. Expose the exact numerator, denominator, scope and evidence for each percentage. Keep visibility, reliability and cost separate.
 
 Language expansion is deferred until these integrations are benchmarked on representative repositories and teams can correct a false relationship without changing application code.
+
+## Reviewing journeys in Community
+
+Choose Business and select a watched action. Each matching route shows linked tests, possible table writes and supplied traffic. Expand **Why these tables?** to inspect one shortest mapped path per table. Select a step to see its code. A queue or worker along that path can run later. A path says nothing about how frequently it runs, whether a write completed or how many customers were affected.
+
+Use an exact endpoint ID or repository when a name matches multiple routes. Missing tests, missing mappings and absent telemetry are separate states. A linked test does not demonstrate that the whole customer journey passed.
+
+Architecture, Business and Portfolio remain available locally in Community. Portfolio filters narrow down candidate findings for review. A schema export can cover a different environment from the repository. Confirm that both refer to the same deployment before treating differences as drift.
+
+### Before enterprise rollout
+
+1. Benchmark route, schema and event links on independently labeled application revisions. Report precision and recall by link type, including ambiguous and missed mappings.
+2. Validate watched paths with trace samples and business owners. Record where a static path and an observed execution disagree.
+3. Pilot the review workflow with teams. Measure how often evidence leads to a confirmed, corrected or dismissed finding, and how long a decision takes.
+4. Design enterprise controls separately once these checks are reliable. Tenant isolation, role-based access, audit records, retention policies and identity integration require backend enforcement. The local viewer does not provide these controls.

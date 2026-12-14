@@ -1067,7 +1067,7 @@ dialog.topology{width:min(1380px,96vw);height:min(900px,94dvh);max-height:94dvh;
 .topology small{display:inline;font-size:var(--fs-xs);line-height:1.4;color:var(--text-3)}
 .topology p{margin:0;font-size:var(--fs-sm);line-height:1.55;color:var(--text-2)}
 .topology svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.topology button{font:520 var(--fs-sm)/1.35 system-ui;color:var(--text-2);background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-sm);padding:6px 10px;cursor:pointer;text-align:left;transition:background .12s,border-color .12s,color .12s}
+.topology button{font:520 var(--fs-sm)/1.35 system-ui;color:var(--text-2);background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-sm);padding:6px 10px;cursor:pointer;text-align:left;transition:border-color .12s}
 .topology button:hover{color:var(--text);border-color:var(--border-strong);background:var(--surface-2)}
 .topology button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .topology button:disabled{opacity:.4;cursor:default}
@@ -1191,8 +1191,6 @@ dialog.topology{width:min(1380px,96vw);height:min(900px,94dvh);max-height:94dvh;
 .archBoard>h1{margin:6px 0 6px;font-size:var(--fs-2xl);letter-spacing:-.02em;color:var(--text)}
 .archBoard>p{max-width:640px;font-size:var(--fs-md)}
 .archStats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:22px 0 8px}
-.archStats section{padding:14px 16px;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--surface-1)}
-.archStats section small:first-child{display:block;font-weight:650;letter-spacing:.05em;text-transform:uppercase}
 .archStats strong{display:block;margin:4px 0 2px;font-size:var(--fs-2xl);letter-spacing:-.02em;color:var(--text);font-variant-numeric:tabular-nums}
 .archStats section.flag{border-color:color-mix(in srgb,var(--warn) 55%,var(--border))}
 .archStats section.flag strong{color:var(--warn)}
@@ -1253,3 +1251,123 @@ dialog.topology{width:min(1380px,96vw);height:min(900px,94dvh);max-height:94dvh;
 .imContract>b{color:var(--text)}
 .imContract>span{overflow-wrap:anywhere}
 .imContract>button.linkish{justify-self:start}
+
+/* Full-canvas architecture and journey review */
+dialog.topology{
+  --fs-xs:12px;--fs-sm:13px;--fs-md:14px;--fs-lg:17px;--fs-xl:23px;
+  width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;
+  border:none;border-radius:0;margin:0;letter-spacing:-.005em
+}
+.topology .archBrand i{background:var(--accent);width:23px;height:22px;border-radius:0;clip-path:polygon(0 0,26% 0,26% 43%,66% 0,100% 0,55% 50%,100% 100%,65% 100%,26% 57%,26% 100%,0 100%)}
+.archBrand strong{font-size:18px;letter-spacing:-.05em}
+.topology .archBrand span{font-size:13px}
+.topology .archBrand small{font-size:11px}
+.topology .archModes [aria-pressed=true]{background:var(--surface-3);color:var(--accent)}
+.topology .archModes button{padding:8px 15px}
+.topology>nav button{padding:14px 16px 12px}
+.topology .topoDetail{background-image:radial-gradient(color-mix(in srgb,var(--border-strong) 38%,transparent) .85px,transparent .85px);background-size:20px 20px;padding:22px clamp(18px,2.2vw,46px) 40px}
+.topology .archTitle h2,.topology .archFields div>span,.topology .archFocus strong,.topology .archLink>button strong{white-space:normal;overflow-wrap:anywhere}
+.topology .archTitle h2{font-size:23px;letter-spacing:-.04em}
+.topology .archStrip{padding:0 0 18px;border-bottom:1px solid var(--border)}
+.topology .archStrip button{padding:6px 13px;border-radius:7px}
+.topology .archStrip button[aria-pressed=true]{color:var(--accent);border-color:transparent}
+.topology .archStrip button[aria-pressed=true] small{color:inherit}
+.topoDiagram{gap:clamp(40px,5vw,110px);margin:24px auto;max-width:1460px}
+.topoDiagram article{padding:0;margin-top:28px;box-shadow:0 0 0 4px var(--accent-soft),var(--shadow-1);overflow:hidden}
+.topology .archFocus{padding:16px;background:var(--accent-soft);color:var(--accent)}
+.topology .archFocus strong{color:inherit}
+.topoDiagram article>:is(p,small,button,.archFields){margin:12px 16px}
+.topoDiagram article>button{width:calc(100% - 32px)}
+.topology .archFields div{padding:8px 0;align-items:baseline}
+.topology .archFields div.connected{color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 6px var(--accent-soft)}
+.topology .archFields div.connected small{color:inherit}
+.archLink{background:var(--surface-1);border:1px solid var(--border);border-radius:12px;margin-bottom:12px;box-shadow:var(--shadow-1);overflow:hidden}
+.archLink:is(:hover,:focus-within){border-color:var(--accent)}
+.archLink>button{padding:12px 14px 9px;gap:4px;border:none;border-radius:0}
+.topology .archLink>button small{color:var(--info);font-weight:600}
+.archLink>button span{font-size:12px;white-space:normal}
+.archLink details{border-top:1px solid var(--border);padding:0 14px}
+.archLink summary{padding:7px 0}
+.topology .archLink details small{padding:6px 0 8px;border:none}
+.topoDiagram>svg circle{fill:var(--accent)}
+.topoDiagram>svg path{stroke:color-mix(in srgb,var(--accent) 36%,var(--border));stroke-width:1.5}
+.topoDiagram>svg path.active{stroke:var(--accent);stroke-width:2.4}
+.archUsage{margin-top:18px;padding:14px;border-radius:12px;background:var(--surface-1);border:1px solid var(--border)}
+.archUsage>button{display:flex;width:100%;align-items:center;gap:6px;margin-top:6px;background:var(--surface-0);padding:10px}
+.archUsage strong{margin-left:auto;color:var(--text)}
+.archUsage p{padding:12px 0 2px}
+.archReport{background:linear-gradient(150deg,color-mix(in srgb,var(--accent) 4%,transparent),transparent 46%)}
+.archBoard{max-width:1130px}
+.archBoard>h1{font-size:clamp(25px,2.3vw,34px);letter-spacing:-.045em}
+.topology .archEyebrow{color:var(--accent)}
+.archStats{grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.topology .archStats>:is(button,section){display:flex;align-items:flex-start;flex-direction:column;gap:5px;position:relative;min-width:0;padding:17px 18px;border-radius:13px;border:1px solid var(--border);background:var(--surface-1)}
+.topology .archStats button:after{position:absolute;content:"↗";top:12px;right:13px;font-size:17px;color:var(--text-3)}
+.topology .archStats button:hover{border-color:var(--accent);box-shadow:var(--shadow-1)}
+.archStats>:is(button,section) small:first-child{font:560 13px/1.4 system-ui;color:var(--text-2);text-transform:none;letter-spacing:0;padding-right:14px}
+.archStats strong{font-size:clamp(24px,2.2vw,32px);line-height:1.15;letter-spacing:-.04em}
+.archStats .flag strong,.journeyChoices .gap small{color:var(--warn)}
+.archStats>:first-child strong{color:var(--accent)}
+.archReview{scroll-margin-top:18px}
+.topology .archReview>h2{font-size:19px;letter-spacing:-.03em}
+.topology .archReview>button span :is(small,strong){white-space:normal;overflow-wrap:anywhere}
+.archReview>button>svg:first-child{color:var(--info)}
+.reportFilters{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.reportFilters button[aria-pressed=true]{color:var(--accent);border-color:transparent}
+.journeyLayout{display:grid;grid-template-columns:minmax(245px,33%) minmax(0,1fr);border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--surface-1)}
+.journeyChoices{background:var(--surface-0);padding:10px;border-right:1px solid var(--border);max-height:410px;overflow:auto}
+.journeyChoices button{width:100%;display:flex;align-items:center;gap:12px;padding:11px 12px;background:none;border:1px solid transparent;border-radius:8px;margin-bottom:2px}
+.journeyChoices button[aria-pressed=true]{color:var(--accent);border-color:transparent}
+.journeyChoices button span{font-weight:600;font-size:14px}
+.journeyChoices svg:last-child{margin-left:auto}
+.journeyChoices small{display:block;margin-top:3px;font-weight:450}
+.journeyLayout article{min-width:0;padding:20px 24px}
+.journeyLayout article h3{margin:0 0 6px;letter-spacing:-.02em;font-size:19px}
+.journeyLayout article code{display:block;overflow-wrap:anywhere;white-space:normal;font-size:12px;font-family:var(--mono);color:var(--text-2);padding:0;background:none}
+.journeyFacts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:18px 0;border-block:1px solid var(--border);padding:14px 0;gap:8px}
+.journeyFacts strong{display:block;font-size:16px;margin-top:2px;letter-spacing:-.02em}
+.journeyTargets,.journeyActions{display:flex;gap:6px;flex-wrap:wrap;margin:7px 0 0}
+.journeyActions{margin-top:20px}
+.journeyLayout article button{display:inline-flex;gap:7px;align-items:center}
+.journeyTargets button{font-size:12px;background:var(--surface-2);padding:5px 9px}
+.journeyTargets svg{color:var(--info);width:14px}
+.journeyActions button{padding:8px 14px}
+.journeyActions button:first-child{background:var(--accent);color:var(--accent-ink);border-color:transparent;font-weight:640}
+@media(max-width:1100px){
+ .topology>nav button{padding:12px 10px}
+ .topology .archModes button{padding:7px 10px}
+ .topology .archBrand small{display:none}
+ .archStats{gap:8px}
+ .topology .archStats>:is(section,button){padding:13px}
+}
+@media(max-width:960px){
+ .topoDiagram{gap:12px}
+ .topoDiagram article{margin-top:0}
+ .archStats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .archTitle{flex-wrap:wrap}
+ .archTitle>div{min-width:130px}
+}
+@media(max-width:740px){
+ .journeyLayout{grid-template-columns:minmax(0,1fr)}
+ .journeyChoices{max-height:206px;border-right:0;border-bottom:1px solid var(--border)}
+ .journeyLayout article{padding:15px}
+ .journeyFacts strong{font-size:14px}
+ .topology .archModes button{font-size:12px;padding:7px 3px;gap:4px}
+ .topology .archReport{padding:14px}
+ .topology .archStats>:first-child strong{margin-top:auto}
+ .topology .archStats button:after{font-size:13px;top:7px;right:8px}
+ .topology .archReview>button{grid-template-columns:18px minmax(0,1fr) 14px;gap:6px}
+ .archReview>button em{grid-column:2;justify-self:start;white-space:normal}
+ .archReview>button>svg:last-child{grid-row:1;grid-column:3}
+ .topology .topoDetail{padding:16px}
+ .topology .archTitle h2{font-size:18px}
+ .topology .archTitle button:last-child{font-size:12px;padding:5px}
+ .topology .archStrip button{padding:4px 8px}
+ .topology .archStrip{margin-top:10px;padding-bottom:10px}
+}
+.journeyProof{margin-top:14px;color:var(--text-2);font-size:13px}
+.journeyProof summary{color:var(--accent);cursor:pointer}
+.journeyProof>div{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:10px 0}
+.journeyProof>div button{font-size:12px;max-width:100%}
+.journeyProof p{margin-top:8px}
+.topology .archModes button:focus-visible[aria-pressed=true]{outline-offset:1px}
