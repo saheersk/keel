@@ -1,5 +1,23 @@
 # Keel releases
 
+## v2.5.0
+
+See what each merge brought in, and what it puts at risk.
+
+- **Recent merges in the PR map.** The PR map lists the latest merges into a branch: PR number, merged branch, title, author, when, files and lines. GitHub, GitLab, Bitbucket and Azure DevOps merges and squash merges are recognised. With a served map, pick any branch and map a merge with one click; a map opened as a file shows the command. New: `keel merges . --branch main --last 5`.
+- **Each merge in plain words.** What it changed, what uses the changed code, the screens and requests that go through it, the tests to rerun, then what changed floor by floor. **See it in 3D** shows only that change, with the changed units named.
+- **Impact report and risk.** Low, medium or high, with the reasons, on each merge in the list and on its page. One card per area:
+  - security: new issues, sign-in checks taken off an endpoint, new endpoints, new outside services
+  - performance: requests that now make more database calls or wait on a new outside service, queries in loops
+  - reliability: calls to API addresses the server does not have
+  - API and screens, database tables, and changed code no test runs
+- **Fast 3D on big maps.** Units and links are drawn in batches: on a 16,000-unit map with everything shown, 3D runs at 60 fps instead of about 4.
+- **Also.** Comparison pages are titled like `main ← #61 dev`, the header names the branch that was mapped, units that are not the point are light grey in the light theme, and `?tab=` links open their tab.
+
+```bash
+pipx install --force https://github.com/saheersk/keel/releases/download/v2.5.0/keel_code_map-2.5.0-py3-none-any.whl
+```
+
 ## v2.4.0
 
 A new workspace: one look across every screen, and the parts that were hard to find are now one click away.
