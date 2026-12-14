@@ -57,8 +57,10 @@ const fs = require("node:fs");
       return box.left>=0 && box.right<=innerWidth && box.top>=0 && box.bottom<=innerHeight;
     })));
     await page.keyboard.press("Escape");
-    if (await page.locator('[data-tab=evidence]').count()) {
-      await page.click('[data-tab=evidence]');
+    await page.click('[data-tab=evidence]');
+    if (!(await page.evaluate(()=>KEEL.runtime?.routes.length))) {
+      await page.waitForSelector('text=No traffic connected');
+    } else {
       await page.locator('#list [data-dtab=load]:visible').first().click();
       await page.waitForSelector('#right .callout');
       console.log(await page.locator('#right .callout').first().innerText());
@@ -187,6 +189,29 @@ const fs = require("node:fs");
     await page.setViewportSize({width:390,height:844});
     assert(await page.evaluate(()=>{const r=document.querySelector("#tabs").getBoundingClientRect();return r.bottom>=innerHeight-2&&document.documentElement.scrollWidth<=innerWidth}));
     await page.setViewportSize({width:1440,height:900});
+    // Exercise the business scenario with synthetic data only.
+    await page.evaluate(()=>{
+      const api=KEEL.nodes.find(n=>n.kind==="endpoint" && n.file && n.line);
+      KEEL.runtime={routes:[{id:api.id,count:100,failed:8,errors:{"503":8},p95:240}],skipped:0};
+    });
+    await page.click("#business");
+    await page.locator(".impactBox input").first().fill("50");
+    await page.locator(".impactBox input").last().fill("25");
+    assert.match(await page.innerText(".impactBox output"),/100.00/);
+    await page.getByText("Open Monitor",{exact:true}).click();
+    assert.match(await page.innerText("#list"),/503 × 8/);
+    await page.click('[data-monitor="Security"]');
+    const location=await page.evaluate(()=>{
+      const api=KEEL.nodes.find(n=>n.id===KEEL.runtime.routes[0].id);
+      return {artifactLocation:{uri:api.file},region:{startLine:api.line}};
+    });
+    const report={runs:[{results:[{ruleId:"Example",message:{text:"<em>Example</em>"},locations:[{physicalLocation:location}]}]}]};
+    await page.setInputFiles("#reportFile",{name:"test.sarif",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(report))});
+    await page.waitForSelector("text=1 linked to source");
+    await page.click("#list details summary");
+    assert.match(await page.innerText("#list"),/<em>Example<\/em>/);
+    await page.click("#list .row");
+    await page.waitForSelector('#right [data-sec="code"][open]');
     assert.deepEqual(errors,[]);
     console.log("All views and People checks passed");
   } finally { await browser.close(); }

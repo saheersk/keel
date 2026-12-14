@@ -24,7 +24,7 @@
     writes: "#ff8a1f", enqueues: "#ffc23d", runs: "#ffc23d", external: "#e8f0ea", tests: "#c6ff8a" };
   const TAG = { page: "SCREEN", component: "Component", hook: "Hook", endpoint: "API", missing_endpoint: "MISSING", handler: "HANDLER", service: "SERVICE",
     function: "Function", method: "Method", class: "CLASS", table: "TABLE", external: "OUTSIDE", job: "JOB", test: "TEST", queue: "QUEUE" };
-  const MAX_ITEMS = 80;             // boxes drawn at one level; bigger folders are split into named ranges
+  const MAX_ITEMS = G.nodes.length>3000?36:64;             // boxes drawn at one level; bigger folders are split into named ranges
   const FLOW_DOWN = 160, FLOW_UP = 60;
 
   // ------------------------------------------------------------ data
@@ -77,7 +77,7 @@
     const items = [...g.kids.map((k) => ({ g: k, name: k.name })), ...g.units.map((u) => ({ u, name: u.name }))];
     if (items.length <= MAX_ITEMS) return;
     items.sort((a, b) => a.name.localeCompare(b.name));
-    const size = Math.ceil(items.length / Math.min(MAX_ITEMS, Math.ceil(items.length / 40)));
+    const size = Math.ceil(items.length / Math.min(MAX_ITEMS, Math.ceil(items.length / Math.min(32,MAX_ITEMS))));
     g.kids = []; g.units = [];
     for (let i = 0; i < items.length; i += size) {
       const part = items.slice(i, i + size);
@@ -149,8 +149,19 @@
     }
     return finish(root);
   }
-  const LENS = { folders: null, api: null };
-  const lens = (k) => (LENS[k] ??= k === "api" ? buildApi() : buildFolders());
+  function buildServices(){
+    const root=group("Service groups",null,"root"),idx=new Map();
+    for(const n of G.nodes){
+      const file=(n.file||"").split("/");
+      const pkg=["packages","apps","services"].includes(file[0])?file[1]:file[0];
+      const service=n.servers?.[0]||n.server||n.app||pkg||FLOORS[floorOf(n)];
+      const owner=dirIn(root,[service,FLOORS[floorOf(n)]],idx);
+      dirIn(owner,file.slice(-2,-1),idx).units.push(n);
+    }
+    return finish(root);
+  }
+  const LENS = { folders: null, api: null, services:null };
+  const lens = (k) => (LENS[k] ??= k==="services"?buildServices():k === "api" ? buildApi() : buildFolders());
 
   // ------------------------------------------------------------ one level: items, links between them, links leaving it
   function eachUnit(g, f) { for (const u of g.units) f(u); for (const k of g.kids) eachUnit(k, f); }
@@ -326,7 +337,7 @@
     if(from && from.k>.01){S.cam={...from};animate(fit,310)}
     else {S.cam={...fit,k:fit.k*.94};animate(fit,215)}
     S.alpha = document.body.classList.contains("motion")?1:0; S.fade = performance.now();
-    S.hover = null;
+    S.hover = null; S.edge=null;
     syncScope(); renderBar(); draw(); a11yList();
   }
   // The canvas has no elements, so the same boxes are listed as buttons: Tab or the arrow keys move
@@ -455,9 +466,12 @@
     }
     // links: curved, thicker when more calls go that way; the hovered box keeps its links bright
     const hi = S.hover;
+    const nearby=new Set([hi]);
+    S.strokes=[];
     for (const l of links) {
       const a = items[l.a], b = items[l.b];
       const on = hi && (hi === a || hi === b);
+      if(on){nearby.add(a);nearby.add(b)}
       const [ax, ay] = toScreen(a.x + a.w / 2, a.y + (b.y > a.y ? a.h : b.y < a.y ? 0 : a.h / 2));
       const [bx, by] = toScreen(b.x + b.w / 2, b.y + (b.y > a.y ? 0 : b.y < a.y ? b.h : b.h / 2));
       if (Math.max(ax, bx) < 0 || Math.min(ax, bx) > w || Math.max(ay, by) < 0 || Math.min(ay, by) > h) continue;
@@ -465,7 +479,9 @@
       ctx.globalAlpha = S.alpha * (hi ? (on ? .95 : .05) : links.length > 40 ? .22 : .55);
       ctx.lineWidth = Math.max(.8, Math.min(3, (1 + Math.log2(l.n) * .45) * Math.sqrt(k)));
       const dy = (by - ay) * .5 || 40 * k;
-      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.bezierCurveTo(ax, ay + dy, bx, by - dy, bx, by); ctx.stroke();
+      const curve=new Path2D();curve.moveTo(ax,ay);curve.bezierCurveTo(ax,ay+dy,bx,by-dy,bx,by);
+      ctx.stroke(curve);
+      S.strokes.push({curve,l,a,b});
       // a dot where the call leaves and where it lands, as on the Flows cards
       if (k > .3 && (on || !hi)) {
         const r = Math.max(2, Math.min(4, 3 * Math.sqrt(k)));
@@ -501,7 +517,7 @@
       // PR view: changed parts in amber, parts that run changed code outlined, the rest faded
       const ch = it.g ? it.g.changed : changed.has(it.u.id) ? 1 : 0, im = it.g ? it.g.impacted : impacted.has(it.u.id) ? 1 : 0;
       const prFade = S.pr && !ch && !im;
-      ctx.globalAlpha = S.alpha * (prFade ? .25 : 1);
+      ctx.globalAlpha = S.alpha * (hi&&!nearby.has(it)&&hi.out===undefined ? .28 : prFade ? .25 : 1);
       const fc = FC[it.floor] || T.strong;
       rr(x, y, bw, bh, 11 * k);
       const grad = ctx.createLinearGradient(x, y, x + bw, y + bh);
@@ -580,6 +596,16 @@
 
   function tip() {
     const t = $("#atlas-tip"), it = S.hover;
+    if(!it&&S.edge&&!S.anim){
+      const {l,a,b,x,y}=S.edge;
+      const name=i=>i.g?.name||i.u.name;
+      const describe={http:"sends a request to",calls:"calls",handles:"is handled by",renders:"displays",writes:"writes to",reads:"reads from",depends:"depends on",enqueues:"queues work for"};
+      t.textContent=name(a)+" "+(describe[l.kind]||l.kind)+" "+name(b)+" · "+Object.entries(l.kinds).map(([kind,n])=>n+" "+kind).join(", ");
+      t.hidden=false;
+      t.style.left=Math.max(2,Math.min(vw()-t.offsetWidth,x+12))+"px";
+      t.style.top=Math.max(45,Math.min(wrap.clientHeight-t.offsetHeight,y+60))+"px";
+      return;
+    }
     if (!it || S.anim) { t.hidden = true; return; }
     let html;
     if (it.g && it.out !== undefined) html = `<b>${esc(it.g.name)}</b><br>${it.out} links out, ${it.in} in<br><i>click to go there</i>`;
@@ -633,29 +659,33 @@
     S.stack.push(S.view);
     open(future.shift(),{traversing:true});
   }
-  function syncHistory() {
+  // A search or issue jump can cross several levels in a single browser entry.
+  const visits=new Map();
+  let visit=0;
+  function syncHistory(){
     if(S.popping)return;
-    const depth = S.stack.length, cur = history.state?.keelMap;
-    if (cur === depth) return;
-    if (typeof cur === "number" && cur > depth) {  // went up with Esc or ← Back: rewind the history to match
-      if (!S.popping) { S.rewinding = true; history.go(depth - cur); }
-      return;
-    }
-    history.pushState({ ...(history.state || {}), keelMap: depth }, "", location.href);
+    const id=++visit;
+    visits.set(id,{view:S.view,stack:S.stack.slice(),future:future.slice()});
+    if(visits.size>100)visits.delete(visits.keys().next().value);
+    const method=id===1?"replaceState":"pushState";
+    history[method]({...history.state,keelVisit:id},"",location.href);
   }
-  addEventListener("popstate", (e) => {
-    if (S.rewinding) { S.rewinding = false; return; }
-    if (document.body.dataset.view !== "map" || !S.mounted) return;
-    const want = e.state?.keelMap ?? 0;
-    if(want>S.stack.length){S.popping=true;while(future.length&&want>S.stack.length)forward();S.popping=false;}
-    if (want < S.stack.length) { S.popping = true; up(want); S.popping = false; }
+  addEventListener("popstate",e=>{
+    const saved=visits.get(e.state?.keelVisit);
+    if(!saved||!S.mounted||document.body.dataset.view!=="map")return;
+    S.popping=true;
+    try{
+      S.stack=saved.stack.slice();S.lens=saved.view.lens;
+      future=saved.future.slice();
+      open(saved.view,{traversing:true});
+    }finally{S.popping=false}
   });
   function renderBar() {
     const n = S.L.items.length;
     $("#atlas-bar").innerHTML = `
       <div class="crumbs">${S.stack.length ? `<button class="back" data-up title="go back up one level (Esc, Backspace or the browser Back)">← Back</button>` : ""}${future.length?'<button class="back" data-forward title="Go forward">Forward →</button>':""}${crumbs()}</div>
       <div class="ctl">
-        <span class="seg"><button data-lens="folders" class="${S.lens === "folders" ? "on" : ""}">Folders</button><button data-lens="api" class="${S.lens === "api" ? "on" : ""}">API</button></span>
+        <span class="seg"><button data-lens="folders" class="${S.lens === "folders" ? "on" : ""}">Folders</button><button data-lens="api" class="${S.lens === "api" ? "on" : ""}">API</button><button data-lens="services" class="${S.lens==="services"?"on":""}" title="Group by inferred service or package">Services</button></span>
         <label><input type="checkbox" id="atlas-tests" ${S.tests ? "checked" : ""}> tests</label>
         ${G.diff ? `<button data-pr class="${S.pr ? "on" : ""}" title="Highlight the comparison (${esc(G.diff.base)} → ${esc(G.diff.head)}) and what runs that code">Diff · ${changed.size} changed · ${impacted.size} affected</button>` : ""}
         <button data-export title="Save the visible diagram as a PNG">Export</button>
@@ -693,6 +723,12 @@
         return;
       }
       const h = hit(e.clientX - r.left, e.clientY - r.top);
+      if(!h&&!S.anim){
+        const x=e.clientX-r.left,y=e.clientY-r.top;
+        ctx.save();ctx.lineWidth=12;
+        const edge=S.strokes?.find(item=>ctx.isPointInStroke(item.curve,x*dpr,y*dpr));
+        ctx.restore();S.edge=edge?{...edge,x,y}:null;tip();
+      }else S.edge=null;
       if (h !== S.hover) { S.hover = h; cv.style.cursor = h ? "pointer" : "grab"; draw(); }
     });
     cv.addEventListener("pointerup", (e) => {
@@ -708,7 +744,7 @@
       if (dbl) enter(it);
       else window.keel?.select(it.u.id, { keepTrail: false });
     });
-    cv.addEventListener("pointerleave", () => { S.hover = null; draw(); });
+    cv.addEventListener("pointerleave", () => { S.hover = null; S.edge=null; draw(); });
     cv.addEventListener("wheel", (e) => {
       e.preventDefault();
       const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
@@ -732,10 +768,15 @@
       if (e.target.closest("[data-pr]")) { S.pr = !S.pr; renderBar(); draw(); return; }
       if(e.target.closest("[data-export]")){
         const image=document.createElement("canvas");
-        image.width=cv.width;image.height=cv.height;
+        const band=Math.round(64*dpr);image.width=cv.width;image.height=cv.height+band;
         const pen=image.getContext("2d");
-        pen.fillStyle=T.bg;
-        pen.fillRect(0,0,image.width,image.height);pen.drawImage(cv,0,0);
+        pen.fillStyle=document.body.classList.contains("theme")?"#eef4fa":"#0b1019";
+        pen.fillRect(0,0,image.width,image.height);pen.drawImage(cv,0,band);
+        pen.fillStyle=document.body.classList.contains("theme")?"#122637":"#e4efff";
+        pen.font="600 "+16*dpr+"px system-ui";
+        pen.fillText(G.meta.name+" · "+(S.view.g?.name||units.get(S.view.flow)?.name||"Overview"),22*dpr,26*dpr,image.width-44*dpr);
+        pen.font=12*dpr+"px system-ui";
+        pen.fillText("Keel   /   "+(G.meta.branch||"Local map")+"   /   "+S.L.items.length+" groups   /   Inferred from source",22*dpr,46*dpr,image.width-44*dpr);
         image.toBlob(blob=>{
           if(!blob)return;
           const a=document.createElement("a");
@@ -758,7 +799,7 @@
       else step(d === "in" ? 1 : -1);
     });
     addEventListener("keydown", (e) => {
-      if (!cv.clientWidth || document.body.dataset.view !== "map" || e.target?.matches?.("input, textarea, select")) return;
+      if (e.altKey||e.metaKey||e.ctrlKey||!cv.clientWidth || document.body.dataset.view !== "map" || e.target?.matches?.("input, textarea, select")) return;
       if (e.key === "Escape" || e.key === "Backspace") { e.preventDefault(); up(); }
       else if (e.key === "+" || e.key === "=") step(1);
       else if (e.key === "-") step(-1);
@@ -792,6 +833,22 @@
       wrap.innerHTML = `<div id="atlas-bar"></div><canvas id="atlas-cv"></canvas><canvas id="overviewMap" width="320" height="198" title="Click to reposition the map" hidden></canvas><div id="atlas-tip" hidden></div><div id="atlas-list" role="group"></div><div id="atlas-hint"></div>
         <div id="atlas-zoom"><button data-step="in" title="zoom in · goes inside the box in the middle when it fills the view (+)">+</button><button data-step="out" title="zoom out · goes back up a level when the whole level is in view (−)">−</button><button data-step="fit" title="fit this level (0)">Fit</button><button data-step="up" title="go back up one level (Esc)">↑</button></div>`;
       cv = $("#atlas-cv"); ctx = cv.getContext("2d"); dpr = Math.min(2, devicePixelRatio || 1);
+      cv.tabIndex=0;cv.setAttribute("aria-label","Architecture map. Arrow keys select a unit. Enter opens it.");
+      cv.onkeydown=e=>{
+        if(!S.L.items.length)return;
+        if(e.key==="Enter"&&S.hover){
+          if(S.hover.g)enter(S.hover);else window.keel.select(S.hover.u.id);
+        }else if(e.key.startsWith("Arrow")){
+          e.preventDefault();
+          const items=S.L.items;
+          const n=items.indexOf(S.hover);
+          S.hover=items[n<0?0:(n+(["ArrowLeft","ArrowUp"].includes(e.key)?-1:1)+items.length)%items.length];
+          const it=S.hover;cv.setAttribute("aria-label",it.g?.name||it.u.name);
+          const [x,y]=toScreen(it.x,it.y);
+          if(x<0||y<0||x+it.w*S.cam.k>vw()||y+it.h*S.cam.k>vh())animate({...S.cam,x:it.x+it.w/2,y:it.y+it.h/2},130);
+          draw();
+        }
+      };
       bind();
       new ResizeObserver(()=>{
         if(vw()&&vh()&&S.L){
@@ -838,6 +895,6 @@
     S.stack.push(S.view);
     open({ lens: S.lens, flow: id });
   }
-  window.keelAtlas = { draw, mount, reveal, openPart, scopeIds, enterItem, showFlow, up: () => up(), state: S };
+  window.keelAtlas = { home:()=>{if(!S.mounted)mount();S.stack=[];open({lens:S.lens,g:lens(S.lens).root})}, draw, mount, reveal, openPart, scopeIds, enterItem, showFlow, up: () => up(), state: S };
   if (document.body.dataset.view === "map") mount();
 })();
