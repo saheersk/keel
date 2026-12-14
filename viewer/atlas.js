@@ -641,11 +641,14 @@
     const find = (pred) => { const q = [root]; while (q.length) { const g = q.shift(); if (pred(g)) return g; q.push(...g.kids); } return null; };
     let g = null;
     if (id === "db" || id === "replica" || id === "cache") g = find((x) => x.kind === "data");
-    else if (id.startsWith("ext:")) {
+    else if (id.startsWith("ext:") || id.startsWith("int:")) {
       const name = id.slice(4), u = G.nodes.find((n) => n.kind === "external" && n.name === name);
       if (u) { reveal(u.id); return; }
       g = find((x) => x.kind === "outside");
     } else {
+      // a server file (dashboard.server.js): open its first endpoint
+      const ep = proc && /\.[cm]?[jt]s$/.test(proc) && G.nodes.find((n) => n.kind === "endpoint" && n.server === proc);
+      if (ep) { reveal(ep.id); return; }
       const want = (proc && proc !== "API" ? proc : id.startsWith("app:") ? id.slice(4) : "").toLowerCase();
       if (want) g = find((x) => x.kind === "folder" && x.name.toLowerCase().split("/").includes(want))
         || find((x) => x.kind === "folder" && x.name.toLowerCase().startsWith(want));

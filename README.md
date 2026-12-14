@@ -227,6 +227,40 @@ own monthly per-unit amounts in `keel.json`, e.g.
 `{"capacity":{"monthlyUSD":{"scale":80,"replica":120,"cache":30,"queue":45}}}`.
 System shows the incremental monthly cost of selected upgrades and flags partial totals.
 
+### Describe your real setup for the System view
+
+The System view draws each server file as its own box, with its own CPU and load. Tell keel what runs around them:
+
+```json
+{
+  "capacity": {
+    "default": "prod",
+    "profiles": {
+      "prod": {"cores": 4, "workers": 4, "dbPool": 20},
+      "dashboard": {"cores": 2, "workers": 2, "server": "dashboard.server.js"}
+    }
+  },
+  "gateway": {"routes": {"/srt": "short-url.server.js"}, "proxyCalls": ["createServiceProxy"]},
+  "externals": {"AI_URL": {"name": "AI service", "internal": true}},
+  "infra": {
+    "loadBalancer": {"kind": "cloud", "targets": 2},
+    "proxy": {"kind": "nginx", "timeoutMs": 60000},
+    "cache": {"kind": "redis"},
+    "database": {"kind": "mongodb", "replicas": 2, "poolPerProcess": 100, "maxConnections": 1500}
+  }
+}
+```
+
+- **Sizes.** A profile with `"server"` sizes that one server. The System view then opens on **each server's own size**. Servers without one use `capacity.default`, or the first profile you gave. keel's built-in sizes appear only when you give none, labelled **example**.
+- **`--infra`** reads a Compose or Kubernetes file:
+  - App workloads become sizes. Add a `keel.server=dashboard.server.js` label to tie one to its server; otherwise it is matched by name.
+  - Redis, database and nginx images become infrastructure parts instead.
+  - An Ingress becomes the proxy, and a `LoadBalancer` Service becomes the load balancer.
+- **Gateways.** `app.use('/x', createProxyMiddleware(...))`, or a local wrapper around it, is drawn as a gateway in front of the servers. Each path goes to the server whose endpoints sit under it, the one on the same port, or the one with the same name. `gateway.routes` sets one by hand.
+- **Outside calls.** A call to `config.AI_URL + '/v1/x'` is named after `AI_URL`. Mark your own services `internal` to draw them as servers, not as outside companies.
+- **Infra.** Parts that are already in place are drawn as boxes and marked **in place** on the upgrades, so keel does not offer them again. The checks list flags a proxy that times out before the servers do, and more database connections than the database allows. keel reads only kinds and numbers, never hosts or passwords.
+- Route files that no file imports are left out of the System view. Each such file gets one "route not mounted" finding.
+
 ## Mixed services and ownership
 
 Go and Java support covers named Go routes (including method-qualified

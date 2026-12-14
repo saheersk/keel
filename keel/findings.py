@@ -82,7 +82,7 @@ def scan(nodes: dict, edges: list, public: set | None = None, rules: dict | None
     for n in nodes.values():
         if n.get("change") == "removed" or n["kind"] == "test":
             continue
-        if n["kind"] == "endpoint":
+        if n["kind"] == "endpoint" and n.get("mounted") is not False:  # a route file nobody mounts serves no requests
             findings += _endpoint_rules(n, nodes, out, public, config or {}, custom or [])
         code = n.get("code") or ""
         if not code:
@@ -93,6 +93,7 @@ def scan(nodes: dict, edges: list, public: set | None = None, rules: dict | None
             findings += _ts_rules(n, code) + review.js_checks(n, code, _f, n["id"] in in_flow, ctx)
         findings += _common_rules(n, code)
     findings += _duplicates(nodes)
+    findings += _unmounted(nodes)
     findings += _custom_rules(nodes, custom or [])
     kept = []
     for f in findings:
@@ -567,6 +568,28 @@ def _duplicates(nodes):
                 extra={"copies": [g["id"] for g in group]},
             )
         )
+    return res
+
+
+def _unmounted(nodes):
+    """Route files that no file imports: their endpoints never answer a request. One finding per file."""
+    by_file = collections.defaultdict(list)
+    for n in nodes.values():
+        if n["kind"] == "endpoint" and n.get("mounted") is False and n.get("change") != "removed":
+            by_file[n.get("file")].append(n)
+    res = []
+    for file, eps in sorted(by_file.items(), key=lambda x: x[0] or ""):
+        eps.sort(key=lambda n: n.get("line") or 0)
+        names = ", ".join(e["name"] for e in eps[:4]) + (f" and {len(eps) - 4} more" if len(eps) > 4 else "")
+        res.append(_f(
+            "readability.route-not-mounted", "readability", "low", eps[0],
+            f"{len(eps)} route{'s' if len(eps) > 1 else ''} in a file nothing mounts",
+            f"No file imports {file}, so its routes ({names}) never answer a request. Either it is dead code, or the line that mounts it was lost.",
+            f"{file} defines a Router, but no require/import of it was found and it does not start a server itself.",
+            "Delete the file if it is unused, or mount it with app.use('/prefix', router) in the server it belongs to. "
+            "If it is loaded in a way keel cannot see (a loop over a folder), list it in keel.json → entrypoints.",
+            extra={"endpoints": [e["id"] for e in eps]},
+        ))
     return res
 
 

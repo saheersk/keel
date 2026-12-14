@@ -152,6 +152,12 @@
   .up-h { display: grid; grid-template-columns: 18px 1fr auto; gap: 6px; align-items: baseline; font-size: 13px; color: var(--text); }
   .up-i { color: var(--cyan); } .up-c { font: 10px var(--mono); color: var(--amber); }
   .up-w { font-size: 12px; line-height: 1.45; color: #a9c4b8; margin: 4px 0 8px 24px; }
+  .up-in { font: 600 10.5px var(--mono); color: #7dffa8; margin: 4px 0 0 24px; letter-spacing: .02em; }
+  .checks { margin: 0 0 14px; padding: 10px 12px; border: 1px solid rgba(125,255,168,.14); border-radius: 6px; background: rgba(10,20,17,.6); }
+  .checks .chk { display: grid; grid-template-columns: 14px 1fr; gap: 6px; font-size: 12px; line-height: 1.45; color: #a9c4b8; margin-top: 6px; }
+  .checks .chk > span:first-child { font: 700 11px var(--mono); text-align: center; }
+  .checks .chk.ok > span:first-child { color: #7dffa8; } .checks .chk.warn > span:first-child { color: #ffc23d; } .checks .chk.bad > span:first-child { color: #ff4545; }
+  .checks code { font-size: 11px; }
   .up-f { display: flex; justify-content: space-between; align-items: center; margin-left: 24px; font: 10.5px var(--mono); color: var(--dim); }
   .plan { border: 1px solid var(--cyan); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; background: rgba(125,255,168,.05); }
   .plan.bad { border-color: var(--red); background: rgba(255,69,69,.05); }

@@ -404,8 +404,8 @@ for (const { file, sf, r, tops, decls } of parsed) {
 }
 
 for (const n of nodes) n.referenced = referenced.has(n.id);
-const {tests,servers} = frameworks({ts, parsed, nodes, edges, httpCalls, resolveImport, config, hash, codeOf, pathOfArg, HTTP_VERBS, repo, exportsOf, skippedImport, prismaFiles});
-return { nodes, edges, httpCalls, tests, servers, skippedFiles, parseErrors };
+const {tests,servers,proxies,ports} = frameworks({ts, parsed, nodes, edges, httpCalls, resolveImport, config, hash, codeOf, pathOfArg, HTTP_VERBS, repo, exportsOf, skippedImport, prismaFiles});
+return { nodes, edges, httpCalls, tests, servers, proxies, ports, skippedFiles, parseErrors };
 }
 
 if (process.argv[2] === "--serve") {

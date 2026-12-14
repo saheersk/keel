@@ -1253,7 +1253,7 @@
     const dt = t.closest(".dtabs [data-dtab]")?.dataset.dtab || t.closest("[data-dtab-go]")?.dataset.dtabGo;
     if (dt) { if (dt === "walk") return startTour(0, false); state.dtab = dt; renderDetail(); return; }
     const pr = t.closest("[data-profile]");
-    if (pr) { stopSim(); sim.profile = pr.dataset.profile; renderDetail(); return; }
+    if (pr) { stopSim(); sim.profile = pr.dataset.profile; sim.picked = true; renderDetail(); return; }
     const sa = t.closest("[data-sim]")?.dataset.sim;
     if (sa === "run") { if (sim.run) { stopSim(); renderDetail(); } else runSim(n); return; }
     if (sa === "find") { stopSim(); sim.rps = Math.max(1, model(costOf(n.id), PROFILES[sim.profile]).cap * 1.15); renderDetail(); return; }
@@ -1309,12 +1309,23 @@
     dev:  { cores: 2, workers: 1, threads: 40, dbPool: 5,  dbMs: 2,   externalMs: 300, itemsPerList: 20, timeoutMs: 30000 },
     prod: { cores: 4, workers: 4, threads: 40, dbPool: 20, dbMs: 1.5, externalMs: 250, itemsPerList: 50, timeoutMs: 30000 },
   };
-  const PROFILES = Object.fromEntries([...new Set([...Object.keys(DEFAULT_PROFILES), ...Object.keys(G.config?.capacity?.profiles || {})])]
-    .map((k) => [k, { ...DEFAULT_PROFILES.prod, ...DEFAULT_PROFILES[k], ...(G.config?.capacity?.profiles?.[k] || {}) }]));
+  // the team's sizes (keel.json → capacity.profiles, --infra). keel's built-in dev and prod are examples: shown only when
+  // the team gave none (or a calibration file names them), and always labelled "example" (I31)
+  const USER_PROFILES = G.config?.capacity?.profiles || {};
+  const calibratedProfiles = new Set(Object.values(G.calibration || {}).flatMap((x) => Object.keys(x)));
+  const builtIn = Object.keys(USER_PROFILES).length ? Object.keys(DEFAULT_PROFILES).filter((k) => calibratedProfiles.has(k)) : Object.keys(DEFAULT_PROFILES);
+  const PROFILES = Object.fromEntries([...new Set([...Object.keys(USER_PROFILES), ...builtIn])]
+    .map((k) => [k, { ...DEFAULT_PROFILES.prod, ...DEFAULT_PROFILES[k], ...(USER_PROFILES[k] || {}) }]));
+  const isExample = (k) => !(k in USER_PROFILES) && k in DEFAULT_PROFILES;
+  const profileLabel = (k) => (isExample(k) ? "example " + k : String(k).replace(/^infra\//, ""));
+  const DEFAULT_PROFILE = (G.config?.capacity?.default in PROFILES && G.config.capacity.default)
+    || Object.keys(USER_PROFILES).find((k) => !USER_PROFILES[k]?.server) || Object.keys(USER_PROFILES)[0] || "prod";
+  // the size given for one server file (keel.json "server", a keel.server label, or an --infra name match)
+  const profileFor = (server) => Object.keys(PROFILES).find((k) => server && PROFILES[k].server === server);
   const originalProfiles = JSON.stringify(PROFILES);
   const PARAMS = [["cores", "CPU cores"], ["workers", "worker processes"], ["threads", "threads / worker"], ["dbPool", "DB connections"],
     ["dbMs", "ms per DB query"], ["externalMs", "ms per outside call"], ["itemsPerList", "items per list"], ["timeoutMs", "timeout ms"]];
-  const sim = { profile: PROFILES.prod ? "prod" : Object.keys(PROFILES)[0], rps: 50, run: null };
+  const sim = { profile: DEFAULT_PROFILE, rps: 50, run: null, picked: false };
 
   // what one request through `id` costs: DB queries, loops, outside calls made while the person waits (work behind a job runs later)
   function costOf(id) {
@@ -1327,12 +1338,13 @@
         if (!seen.has(y)) { seen.add(y); st.push(y); }
       }
     }
-    let db = 0;
-    for (const x of seen) for (const l of out.get(x)) if (l.kind === "reads" || l.kind === "writes") db++;
+    // Redis and other key-value stores are not database queries: they get their own count
+    let db = 0, kv = 0;
+    for (const x of seen) for (const l of out.get(x)) if (l.kind === "reads" || l.kind === "writes") { if (byId.get(idOf(l.target))?.store) kv++; else db++; }
     const units = [...seen].map((x) => byId.get(x));
-    const tables = units.filter((n) => n.k === "table");
+    const tables = units.filter((n) => n.k === "table" && !n.store);
     return {
-      units: units.length, db, tables,
+      units: units.length, db, kv, tables, stores: units.filter((n) => n.k === "table" && n.store),
       loops: findings.filter((f) => f.rule === "performance.query-in-loop" && seen.has(f.node)),
       unbounded: findings.filter((f) => f.rule === "performance.unbounded-list" && seen.has(f.node)),
       ext: units.filter((n) => n.k === "external"),
@@ -1387,6 +1399,8 @@
       ${r ? `<div class="hs"><span>sent <b>${r.sent.toLocaleString()}</b></span><span>ok <b style="color:${STATE.ok}">${r.ok.toLocaleString()}</b></span><span>failed <b style="color:${r.failed ? STATE.high : "inherit"}">${r.failed.toLocaleString()}</b></span><span>${r.t.toFixed(0)}s / 10s</span></div>` : ""}</div>`;
   }
   function loadBody(n) {
+    // an endpoint opens on its own server's size, unless a size was picked by hand
+    if (!sim.picked || !PROFILES[sim.profile]) sim.profile = profileFor(n.server) || DEFAULT_PROFILE;
     const p = PROFILES[sim.profile], c = costOf(n.id), m = model(c, p), s = loadAt(m, p, sim.rps);
     const fixes = [
       c.loops.length && { what: `Fetch the list in one query instead of once per item (${c.loops.length} place${c.loops.length > 1 ? "s" : ""})`, cap: model(c, p, { fixLoops: true }).cap },
@@ -1412,14 +1426,15 @@
         <div class="card mint"><div class="cl">Static capacity estimate (req/s)</div><div>${pixels(fmtN(m.cap), "#0b1a14")}<div class="cs">≈ ${fmtN(m.cap * 5)} people active at once*</div></div></div>
         <div class="card"><div class="cl">First thing to give out</div><div><div style="font:600 18px var(--mono);color:${STATE.medium};margin-top:10px">${m.bottleneck === "database" ? "Database" : m.bottleneck === "cpu" ? "CPU" : "Worker threads"}</div><div class="cs">${m.q} DB queries · ${c.ext.length} outside call${c.ext.length === 1 ? "" : "s"} per request</div></div></div>
       </div>
-      <div class="seg" style="margin:0 0 10px">${Object.keys(PROFILES).map((k) => `<button data-profile="${esc(k)}" class="${sim.profile === k ? "on" : ""}">${esc(k)} server</button>`).join("")}</div>
+      <div class="seg" style="margin:0 0 10px">${Object.keys(PROFILES).map((k) => `<button data-profile="${esc(k)}" class="${sim.profile === k ? "on" : ""}" ${PROFILES[k].server ? `title="the size of ${esc(PROFILES[k].server)}"` : ""}>${esc(profileLabel(k))} server</button>`).join("")}</div>
+      ${isExample(sim.profile) ? `<div class="note" style="padding:0 0 10px"><b>Example sizes, not your server.</b> Add yours in <code>keel.json → capacity.profiles</code> or with <code>--infra</code>.</div>` : ""}
       <div class="simrow"><span>Traffic</span><input type="range" id="rps" min="0" max="6" step="0.01" value="${Math.log10(sim.rps)}"><b>${fmtN(sim.rps)} req/s</b></div>
-      <div class="plain" style="margin:8px 0 10px">At <b>${fmtN(sim.rps)} requests a second</b> on the ${esc(sim.profile)} server: ${verdict}</div>
+      <div class="plain" style="margin:8px 0 10px">At <b>${fmtN(sim.rps)} requests a second</b> on the ${esc(profileLabel(sim.profile))} server: ${verdict}</div>
       <div id="simlive">${htop(p, m, sim.rps, !!sim.run)}</div>
       <div class="actions"><button class="btn ${sim.run ? "on" : ""}" data-sim="run">${sim.run ? "❚❚ Stop" : "▶ Send traffic for 10 s"}</button><button class="btn" data-sim="find">⌖ Find breaking point</button></div>
       <h3>What raises the ceiling</h3>
       ${fixes.map((f) => `<div class="lane" style="grid-template-columns:minmax(0,1fr) auto"><span style="text-transform:none;letter-spacing:0;font:12.5px/1.45 -apple-system,system-ui,sans-serif;color:var(--text)">${md(f.what)}</span><b style="font:600 12px var(--mono);color:${f.cap > m.cap * 1.5 ? STATE.ok : "var(--dim)"}">${fmtN(m.cap)} → ${fmtN(f.cap)} req/s</b></div>`).join("")}
-      <h3>Server profile · ${esc(sim.profile)}</h3>
+      <h3>Server profile · ${esc(profileLabel(sim.profile))}</h3>
       <div class="params">${PARAMS.map(([k, l]) => `<label>${l}<input data-param="${k}" type="number" min="0" step="any" value="${p[k]}"></label>`).join("")}</div>
       <div class="note" style="padding:10px 0 0">*An estimate from the shape of the code (queries, loops, outside calls) and the server sizes above, not a measurement. Put your real dev and production sizes in <code>keel.json → capacity.profiles</code>, and confirm with a load test (k6, Locust) before you plan around it. People-at-once assumes each person triggers this flow every 5 seconds.</div>`;
   }
@@ -1701,7 +1716,7 @@
   }
   if (location.search === "?tab=tests") goTab("tests");
   renderTabs(); renderList(); syncControls();
-  window.keel = { graph, select, state, byId, startTour, goTab, applyView, costOf, PROFILES };
+  window.keel = { graph, select, state, byId, startTour, goTab, applyView, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample };
   applyView(new URLSearchParams(location.search).has("simulate") ? "system" : state.view);
   requestAnimationFrame(placeFloorLabels);
   // loading screen: every step done, then fade out
@@ -1715,7 +1730,7 @@
       select(fromHash); startTour();
     } else state.deepLinkTimer = setTimeout(() => select(fromHash, { fly: true }), 2400);
   }
-  window.keel = { graph, select, state, byId, startTour, goTab, applyView, costOf, PROFILES };
+  window.keel = { graph, select, state, byId, startTour, goTab, applyView, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample };
 
   // keel watch: the map reloads itself when the code changes, on the same tab and the same unit
   const liveTab = sessionStorage.getItem("keel.liveTab");

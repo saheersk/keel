@@ -18,6 +18,8 @@ def analyze_tree(repo: Path, *, defer=False) -> dict:
         "tests": py.get("tests", []) + ts.get("tests", []),
         "parseErrors": py.get("parseErrors", []) + ts.get("parseErrors", []),
         "servers": ts.get("servers", []),
+        "proxies": ts.get("proxies", []),
+        "ports": ts.get("ports", {}),
         "skippedFiles": ts.get("skippedFiles", []),
     }
     extra = polyglot.analyze(repo)
@@ -69,7 +71,7 @@ def finish(result):
 
 
 def combine(parts, services):
-    result = {"nodes": {}, "edges": [], "tests": [], "http": [], "parseErrors": [], "skippedFiles": [], "servers": []}
+    result = {"nodes": {}, "edges": [], "tests": [], "http": [], "parseErrors": [], "skippedFiles": [], "servers": [], "proxies": [], "ports": {}}
     for label, data in parts.items():
 
         def scoped(nid, label=label):
@@ -92,6 +94,8 @@ def combine(parts, services):
         for c in data["http"]:
             result["http"].append({**c, "source": scoped(c["source"]), "destination": services.get(c.get("service"))})
         result["servers"].extend(label + "/" + x for x in data["servers"])
+        result["proxies"].extend({**x, "server": label + "/" + x["server"]} for x in data.get("proxies", []))
+        result["ports"].update({label + "/" + k: v for k, v in data.get("ports", {}).items()})
         for k in ("parseErrors", "skippedFiles"):
             result[k].extend({**x, "file": label + "/" + x["file"]} for x in data[k])
     return finish(result)
