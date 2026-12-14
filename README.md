@@ -24,7 +24,7 @@ Install the release wheel with [pipx](https://pipx.pypa.io), which gives keel it
 `keel` command on your PATH. The unrelated PyPI package named `keel` is a different tool.
 
 ```bash
-pipx install https://github.com/saheersk/keel/releases/download/v2.4.0/keel_code_map-2.4.0-py3-none-any.whl
+pipx install https://github.com/saheersk/keel/releases/download/v2.5.0/keel_code_map-2.5.0-py3-none-any.whl
 keel --version
 ```
 
@@ -36,7 +36,7 @@ Or inside a virtual environment of your own (plain `pip install` outside one is 
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.4.0/keel_code_map-2.4.0-py3-none-any.whl
+python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.5.0/keel_code_map-2.5.0-py3-none-any.whl
 ```
 
 The wheel includes the viewer and TypeScript library. Pip installs a third-party
@@ -76,6 +76,8 @@ Alternatively, give your agent this prompt:
 **Understand a codebase.** `keel analyze <repo> --serve`, then read the **Brief** tab. Click a floor label to highlight it. Click any endpoint in **Explore → API flows**, press **Walk through**, and watch one request travel from the screen to the database.
 
 **Review a branch before merging.** `keel analyze <repo> --base main --serve` opens on the **Change** tab: what changed, every endpoint and screen it can affect, and the tests to re-run. The Map highlights the parts the branch changes and the parts that run that code (**Δ This PR**), and **Only this PR on the map** narrows 3D to them. Add `--report REPORT.md` and paste it into the PR.
+
+**See what each merge brought in.** `keel merges . --branch main --last 5` maps the branch just before and just after each of its last five merges. Open the map and go to **PR map**: it lists the merges (PR number, branch, title, author, size). Pick one to read, in plain words, what it changed, what code uses the changed parts, which tests to rerun and whether it brought new issues, then **See it in 3D** to show only that change. Each merge also gets an **impact report** and a risk (low, medium or high) shown in the list: security (new issues, sign-in checks taken off endpoints, new endpoints, new outside services), performance (requests that now make more database calls or wait on a new outside service, queries in loops), reliability (calls to API addresses that do not exist), API and screens, database tables, and changed code no test runs. `keel merges` prints the risk too. With `keel analyze . --serve` you can pick any branch and map a merge with one click. GitHub, GitLab, Bitbucket and Azure DevOps merge commits and squash merges (`Title (#12)`) are recognised.
 
 **Compare environments.** Many teams run dev, uat, demo and production from different branches. `keel compare production=origin/main uat=origin/uat demo=origin/demo` maps each one and opens the **Compare** tab: every problem in production, marked *fixed* or *open* in each other environment, plus what is *new* in each and which endpoints were added or removed. The first map is the reference. Each can be a git ref (mapped now), a map folder you built earlier (`keel analyze --out`), or its `graph.json`. Findings are matched by rule, code unit and expression, not line numbers, so moved code still counts as the same problem.
 
@@ -198,7 +200,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: saheersk/keel@v2.4.0
+      - uses: saheersk/keel@v2.5.0
 ```
 
 ## Activity, history and infrastructure costs

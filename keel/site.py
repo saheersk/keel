@@ -101,6 +101,8 @@ class _Fresh(http.server.SimpleHTTPRequestHandler):
       GET  /__keel/refs     the branches and tags to choose from
       POST /__keel/compare  {"base": ref, "head": ref}  builds reviews/<key>/ and returns it
       GET  /__keel/compare/status  what that build is doing now, for the picker's progress line
+      GET  /__keel/merges?ref=name  the latest merges into a branch
+      POST /__keel/compare  {"merge": sha}  builds what that one merge brought in
     """
 
     repo: Path | None = None
@@ -139,6 +141,16 @@ class _Fresh(http.server.SimpleHTTPRequestHandler):
             if not self.repo:
                 return self._json(404, {"error": "this map was not served from a repository"})
             return self._json(200, refs(self.repo))
+        if self.path.split("?")[0] == "/__keel/merges":
+            if not self._local():
+                return
+            if not self.repo:
+                return self._json(404, {"error": "this map was not served from a repository"})
+            from urllib.parse import parse_qs, urlsplit
+
+            from . import merges
+            ref = (parse_qs(urlsplit(self.path).query).get("ref") or ["HEAD"])[0][:200]
+            return self._json(200, merges.recent(self.repo, ref or "HEAD"))
         if self.path.split("?")[0] == "/__keel/compare/status":
             if not self._local():
                 return
@@ -155,8 +167,12 @@ class _Fresh(http.server.SimpleHTTPRequestHandler):
         try:
             size = min(int(self.headers.get("Content-Length") or 0), 4096)
             ask = json.loads(self.rfile.read(size) or b"{}")
+            merge = str(ask.get("merge") or "")
             base, head = str(ask.get("base") or ""), str(ask.get("head") or "")
-            if not base or not head or base.startswith("-") or head.startswith("-"):
+            if merge:
+                if not all(c in "0123456789abcdef" for c in merge) or not 7 <= len(merge) <= 40:
+                    raise ValueError("Pick a merge from the list.")
+            elif not base or not head or base.startswith("-") or head.startswith("-"):
                 raise ValueError("Choose two revisions.")
         except (ValueError, json.JSONDecodeError) as e:
             return self._json(400, {"error": str(e)})
@@ -165,7 +181,7 @@ class _Fresh(http.server.SimpleHTTPRequestHandler):
             _Fresh.status = {"busy": True, "text": "starting", "started": time.time()}
             progress.listen(lambda text, done, total: _Fresh.status.update(text=text, done=done, total=total))
             try:
-                pair = branch_maps.add_pair(self.repo, self.out, base, head)
+                pair = branch_maps.add_merge(self.repo, self.out, merge, str(ask.get("into") or "")) if merge else branch_maps.add_pair(self.repo, self.out, base, head)
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
             finally:

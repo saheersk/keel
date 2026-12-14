@@ -120,7 +120,9 @@
     labels: "key", detail: nodes.length > 3000 || links.length > 15000 ? "key" : localStorage.getItem("keel.detail") || (LIBRARY ? "all" : "key"), isolate: false, issueGroup: localStorage.getItem("keel.issueGroup") || "rule", tab: G.diff ? "impact" : UI.defaultTab || "brief", explore: "api", dtab: "overview",
     q: "", author: null, catFilter: null, tour: null, focus: null, fitPending: false,
   };
-  const theme = () => VIEWS[state.view];
+  // Light theme: the same views, with a light grey for units that are not the point (no change, no issue…)
+  const LIGHT_VIEWS = Object.fromEntries(Object.entries(VIEWS).map(([k, v]) => [k, { ...v, dim: "#c5cfda" }]));
+  const theme = () => (document.body.classList.contains("theme") ? LIGHT_VIEWS : VIEWS)[state.view];
 
   // ================================================================ graph helpers
   const outOf = (id, kind) => out.get(id).filter((l) => !kind || l.kind === kind).map((l) => byId.get(idOf(l.target))).filter(Boolean);
@@ -268,6 +270,7 @@
   const visible = (n) => state.tour ? state.tour.points.has(n?.id) : !!n && !state.hiddenFloors.has(n.layer) && (state.listFocus ? state.listFocus.has(n.id) || (!state.prOnly && n.k === "test" && state.listFocusTests) : state.detail === "all" || important(n) || (LIBRARY && nodes.length > 3000)) && (!state.isolate || !state.flow || state.flow.all.has(n.id));
   const nodeColor = (n) => state.tour ? (n.id===state.focus ? "#93ffbf" : n.id===state.tour.cur?.from ? "#e3f1ff" : "#48756a") : (n.id === state.focus ? "#88ffc2" : inScope(n) ? baseColor(n) : theme().dim);
   const nodeScale = (n) => (n.id === state.focus ? 1.35 : inScope(n) ? 1 : 0.45) * (KINDS[n.k]?.size ?? 1.5) * (1 + Math.sqrt(n.degree || 0) * 0.15);
+  const linkShown = (l) => visible(byId.get(idOf(l.source))) && visible(byId.get(idOf(l.target)));
   const activeLink = l => state.tour ? idOf(l.target) === state.focus : state.flow?.links.has(l);
   const linkColor = (l) => {
     if(state.tour) return activeLink(l)?"#93ffbf":"#264d40";
@@ -304,29 +307,46 @@
     cyl: new THREE.CylinderGeometry(0.6, 0.6, 1, 10), ring: new THREE.TorusGeometry(0.6, 0.22, 8, 18), barrel: new THREE.CylinderGeometry(0.7, 0.7, 1.1, 14),
     portal: new THREE.TorusKnotGeometry(0.45, 0.14, 48, 8), tetra: new THREE.TetrahedronGeometry(0.7), flat: new THREE.PlaneGeometry(1.15, 1.15),
   };
-  const matCache = new Map();
-  function material(color, dim) {
-    const key = `${state.view}|${color}|${dim}`;
-    if (!matCache.has(key)) {
-      matCache.set(key, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: dim ? 0.28 : 0.95, side: THREE.DoubleSide }));
-    }
-    return matCache.get(key);
-  }
+  for (const g of Object.values(geo)) g.computeBoundingSphere();
 
-  function nodeObject(n) {
+  // How one unit looks: its shape, colour, size and whether it is dimmed (out of the current flow or floor).
+  function nodeLook(n) {
     const dim = !state.tour && !inScope(n);
-    const s = Math.cbrt(nodeScale(n)) * (dim ? 3 : n.id===state.sel || n.id===state.focus ? 9 : important(n) ? 6.6 : 4.8);
+    let s = state.tour ? (n.id===state.focus || n.id===state.tour.cur?.from ? 17 : 9)
+      : Math.cbrt(nodeScale(n)) * (dim ? 3 : n.id===state.sel || n.id===state.focus ? 9 : important(n) ? 6.6 : 4.8);
     const shape = state.view === "2d" ? "flat" : state.view === "3d" ? (["page", "table", "external"].includes(n.k) ? "box" : "cube") : KINDS[n.k]?.shape ?? "cube";
-    const mesh = new THREE.Mesh(geo[shape], material(nodeColor(n), dim));
-    mesh.scale.setScalar(state.tour ? (n.id===state.focus || n.id===state.tour.cur?.from ? 17 : 9) : s);
+    let color = nodeColor(n);
     // Status text lives in a screen-space review list, independent of zoom.
     const chip = chipFor(n);
     if (chip && !state.tour && !dim) {
-      mesh.material = material(chip.color, false);
-      if (!state.sel) mesh.scale.multiplyScalar(1.28);
+      color = chip.color;
+      if (!state.sel) s *= 1.28;
     }
-    return mesh;
+    return { shape, dim, color, s };
   }
+
+  // Units are drawn in batches (one instanced mesh per shape and opacity, one line set for the quiet links), so a
+  // 16,000-unit map costs a handful of draw calls instead of one per unit and link. The force graph still keeps one
+  // empty placeholder per unit for layout, hover, click and drag; the placeholder hit-tests the shape drawn for it.
+  const looks = new Map();  // node object -> nodeLook, for the units drawn now
+  const probe = new THREE.Mesh(geo.cube, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  const hitAt = new THREE.Vector3(), hitSize = new THREE.Vector3(), hitTurn = new THREE.Quaternion(), hits = [];
+  class UnitHit extends THREE.Object3D {
+    raycast(raycaster, out) {
+      const n = this.__data, k = looks.get(n);
+      if (!k || !this.visible) return;
+      const g = geo[k.shape], r = g.boundingSphere.radius * k.s;
+      hitAt.set(n.x || 0, n.y || 0, n.z || 0);
+      hitSize.copy(g.boundingSphere.center).multiplyScalar(k.s).add(hitAt);
+      if (raycaster.ray.distanceSqToPoint(hitSize) > r * r) return;  // cheap miss for nearly every unit
+      probe.geometry = g;
+      probe.matrixWorld.compose(hitAt, hitTurn, hitSize.setScalar(k.s));
+      hits.length = 0;
+      probe.raycast(raycaster, hits);
+      for (const h of hits) { h.object = this; out.push(h); }
+    }
+  }
+  const unitHit = () => new UnitHit();
 
   // Limit GPU objects and force calculations for the overview. Search still uses the full index.
   const large = nodes.length > 3000 || links.length > 15000;
@@ -420,13 +440,13 @@
   const graph = ForceGraph3D({ controlType: "orbit" })($("#graph"))
     .graphData(sceneData())
     .nodeId("id")
-    .nodeThreeObject(nodeObject).nodeThreeObjectExtend(false)
+    .nodeThreeObject(unitHit).nodeThreeObjectExtend(false)
     .nodeLabel((n) => `<div class="nodeTip">
         <span class="nt-k" style="color:${floorColor(n.layer)}">${n.layer + 1} ${esc(LAYERS[n.layer]?.name ?? "")} · ${esc(KINDS[n.k]?.label)}</span>
         ${n.worst ? `<span style="color:${SEV[n.worst]}"> · ${findingsOf.get(n.id)?.length} issue(s)</span>` : ""}<br><b>${esc(shortName(n))}</b><br>
         <span class="nt-f">${esc(n.file ?? "")}${n.line ? ":" + n.line : ""}</span></div>`)
     .nodeVisibility(visible)
-    .linkVisibility((l) => visible(byId.get(idOf(l.source))) && visible(byId.get(idOf(l.target))))
+    .linkVisibility((l) => linkShown(l) && activeLink(l))  // the quiet links are drawn in one batch, below
     .linkColor(linkColor).linkOpacity(0.7)
     .linkWidth((l) => (activeLink(l) ? state.tour ? 3 : 1.45 : 0))
     .linkDirectionalParticles((l) => (activeLink(l) && !document.body.classList.contains("motion") ? 2 : 0))
@@ -437,6 +457,7 @@
     .onNodeRightClick((n,event)=>{event.preventDefault();window.keelMenu?.(n.id,event)})
     .onNodeClick(n => state.tour ? tourMove(state.tour.steps.findIndex(s=>s.id===n.id)-state.tour.i) : inspect(n))
     .onBackgroundClick(() => { if (!state.tour) select(null); })
+    .onEngineTick(() => { batch.move = true; })
     .onEngineStop(() => { if (state.fitPending) { state.fitPending = false; fit(); } })
     .cooldownTicks(large?65:110).warmupTicks(1);
   graph.d3Force("charge").strength(-60).distanceMax(520);
@@ -451,6 +472,97 @@
   graph.d3Force("link").distance((l) => (l.kind === "http" || l.kind === "handles" || l.kind === "tests" ? 60 : 24)).strength(0.25);
 
   const scene = graph.scene();
+  // ---- the batches. Drawing happens just before each frame, so many state changes in a row cost one repaint.
+  const batch = { paint: true, move: true, meshes: new Map(), group: new THREE.Group() };
+  scene.add(batch.group);
+  const unitMats = [false, true].map((dim) => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: dim ? 0.28 : 0.95, side: THREE.DoubleSide, depthWrite: !dim }));
+  const wireGeo = new THREE.BufferGeometry();
+  const wires = new THREE.LineSegments(wireGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
+  wires.frustumCulled = false; wires.renderOrder = 10; wires.raycast = () => {};  // as the force graph's own lines: drawn after the units
+  batch.group.add(wires);
+  const colors = new Map();
+  function rgbaOf(str) {  // linear RGB plus alpha, as three's colour parsing does for a material colour
+    let v = colors.get(str);
+    if (v) return v;
+    const c = new THREE.Color(), m = /^rgba?\(([^)]+)\)/.exec(str);
+    let a = 1;
+    if (m) { const p = m[1].split(",").map(parseFloat); c.setRGB(p[0] / 255, p[1] / 255, p[2] / 255, THREE.SRGBColorSpace); if (p.length > 3) a = p[3]; }
+    else c.set(str);
+    colors.set(str, v = [c.r, c.g, c.b, a]);
+    return v;
+  }
+  function repaint() { batch.paint = true; }
+  function paintUnits() {
+    looks.clear();
+    const groups = new Map();
+    for (const n of graph.graphData().nodes) {
+      if (!visible(n)) continue;
+      const k = nodeLook(n);
+      looks.set(n, k);
+      const key = k.shape + (k.dim ? "|dim" : "");
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(n);
+    }
+    for (const [key, m] of batch.meshes) if (!groups.has(key)) { m.count = 0; m.visible = false; }
+    for (const [key, ns] of groups) {
+      let m = batch.meshes.get(key);
+      if (!m || m.instanceMatrix.count < ns.length) {
+        if (m) { batch.group.remove(m); m.dispose(); }
+        const [shape, dim] = key.split("|");
+        m = new THREE.InstancedMesh(geo[shape], unitMats[dim ? 1 : 0], 2 ** Math.ceil(Math.log2(Math.max(16, ns.length))));
+        m.setColorAt(0, new THREE.Color());
+        m.frustumCulled = false; m.raycast = () => {};  // the placeholders do the hit-testing
+        m.renderOrder = dim ? 1 : 0;  // faint units blend over the solid ones
+        batch.group.add(m); batch.meshes.set(key, m);
+      }
+      m.count = ns.length; m.visible = true; m.userData.nodes = ns;
+      const col = m.instanceColor.array;
+      ns.forEach((n, i) => { const c = rgbaOf(looks.get(n).color); col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2]; });
+      m.instanceColor.needsUpdate = true;
+    }
+  }
+  function placeUnits() {
+    for (const m of batch.meshes.values()) {
+      if (!m.count) continue;
+      const a = m.instanceMatrix.array, ns = m.userData.nodes;
+      for (let i = 0; i < ns.length; i++) {  // uniform scale, no rotation: only the diagonal and the position change
+        const n = ns[i], s = looks.get(n).s, o = i * 16;
+        a[o] = a[o + 5] = a[o + 10] = s;
+        a[o + 12] = n.x || 0; a[o + 13] = n.y || 0; a[o + 14] = n.z || 0;
+      }
+      m.instanceMatrix.needsUpdate = true;
+    }
+  }
+  function paintWires() {
+    const ls = graph.graphData().links.filter((l) => linkShown(l) && !activeLink(l));
+    batch.wired = ls;
+    if (!wireGeo.attributes.position || wireGeo.attributes.position.count < ls.length * 2) {
+      const cap = 2 ** Math.ceil(Math.log2(Math.max(64, ls.length)));
+      wireGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(cap * 6), 3));
+      wireGeo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(cap * 8), 4));
+    }
+    const col = wireGeo.attributes.color.array, opacity = graph.linkOpacity();
+    ls.forEach((l, i) => {
+      const c = rgbaOf(linkColor(l)), o = i * 8;
+      col[o] = col[o + 4] = c[0]; col[o + 1] = col[o + 5] = c[1]; col[o + 2] = col[o + 6] = c[2]; col[o + 3] = col[o + 7] = opacity * c[3];
+    });
+    wireGeo.attributes.color.needsUpdate = true;
+    wireGeo.setDrawRange(0, ls.length * 2);
+  }
+  function placeWires() {
+    const p = wireGeo.attributes.position?.array;
+    if (!p) return;
+    batch.wired.forEach((l, i) => {
+      const a = l.source, b = l.target, o = i * 6;
+      if (typeof a !== "object" || typeof b !== "object") { batch.move = true; return; }  // the layout has not linked it up yet
+      p[o] = a.x || 0; p[o + 1] = a.y || 0; p[o + 2] = a.z || 0; p[o + 3] = b.x || 0; p[o + 4] = b.y || 0; p[o + 5] = b.z || 0;
+    });
+    wireGeo.attributes.position.needsUpdate = true;
+  }
+  scene.onBeforeRender = () => {
+    if (batch.paint) { batch.paint = false; paintUnits(); paintWires(); batch.move = true; }
+    if (batch.move) { batch.move = false; placeUnits(); placeWires(); }
+  };
   const controls = graph.controls();
   const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.5, 0.2);
   bloom.enabled = localStorage.getItem("keel.glow") === "1";  // glow is off unless you turned it on
@@ -491,7 +603,6 @@
     state.view = view;
     // a chosen unit shows its whole request path, not just the Map folder it was picked in
     if(state.tab==="routes"||state.sel)state.scope=null;
-    matCache.forEach((m) => m.dispose()); matCache.clear();
     for (const [k, g] of Object.entries(scenery)) g.visible = k === view;
     graph.backgroundColor(theme().bg);
     bloom.enabled = theme().bloom > 0 && $("#glow").checked;
@@ -542,7 +653,8 @@
       state.scoped = !!state.scope;
       $("#meta").innerHTML = esc(G.meta.name + " · " + data.nodes.length + " of " + nodes.length + " units") + (state.scope ? ` · inside one part <button class="scope-x" data-unscope title="show the whole map again">× show all</button>` : " · search all");
     }
-    graph.nodeThreeObject(nodeObject).linkColor(linkColor).linkWidth(graph.linkWidth()).linkDirectionalParticles(graph.linkDirectionalParticles())
+    repaint();
+    graph.linkColor(linkColor).linkWidth(graph.linkWidth()).linkDirectionalParticles(graph.linkDirectionalParticles())
       .linkDirectionalArrowLength(graph.linkDirectionalArrowLength()).nodeVisibility(visible).linkVisibility(graph.linkVisibility());
     bloom.strength = ["coverage","issues"].includes(state.colorMode) ? 0 : theme().bloom;
     renderFloors(); renderKey(); renderReview();
@@ -603,11 +715,12 @@
     if(state.labels==="none"){names.replaceChildren();return}
     const used=[], placed=document.createDocumentFragment();
     // Nothing picked: a calm overview, a few of the busiest units per floor. Picking one brings its labels.
-    const overview=!state.sel&&!state.flow&&!state.focus&&state.labels!=="all";
+    const showChange=G.diff&&state.colorMode==="change";  // a comparison: name what changed first
+    const overview=!state.sel&&!state.flow&&!state.focus&&state.labels!=="all"&&!showChange;
     const cap=state.labels==="all"?60:overview?14:28, perFloorCap=overview?3:99, onFloor={}, gap=overview?44:33;
-    const priority=n=>n.id===state.focus?1e9:n.id===state.sel?1e8:((n.degree||0)+(n.k==="endpoint"?50:0));
+    const priority=n=>n.id===state.focus?1e9:n.id===state.sel?1e8:((showChange&&n.change?1e6:0)+(n.degree||0)+(n.k==="endpoint"?50:0));
     const candidates=graph.graphData().nodes.filter(n=>visible(n)&&inScope(n)&&Number.isFinite(n.x)
-      &&(state.labels==="all"||state.flow||["endpoint","page","table","external","job","missing_endpoint","handler","service","queue"].includes(n.k)));
+      &&(state.labels==="all"||state.flow||(showChange&&n.change)||["endpoint","page","table","external","job","missing_endpoint","handler","service","queue"].includes(n.k)));
     for(const n of candidates.sort((a,b)=>priority(b)-priority(a))){
       tmp.set(n.x,n.y,n.z||0).project(cam);
       const x=Math.round((1+tmp.x)*innerWidth/2), y=Math.round((1-tmp.y)*innerHeight/2)-35;
@@ -870,6 +983,149 @@
           ${fresh.length?`<small>Issues introduced · ${fresh.length}</small>${fresh.slice(0,4).map(f=>`<button class="ba-issue new" data-fid="${esc(f.id)}">${esc(f.title)}</button>`).join("")}`:""}</div></div>
       ${edited.length?`<small>Changed on both sides · ${edited.length}</small><div class="ba-edited">${list(edited,"edit")}</div>`:""}</section>`;
   }
+  // ---- Recent merges: which branch came in, and what it changed ----
+  const ago=(iso)=>{const s=(Date.now()-Date.parse(iso))/1000;if(!(s>=0))return "";
+    for(const [n,w] of [[31536e3,"year"],[2592e3,"month"],[604800,"week"],[86400,"day"],[3600,"hour"],[60,"minute"]])if(s>=n)return plural(Math.floor(s/n),w)+" ago";return "just now"};
+  const mergeName=(m)=>m.branch||m.title||m.subject||m.sha.slice(0,10);
+  function loadMerges(ref){
+    state.mergesRef=ref;state.liveMerges=null;renderList();
+    fetch("/__keel/merges?ref="+encodeURIComponent(ref),{cache:"no-store"}).then(r=>r.ok?r.json():[]).catch(()=>[])
+      .then(list=>{if(state.mergesRef===ref){state.liveMerges=list;renderList()}});
+  }
+  function mergeList(){
+    const live=!!state.refs, list=state.liveMerges??G.merges??[];
+    const into=state.mergesRef||list[0]?.into||(G.meta.branch!=="HEAD"?G.meta.branch:"")||"this branch";
+    const built=new Set((G.reviews||[]).map(p=>p.key)), pairOf=new Map((G.reviews||[]).map(p=>[p.key,p]));
+    const pick=live?`<label class="mergeRef">Merges into<select id="mergesRef">${[...new Set([into,...state.refs.branches])].map(b=>`<option ${b===into?"selected":""}>${esc(b)}</option>`).join("")}</select></label>`:"";
+    if(!list.length)return `<section class="merges">${pick||`<small>Recent merges</small>`}<div class="note">${state.liveMerges===null&&live?"Reading the history…":`No merges found on <b>${esc(into)}</b>. Merges show here once branches are merged into it.`}</div></section>`;
+    const rows=list.map((m,i)=>{
+      const has=built.has(m.key), busy=state.mergeBuilding===m.sha;
+      const action=has?"Open":live?(busy?"Mapping…":"Map it"):"How to open";
+      return `<button class="mergeRow ${has?"built":""} ${state.mergeHelp===m.sha?"on":""}" data-merge="${esc(m.sha)}" data-mkey="${esc(m.key)}" data-mi="${i}" ${busy?"disabled":""}>
+        <span class="mr-top">${m.pr?`<b class="mr-pr">#${m.pr}</b>`:""}<b class="mr-br">${esc(mergeName(m))}</b><em class="mr-act">${action}</em></span>
+        ${has&&pairOf.get(m.key)?.risk?`<span class="mr-risk">${riskChips(pairOf.get(m.key).risk)}</span>`:""}
+        ${m.title&&m.title!==mergeName(m)?`<span class="mr-title">${esc(m.title)}</span>`:""}
+        <span class="mr-meta">${esc(m.author)} · ${esc(ago(m.date))} · ${plural(m.files,"file")} <i class="plus">+${m.added}</i> <i class="minus">−${m.removed}</i></span></button>`
+        +(state.mergeHelp===m.sha?`<div class="mergeHelp">Run this in the repository, then reopen this map: Keel maps the branch just before and just after each merge.
+          <pre class="reviewCommand">keel merges . --branch ${esc(into==="this branch"?"HEAD":into)} --last ${i+1}</pre>
+          Or serve the map with <code>keel analyze . --serve</code> to map a merge with one click.</div>`:"");
+    }).join("");
+    return `<section class="merges">${pick||`<small>Recent merges into <b>${esc(into)}</b></small>`}
+      <div class="note">Pick a merge to see what that branch changed, and what the change reaches, in plain words and in 3D.</div>
+      ${state.mergeError?`<div class="callout red">${esc(state.mergeError)}</div>`:""}
+      ${state.mergeBuilding?`<div class="buildBar"><i></i></div><div class="note" id="buildStage">Mapping the branch before and after this merge…</div>`:""}
+      <div class="mergeRows">${rows}</div></section>`;
+  }
+  async function openMerge(el){
+    const sha=el.dataset.merge, key=el.dataset.mkey;
+    if((G.reviews||[]).some(p=>p.key===key))return void(location.href=ROOT+"reviews/"+key+"/index.html");
+    if(!state.refs){state.mergeHelp=state.mergeHelp===sha?null:sha;return renderList()}
+    state.mergeBuilding=sha;state.mergeError="";renderList();
+    const poll=setInterval(async()=>{try{const s=await (await fetch("/__keel/compare/status")).json();const el=$("#buildStage");
+      if(s.busy&&el)el.textContent=`${s.text[0].toUpperCase()+s.text.slice(1)}${s.done!=null&&s.total?` · ${s.done} of ${s.total}`:""} · ${Math.round(Date.now()/1000-s.started)}s`;}catch{}},700);
+    try{
+      const res=await fetch("/__keel/compare",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({merge:sha,into:state.mergesRef||(state.liveMerges??G.merges??[])[0]?.into||""})});
+      const pair=await res.json();
+      if(!res.ok)throw new Error(pair.error||"The comparison failed.");
+      if(/^[a-f0-9]{16}$/.test(pair.key))location.href=ROOT+"reviews/"+pair.key+"/index.html";
+    }catch(e){state.mergeError=e.message;state.mergeBuilding=null;renderList()}
+    finally{clearInterval(poll)}
+  }
+  // The comparison in plain words: what came in, what it changed, what that reaches, what to check.
+  function story(d,changed,affected,tests,related,introduced){
+    const m=d.merge;
+    const kindList=(arr)=>{const c={};for(const n of arr)c[n.k]=(c[n.k]||0)+1;
+      return Object.entries(c).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,n])=>plural(n,(KINDS[k]?.label||k).toLowerCase())).join(", ")};
+    const by=(ch)=>changed.filter(n=>n.change===ch).length;
+    const doors=[...new Set([...changed,...affected].filter(n=>n.k==="endpoint"||n.k==="page"))];
+    const sec=related.filter(f=>f.category==="security"), fresh=related.filter(f=>introduced.has(f.id));
+    const head=m?`<div class="st-head">${m.pr?`<span class="mr-pr">#${m.pr}</span>`:""}<b>${esc(mergeName(m))}</b>${m.into?`<span class="st-into">into ${esc(m.into)}</span>`:""}</div>
+        ${m.title&&m.title!==mergeName(m)?`<div class="st-title">${esc(m.title)}</div>`:""}
+        <div class="st-meta">${esc(m.author||"")}${m.date?` · merged ${esc(ago(m.date))}`:""} · ${plural(m.files||0,"file")} <i class="plus">+${m.added||0}</i> <i class="minus">−${m.removed||0}</i></div>`
+      :`<div class="st-head"><b>${esc(d.base)}</b><span class="st-into">→ ${esc(d.head||"working tree")}</span></div>`;
+    const lines=!changed.length?`<p><span class="st-n">1</span><span>No mapped code changed: the edits are in files Keel does not map (docs, config or assets). Nothing to rerun.</span></p>`:[
+      changed.length?`<p><span class="st-n">1</span><span>${m?"This merge":"This change"} touched <b>${plural(changed.length,"part")} of the code</b>: ${kindList(changed)}.
+        ${[by("added")&&`${by("added")} new`,by("modified")&&`${by("modified")} edited`,by("removed")&&`${by("removed")} removed`].filter(Boolean).join(", ")}.</span></p>`
+        :`<p><span class="st-n">1</span><span>No mapped code changed: the edits are in files Keel does not map (docs, config or assets).</span></p>`,
+      `<p><span class="st-n">2</span><span>${affected.length?`It reaches <b>${plural(affected.length,"more part")}</b> that use the changed code (${kindList(affected)}). These can behave differently even though nobody edited them.`
+        :changed.length?"Nothing else in the code calls the changed parts, so the effect stays inside them.":"Nothing else is affected."}</span></p>`,
+      doors.length?`<p><span class="st-n">3</span><span>Screens and API requests that go through it: ${doors.slice(0,5).map(n=>`<button class="linkish" data-id="${esc(n.id)}">${esc(shortName(n))}</button>`).join(", ")}${doors.length>5?` and ${doors.length-5} more`:""}.</span></p>`:"",
+      `<p class="${tests.length?"":"warn"}"><span class="st-n">${doors.length?4:3}</span><span>${tests.length?`<b>${plural(tests.length,"test")}</b> go through this code: rerun them before shipping.`:"<b>No test</b> goes through this code: check it by hand, or add a test."}</span></p>`,
+      `<p class="${fresh.length||sec.length?"warn":""}"><span class="st-n">${doors.length?5:4}</span><span>${fresh.length?`<b>${plural(fresh.length,"new issue")}</b> came in with it`:"No new issues came in with it"}${sec.length?`; <b>${plural(sec.length,"security issue")}</b> sit in the code it touches`:""}.</span></p>`,
+    ].join("");
+    return `<section class="story">${head}<div class="st-lines">${lines}</div>
+      ${changed.length?`<button class="btn primary st-3d" data-pronly>${state.prOnly?"Show the full map again":"See it in 3D: only this change"}</button>`:""}</section>`;
+  }
+  // The impact report: one card per area (security, speed, reliability, API, data, tests, code quality)
+  const RISK={high:"High risk",medium:"Medium risk",low:"Low risk"};
+  function riskChips(r){
+    if(!r)return "";
+    const c=r.counts||{};
+    return `<span class="riskChip r-${r.level}">${RISK[r.level]}</span>`
+      +(c.security?`<span class="miniChip bad" title="security">⛨ ${c.security}</span>`:"")
+      +(c.performance?`<span class="miniChip warn" title="slower requests or performance issues">⚡ ${c.performance}</span>`:"")
+      +(c.reliability?`<span class="miniChip warn" title="reliability">⚠ ${c.reliability}</span>`:"")
+      +(c.untested?`<span class="miniChip" title="changed parts without a test">untested ${c.untested}</span>`:"");
+  }
+  function impactReport(d){
+    const im=d.impact;
+    if(!im)return "";
+    const node=id=>byId.get(id), name=id=>{const n=node(id);return n?shortName(n):id.split(/[:#.]/).pop()};
+    const link=id=>node(id)?`<button class="linkish" data-id="${esc(id)}">${esc(name(id))}</button>`:`<code>${esc(name(id))}</code>`;
+    const links=(ids,max=8)=>ids.slice(0,max).map(link).join(", ")+(ids.length>max?` and ${ids.length-max} more`:"");
+    const issue=f=>`<button class="reviewFinding" data-fid="${esc(f.id)}"><small>${esc(f.severity)}${f.node&&node(f.node)?` · ${esc(name(f.node))}`:""}</small>${esc(f.title).replace(/`([^`]+)`/g,"<code>$1</code>")}</button>`;
+    const fixedLine=arr=>arr?.length?`<p class="im-good">${plural(arr.length,"issue")} fixed: ${arr.slice(0,3).map(f=>esc(f.title)).join("; ")}${arr.length>3?"…":""}</p>`:"";
+    const card=(key,icon,title,tone,headline,body)=>`<details class="imCard ${tone}" data-im="${key}" ${state.openImpact?.[key]?"open":""}>
+      <summary><span class="im-dot"></span><span class="im-ic">${icon}</span><b>${title}</b><span class="im-sum">${headline}</span></summary><div class="im-body">${body||'<p class="muted">Nothing to report.</p>'}</div></details>`;
+    const s=im.security, p=im.performance, r=im.reliability, a=im.api, da=im.data, t=im.tests, q=im.quality;
+    const secHigh=s.new.filter(f=>f.severity==="high").length;
+    const cards=[
+      card("security","⛨","Security",s.authRemoved.length||secHigh?"bad":s.new.length?"warn":"ok",
+        s.authRemoved.length?`Sign-in check removed from ${plural(s.authRemoved.length,"endpoint")}`:s.new.length?`${plural(s.new.length,"new security issue")}`:"No new security issues",
+        (s.authRemoved.length?`<p class="im-bad">Anyone may now reach these without the check that was there before:</p><ul>${s.authRemoved.map(x=>`<li>${link(x.id)} lost <code>${x.removed.map(esc).join("</code>, <code>")}</code></li>`).join("")}</ul>`:"")
+        +(s.new.length?`<p>Came in with this change:</p>${s.new.map(issue).join("")}`:"")
+        +(s.newEndpoints.length?`<p>New endpoints: check each one needs sign-in and checks its input: ${links(s.newEndpoints)}</p>`:"")
+        +(s.newServices.length?`<p>Now sends data to: <b>${s.newServices.map(esc).join(", ")}</b>. Check what is sent and that keys are not in the code.</p>`:"")
+        +(s.existing.length?`<p>Already there, in code this change touches:</p>${s.existing.map(issue).join("")}`:"")+fixedLine(s.fixed)),
+      card("performance","⚡","Performance",p.slower.length||p.new.length?"warn":"ok",
+        p.slower.length?`${plural(p.slower.length,"request")} do${p.slower.length===1?"es":""} more work`:p.new.length?plural(p.new.length,"new performance issue"):p.reached?`No request got heavier (${plural(p.reached,"request")} checked)`:"No request runs this code",
+        (p.slower.length?`<p>Database calls and outside services each request reaches, before → after:</p><ul>${p.slower.map(x=>`<li>${link(x.id)}${x.new?' <span class="chg added">new</span>':""}: ${x.db[0]!==x.db[1]?`database ${x.new?"":x.db[0]+" → "}<b>${x.db[1]}</b>`:""}${x.kv[0]!==x.kv[1]?` · cache ${x.new?"":x.kv[0]+" → "}<b>${x.kv[1]}</b>`:""}${x.ext.length?` · now waits on <b>${x.ext.map(esc).join(", ")}</b>`:""}</li>`).join("")}</ul>`:"")
+        +(p.new.length?`<p>Came in with this change:</p>${p.new.map(issue).join("")}`:"")
+        +(p.existing.length?`<p>Already there, in code this change touches:</p>${p.existing.map(issue).join("")}`:"")+fixedLine(p.fixed)
+        +(p.reached?`<p class="muted">Counted from the code, not measured: open a request and use <b>Load</b> to see what it can handle.</p>`:"")),
+      card("reliability","⚠","Reliability",r.missing.length?"bad":r.new.length?"warn":"ok",
+        r.missing.length?`Calls ${plural(r.missing.length,"API address")} the server does not have`:r.new.length?plural(r.new.length,"new reliability issue"):"No new failure points found",
+        (r.missing.length?`<p class="im-bad">The app calls these, but no server route answers them: they will fail.</p><p>${links(r.missing)}</p>`:"")
+        +(r.new.length?r.new.map(issue).join(""):"")+fixedLine(r.fixed)),
+      card("api","⇄","API and screens",a.removed.length?"warn":"neutral",
+        a.added.length||a.modified.length||a.removed.length||a.screens.length?[a.added.length&&`${a.added.length} new`,a.modified.length&&`${a.modified.length} changed`,a.removed.length&&`${a.removed.length} removed`].filter(Boolean).join(", ")+(a.added.length||a.modified.length||a.removed.length?" endpoints":"")+(a.screens.length?`${a.added.length||a.modified.length||a.removed.length?" · ":""}${plural(a.screens.length,"screen")} affected`:""):"No endpoint or screen affected",
+        (a.added.length?`<p>New: ${links(a.added)}</p>`:"")+(a.modified.length?`<p>Changed: ${links(a.modified)}</p>`:"")
+        +(a.removed.length?`<p class="im-bad">Removed: ${links(a.removed)}. Apps or other services that still call them will get errors.</p>`:"")
+        +(a.screens.length?`<p>Screens that run this code: ${links(a.screens)}</p>`:"")),
+      card("data","▤","Data",da.tables.removed.length||da.tables.modified.length?"warn":"neutral",
+        da.tables.added.length||da.tables.modified.length||da.tables.removed.length?`Table shape changed: ${[...da.tables.added,...da.tables.modified,...da.tables.removed].slice(0,3).map(esc).join(", ")}`:da.writes.length?`Writes to ${da.writes.slice(0,3).map(esc).join(", ")}${da.writes.length>3?"…":""}`:da.reads.length?`Reads ${da.reads.slice(0,3).map(esc).join(", ")}`:"No database table touched",
+        (da.tables.added.length?`<p>New tables: <b>${da.tables.added.map(esc).join(", ")}</b></p>`:"")
+        +(da.tables.modified.length?`<p class="im-bad">Changed tables: <b>${da.tables.modified.map(esc).join(", ")}</b>. Check the migration runs before the new code.</p>`:"")
+        +(da.tables.removed.length?`<p class="im-bad">Removed tables: <b>${da.tables.removed.map(esc).join(", ")}</b>. Data in them is lost unless it was moved.</p>`:"")
+        +(da.writes.length?`<p>The changed code writes to: <b>${da.writes.map(esc).join(", ")}</b></p>`:"")
+        +(da.reads.length?`<p>${da.writes.length?"…and reads":"The changed code reads"}: <b>${da.reads.map(esc).join(", ")}</b></p>`:"")),
+      card("tests","✓","Tests",!t.code?"neutral":t.untestedCount/t.code>0.5?"warn":t.untestedCount?"neutral":"ok",
+        !t.code?"No code to test":t.untestedCount?`${t.untestedCount} of ${plural(t.code,"changed part")} have no test`:`Every changed part has a test`,
+        (t.rerun?`<p><b>${plural(t.rerun,"test")}</b> go through this change: rerun them.</p>`:"")
+        +(t.untested.length?`<p>No test runs these yet:</p><p>${links(t.untested,12)}</p>`:"")),
+      card("quality","✎","Code quality",q.new.length?"neutral":"ok",
+        q.new.length?plural(q.new.length,"new readability issue"):"No new readability issues",
+        (q.new.length?q.new.map(issue).join(""):"")+fixedLine(q.fixed)),
+    ].join("");
+    const rk=im.risk;
+    return `<section class="impact"><div class="im-risk r-${rk.level}"><b>${RISK[rk.level]}</b><span>${rk.why.length?esc(rk.why.join(" · ")):"Nothing worrying found in security, speed, reliability, data or tests."}</span></div>
+      <div class="grp">Impact</div>${cards}<p class="note im-note">Static checks of the code, not a test run: they point at what to review.</p></section>`;
+  }
+  function changeByFloor(changed){
+    const floors={};for(const n of changed)(floors[n.layer]??=[]).push(n);
+    return Object.keys(floors).sort((a,b)=>a-b).map(l=>`<div class="grp" style="color:${floorColor(+l)}">${+l+1} · ${esc(LAYERS[l]?.name||"")} <span class="tag">${floors[l].length}</span></div>`
+      +floors[l].map(n=>row(n)).join("")).join("");
+  }
   function reviewPanel(){
     loadRefs();
     const d=G.diff, pairs=G.reviews||[];
@@ -877,15 +1133,17 @@
     const heads=pairs.filter(p=>p.base===base);
     const options=(items,value)=>[...new Set(items)].map(name=>
       `<option ${name===value?"selected":""}>${esc(name)}</option>`).join("");
-    const picker=livePicker()+(pairs.length?`<section class="reviewPicker">${state.refs?"<small>Comparisons already built</small>":""}
-      <label>Base<select id="reviewBase">${options(pairs.map(p=>p.base),base)}</select></label>
-      <label>Compare<select id="reviewHead">${options(heads.map(p=>p.head),d?.head)}</select></label>
-      <button class="btn ${state.refs?"quiet":""}" data-review>Open comparison</button>
-      ${d?.key?'<a href="../../index.html">Return to full map</a>':""}</section>`:d?.key?'<a class="reviewBack" href="../../index.html">Return to full map</a>':"");
-    if(!d)return picker+(state.refs?"":`<div class="note">${pairs.length?
-      "Choose two saved Git revisions to see changes, affected features and findings. These comparisons use local snapshots.":
-      "No comparison loaded. Serve the map with <code>keel analyze . --serve</code> to pick two branches here, or build comparisons in a terminal:"}</div>`+
-      (pairs.length?"":'<pre class="reviewCommand">keel analyze . --serve\nkeel branches . --base main --head feature-a --head feature-b</pre>'));
+    const branchPairs=pairs.filter(p=>!p.merge), bp=branchPairs.filter(p=>p.base===base);
+    const saved=branchPairs.length?`<section class="reviewPicker">${state.refs?"<small>Comparisons already built</small>":""}
+      <label>Before<select id="reviewBase">${options(branchPairs.map(p=>p.base),base)}</select></label>
+      <label>After<select id="reviewHead">${options(bp.map(p=>p.head),d?.head)}</select></label>
+      <button class="btn ${state.refs?"quiet":""}" data-review>Open comparison</button></section>`:"";
+    const two=livePicker()+saved+(state.refs||branchPairs.length?"":`<div class="note">Serve the map with <code>keel analyze . --serve</code> to compare any two branches here, or build comparisons in a terminal:</div>
+      <pre class="reviewCommand">keel branches . --base main --head feature-a</pre>`);
+    const back=d?.key?'<a class="reviewBack" href="../../index.html">← All merges and branches</a>':"";
+    const picker=d?back:mergeList()+`<details class="compareTwo" ${state.openTwo?"open":""}><summary>Compare any two branches</summary>${two}</details>`;
+    void heads;
+    if(!d)return picker;
     const changed=d.changed.map(id=>byId.get(id)).filter(Boolean);
     const affected=d.impacted.map(id=>byId.get(id)).filter(Boolean);
     const touched=new Set([...d.changed,...d.impacted]);
@@ -898,17 +1156,18 @@
     const content=["issues","new","security"].includes(key)?filters[key].map(f=>
       `<button class="reviewFinding" data-fid="${esc(f.id)}"><small>${esc(f.category)} · ${esc(f.severity)}${introduced.has(f.id)?" · new":""}</small>${esc(f.title)}</button>`).join(""):filters[key].map(n=>row(n)).join("");
     const securityReported=findings.some(f=>f.category==="security");
-    return picker+`<section class="reviewSummary"><small>Git comparison · snapshot diff</small>
-      <strong>${esc(d.base)} → ${esc(d.head||"working tree")}</strong>
-      ${d.before?`<code>${esc(d.before)} → ${esc(d.after)}</code>`:""}
-      <button class="btn" data-pronly>${state.prOnly?"Show full map":"View changes in 3D"}</button>
-      <div class="reviewFilters">${Object.entries(labels).map(([k,label])=>`<button data-review-filter="${k}" aria-pressed="${k===key}">${label}<b>${k==="security"&&!securityReported?"—":filters[k].length}</b></button>`).join("")}</div>
-      </section>`+beforeAfter(d)+`<div class="grp">${labels[key]}</div>`+(content||`<div class="note">${key==="security"&&!securityReported?"No security results supplied. Security status is unknown.":"No matching entries in this comparison."}</div>`);
+    const hints={changed:"code edited in this change",affected:"code that uses the edited code",tests:"tests that go through it",issues:"issues in the code it touches",new:"issues that came in with it",security:"security issues in the code it touches"};
+    return picker+story(d,changed,affected,tests,related,introduced)+impactReport(d)
+      +(key==="changed"&&!state.reviewFilter?`<div class="grp">What changed, floor by floor</div>${changeByFloor(changed)||'<div class="note">No mapped code changed.</div>'}`:"")
+      +`<section class="reviewSummary"><small>Lists</small>
+      <div class="reviewFilters">${Object.entries(labels).map(([k,label])=>`<button data-review-filter="${k}" aria-pressed="${k===key&&!!state.reviewFilter}" title="${hints[k]}">${label}<small>${hints[k]}</small><b>${k==="security"&&!securityReported?"—":filters[k].length}</b></button>`).join("")}</div>
+      </section>`+beforeAfter(d)+(state.reviewFilter?`<div class="grp">${labels[key]}</div>`+(content||`<div class="note">${key==="security"&&!securityReported?"No security results supplied. Security status is unknown.":"No matching entries in this comparison."}</div>`):"");
   }
   $("#list").addEventListener("change",e=>{
     if(e.target.id==="reviewBase"){state.baseChoice=e.target.value;renderList()}
     if(e.target.id==="liveBase")state.liveBase=e.target.value;
     if(e.target.id==="liveHead")state.liveHead=e.target.value;
+    if(e.target.id==="mergesRef")loadMerges(e.target.value);
   });
   function renderList() {
     if(state.tab==="routes" && window.routeList) return window.routeList();
@@ -1139,14 +1398,17 @@
   }
   $("#list").onclick = (e) => {
     if(e.target.closest("[data-build]"))return buildComparison();
+    const mr=e.target.closest("[data-merge]");if(mr)return openMerge(mr);
+    if(e.target.closest(".compareTwo>summary"))state.openTwo=!e.target.closest(".compareTwo").open;
+    { const im=e.target.closest(".imCard>summary"); if(im){const k=im.parentElement.dataset.im;(state.openImpact||={})[k]=!im.parentElement.open} }
     if(e.target.closest("[data-swap]")){[state.liveBase,state.liveHead]=[$("#liveHead").value,$("#liveBase").value];renderList();return}
     if(e.target.closest("[data-review]")){
-      const pair=G.reviews.find(p=>p.base===$("#reviewBase").value&&p.head===$("#reviewHead").value);
+      const pair=G.reviews.find(p=>!p.merge&&p.base===$("#reviewBase").value&&p.head===$("#reviewHead").value);
       if(pair&&/^[a-f0-9]{16}$/.test(pair.key))location.href=(G.diff?.key?"../../":"")+"reviews/"+pair.key+"/index.html";
       return;
     }
     const filter=e.target.closest("[data-review-filter]");
-    if(filter){state.reviewFilter=filter.dataset.reviewFilter;renderList();return}
+    if(filter){state.reviewFilter=state.reviewFilter===filter.dataset.reviewFilter?null:filter.dataset.reviewFilter;renderList();return}
     const ex = e.target.closest("[data-explore]");
     if (ex) { state.explore = ex.dataset.explore; renderList(); return; }
     const tfl = e.target.closest("[data-tfilter]");
@@ -1724,7 +1986,7 @@
       const failed = Math.round(sent * s.fail);
       r.sent += sent; r.failed += failed; r.ok += sent - failed;
       for (let i = 0; i < Math.min(6, Math.ceil(sim.rps / 20)); i++) { const l = flowLinks[Math.floor(Math.random() * flowLinks.length)]; if (l) graph.emitParticle(l); }
-      if (r.failed && target && Math.round(r.t * 4) % 4 === 0) { state.simChip = { id: target.id, text: `500 × ${fmtN(r.failed)} · ${m.bottleneck}` }; graph.nodeThreeObject(nodeObject); }
+      if (r.failed && target && Math.round(r.t * 4) % 4 === 0) { state.simChip = { id: target.id, text: `500 × ${fmtN(r.failed)} · ${m.bottleneck}` }; repaint(); }
       const live = $("#simlive"); if (live) live.innerHTML = htop(p, m, sim.rps, true);
       if (r.t >= 10) { clearInterval(r.timer); r.timer = null; const done = sim.run; sim.run = null; renderDetail(); sim.lastRun = done; }
     }, 250);
@@ -1915,7 +2177,7 @@
     const s = f.steps[f.i], n = byId.get(s.id), from = byId.get(s.from);
     state.focus = n.id;
     controls.autoRotate = false;
-    graph.nodeThreeObject(nodeObject);
+    repaint();
     if (Number.isFinite(n.x)) {
       const a = from && Number.isFinite(from.x) ? from : n;
       const c = { x: (n.x + a.x) / 2, y: (n.y + a.y) / 2, z: ((n.z || 0) + (a.z || 0)) / 2 };
@@ -1937,7 +2199,7 @@
     const f = state.fly; if (!f) return;
     clearTimeout(f.timer); state.fly = null; state.focus = null;
     $("#flyBar")?.remove();
-    graph.nodeThreeObject(nodeObject);
+    repaint();
   }
   const VERB_3D = { renders: "shows", calls: "calls", http: "sends an HTTP request to", handles: "is handled by", depends: "needs", reads: "reads",
     writes: "writes", external: "calls out to", enqueues: "queues", runs: "runs", tests: "tests" };
@@ -1999,7 +2261,8 @@
     const t=state.tour, s=t.steps[t.i], n=byId.get(s.id), parent=byId.get(s.from);
     const next=t.steps[t.i+1], panel=$("#tour");
     t.cur=s; state.focus=n.id;
-    graph.nodeThreeObject(nodeObject).linkColor(linkColor).linkWidth(graph.linkWidth())
+    repaint();
+    graph.linkColor(linkColor).linkWidth(graph.linkWidth())
       .linkDirectionalParticles(graph.linkDirectionalParticles()).linkDirectionalArrowLength(graph.linkDirectionalArrowLength());
     const pin=(unit,active)=>`<button data-pin="${esc(unit.id)}" class="${active?"current":""}">${active?"Now":"From"} · ${esc(unit.name)}</button>`;
     if(t.mode!=="3d"){
@@ -2083,7 +2346,7 @@
       <label>Colour <select id="colorMode"><option value="floor">by floor</option>${G.diff ? `<option value="change">change</option>` : ""}
         <option value="issues">issues</option>${cov ? `<option value="coverage">test coverage</option>` : ""}<option value="owner">owner</option><option value="churn">hot spots</option></select></label>
       <details class="viewSet"><summary title="what the 3D view shows">View ▾</summary><div class="viewPop">
-      <label>Show <select id="detail"><option value="key">key units</option><option value="all">${nodes.length > 3000 ? `everything (${fmtN(nodes.length)}, slow)` : "everything"}</option></select></label>
+      <label>Show <select id="detail"><option value="key">key units</option><option value="all">${nodes.length > 3000 ? `everything (${fmtN(nodes.length)})` : "everything"}</option></select></label>
       <label>Labels <select id="labels"><option value="key">key</option><option value="all">all</option><option value="none">none</option></select></label>
       <label><input type="checkbox" id="spin" ${localStorage.getItem("keel.spin") === "0" ? "" : "checked"}> spin</label>
       <label><input type="checkbox" id="glow" ${localStorage.getItem("keel.glow") === "1" ? "checked" : ""}> glow</label>
@@ -2151,9 +2414,10 @@
     return u.toString();
   }
   const linkTab = LINK.get("tab");
+  renderTabs();  // the tab bar first, so a shared link's tab can be found in it
   if (linkTab && document.querySelector(`#tabs [data-tab="${CSS.escape(linkTab)}"]`)) goTab(linkTab);
   renderTabs(); renderList(); syncControls();
-  window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample, link: shareLink };
+  window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, repaint, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample, link: shareLink };
   applyView(LINK.has("simulate") ? "system" : VIEWS[LINK.get("view")] && !VIEWS[LINK.get("view")].hidden ? LINK.get("view") : state.view);
   requestAnimationFrame(placeFloorLabels);
   // loading screen: every step done, then fade out
@@ -2167,7 +2431,7 @@
       select(fromHash); startTour(Math.max(0, (parseInt(LINK.get("step"), 10) || 1) - 1));
     } else state.deepLinkTimer = setTimeout(() => select(fromHash, { fly: true }), state.view==="3d"?420:0);
   }
-  window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample, link: shareLink };
+  window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, repaint, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample, link: shareLink };
 
   // keel watch: the map reloads itself when the code changes, on the same tab and the same unit
   const liveTab = sessionStorage.getItem("keel.liveTab");
