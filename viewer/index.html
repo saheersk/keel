@@ -583,7 +583,17 @@ body[data-view="map"] :is(#graph,#floors,#map-review,#jump){display:none!importa
     <div class="boot-bar"><i></i></div>
   </div>
 </div>
+<script>
+  function loadStage(step, message) {
+    const boot=document.getElementById('boot');
+    boot.dataset.progress=step;
+    boot.style.setProperty('--progress',step*25+'%');
+    document.getElementById('boot-name').textContent=message;
+  }
+  loadStage(1,'Preparing the viewer');
+</script>
 <script src="vendor.js"></script>
+<script>loadStage(2,'Reading the project map');</script>
 <script src="graph.js"></script>
 <script>
   (function (K, d) {
@@ -593,6 +603,7 @@ body[data-view="map"] :is(#graph,#floors,#map-review,#jump){display:none!importa
     }
     var n = (K.nodes || []).length, e = (K.edges || []).length, f = function (x) { return x.toLocaleString(); };
     d.getElementById("boot-name").textContent = (K.meta && K.meta.name ? K.meta.name : "your system") + (K.meta && K.meta.head ? " · " + (K.meta.branch || "") + "@" + K.meta.head : "");
+    loadStage(3, "Preparing " + f(n) + " units and " + f(e) + " connections");
     d.getElementById("boot-units").textContent = f(n) + " units";
     d.getElementById("boot-links").textContent = f(e) + " links";
     d.getElementById("boot-s1").className = "done";
