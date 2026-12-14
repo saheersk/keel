@@ -126,6 +126,56 @@ const fs = require("node:fs");
     await page.setViewportSize({width:390,height:844});
     assert(await page.locator("#tools").isVisible());
     await page.setViewportSize({width:1440,height:900});
+    // The UI pass: detail sections, fly along, share links, help, the Map for keyboards, Issues chart, guide
+    await page.click('button[data-view="3d"]');
+    const ep = await page.evaluate(()=>{const f=new Set((KEEL.findings||[]).flatMap(x=>[x.node,x.cause]));const eps=KEEL.nodes.filter(n=>(n.k||n.kind)==="endpoint");return (eps.find(n=>f.has(n.id))||eps[0]).id});
+    await page.evaluate(id=>keel.select(id,{dtab:"issues"}),ep);
+    await page.waitForSelector("#right.open [data-sec=risk][open]");
+    assert.deepEqual(await page.locator("#right .dtabs button").allInnerTexts().then(t=>t.map(x=>x.split(" ")[0])),["Overview","Load","Tests"]);
+    assert(await page.locator("#right .dfoot button").count()>=2);  // the main action stays pinned
+    assert((await page.evaluate(()=>keel.link())).includes("#"));
+    await page.click("#right [data-act=fly]");
+    await page.waitForSelector("#flyBar");
+    const flyStep = async()=>page.locator("#flyBar small").innerText();
+    const first = await flyStep();
+    await page.keyboard.press("ArrowRight");
+    assert.notEqual(await flyStep(), first);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#flyBar").count(),0);
+    await page.click("#bar .viewSet summary");
+    assert(await page.locator("#bar .viewPop").isVisible());
+    await page.click("#bar .viewSet summary");
+    await page.keyboard.press("Escape");
+    await page.locator("body").press("?");
+    await page.waitForSelector(".helpDialog[open]");
+    await page.keyboard.press("Escape");
+    await page.click('button[data-view="map"]');
+    await page.waitForFunction(()=>document.querySelectorAll("#atlas-list button").length>0);
+    const where = await page.locator("#atlas-list").getAttribute("aria-label");
+    await page.waitForFunction(()=>!keelAtlas.state.anim);
+    const inside = page.locator("#atlas-list button", {hasText:"go inside"}).first();
+    if (await inside.count()) {
+      await inside.focus();
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(w=>document.querySelector("#atlas-list").getAttribute("aria-label")!==w, where);
+    } else {  // deep in the map: Enter on a unit opens its details
+      await page.locator("#atlas-list button", {hasText:"Enter for details"}).first().focus();
+      await page.keyboard.press("Enter");
+      await page.waitForSelector("#right.open");
+      await page.keyboard.press("Escape");
+    }
+    await page.click("[data-tab=issues]");
+    const all = await page.locator("#list [data-fid]").count();
+    await page.locator(".sevKey [data-sev]:not([disabled])").first().click();
+    assert(await page.locator("#list [data-fid]").count()<=all);
+    await page.click("[data-igroup=feature]");
+    await page.click("[data-igroup=rule]");
+    await page.evaluate(()=>keelGuide());
+    await page.waitForSelector(".coach");
+    await page.locator(".coach .cx").click();
+    await page.setViewportSize({width:390,height:844});
+    assert(await page.evaluate(()=>{const r=document.querySelector("#tabs").getBoundingClientRect();return r.bottom>=innerHeight-2&&document.documentElement.scrollWidth<=innerWidth}));
+    await page.setViewportSize({width:1440,height:900});
     assert.deepEqual(errors,[]);
     console.log("All views and People checks passed");
   } finally { await browser.close(); }

@@ -19,7 +19,7 @@ body.theme{
   --bg:#f3f6fa;--surface-0:#eef2f7;--surface-1:#ffffff;--surface-2:#f6f8fb;--surface-3:#e9eff6;
   --border:#d8e0ea;--border-strong:#b4c2d3;--card:#ffffff;
   --text:#13263a;--text-2:#34495f;--text-3:#5b6e85;
-  --accent:#0b8f72;--accent-ink:#ffffff;--accent-soft:#dcf4ec;
+  --accent:#087a61;--accent-ink:#ffffff;--accent-soft:#dcf4ec;
   --info:#2a6fd0;--warn:#a8650f;--bad:#c23b3b;--ok:#0b8f72;
   --sev-high:#c23b3b;--sev-medium:#b8620c;--sev-low:#5b6e85;
   --f1:#2f6fd0;--f2:#6e4fd6;--f3:#0b8f72;--f4:#b26a12;--f5:#13809f;--f6:#5f8a1d;
@@ -749,3 +749,77 @@ body.motion :is(#atlas,#system,#graph,#journey){animation:none!important}
 .helpGrid div{display:flex;align-items:center;gap:12px;padding:5px 0;font:450 var(--fs-md) system-ui;color:var(--text-2)}
 .helpGrid div span{display:inline-flex;gap:4px;min-width:96px}
 .helpGrid kbd{min-width:24px;padding:3px 7px;border-radius:6px;border:1px solid var(--border-strong);border-bottom-width:2px;background:var(--surface-2);color:var(--text);font:600 12px var(--mono);text-align:center}
+
+/* Leftover base styles: controls in sentence case, labels in the same family */
+:is(.btn,.seg button,.views button,.dtabs button,#tour button,.ctrl label,#system .sys-ctl button,#system .seg button,.reviewFilters button,#right .actions button){
+  text-transform:none!important;letter-spacing:0!important;font-family:system-ui,-apple-system,"Segoe UI",sans-serif!important;font-weight:600}
+:is(.btn,.seg button,#system .seg button){font-size:var(--fs-sm)!important}
+.ctrl label{font-size:var(--fs-sm)!important;color:var(--text-2)!important}
+:is(.grp,.dbody h3,.facts span,.lane>span,.step .via,.link .via,.kindline,#tour .hd,.sys-foot span,.gauge .t,.callout .h,.ab-l,#system .sys-t){
+  font-family:system-ui,-apple-system,"Segoe UI",sans-serif!important;letter-spacing:.05em!important}
+:is(.grp,.dbody h3,.facts span,.sys-foot span,.gauge .t,.ab-l){font-size:var(--fs-xs)!important;font-weight:650!important}
+.chipx{font-family:system-ui,sans-serif!important;letter-spacing:.02em!important;font-size:10.5px!important;border-radius:99px!important;padding:2px 8px!important;text-transform:none!important}
+.fl .nm{font-family:system-ui,sans-serif!important;letter-spacing:.03em!important}
+
+/* Issues inside the Risk section */
+.riskIssue{border-radius:var(--r-md)}
+.riskIssue>summary{list-style:none;cursor:pointer}
+.riskIssue>summary::-webkit-details-marker{display:none}
+.riskIssue[open]>summary{border-bottom-left-radius:0;border-bottom-right-radius:0;border-color:var(--border-strong)}
+.riskIssue .issue{margin:0;padding:var(--sp-3);border:1px solid var(--border-strong);border-top:0;border-radius:0 0 var(--r-md) var(--r-md);background:var(--surface-1)}
+.riskIssue .issue h3{margin-top:12px}
+#right .dtabs button{flex:1}
+
+/* Density: body text 13px, headings one step up, nothing oversized */
+:root{--fs-md:13px;--fs-lg:15px;--fs-xl:17px}
+body{font-size:13px}
+#list .row .nm,#list .note,.dbody .plain,.dbody .doc,#list .brief p,#list .brief li,#right .issue .plain{font:13px/1.5 system-ui!important}
+#list .brief h4{font-size:13.5px!important}
+#right .dbody{font-size:13px!important}
+#right .dhead h2{font:600 15px/1.35 system-ui!important}
+#right .ititle,#right .issue .ititle{font:620 15px/1.38 system-ui!important}
+.issue summary{font-size:13px!important}
+#right .facts b,.facts b{font:600 14px/1.4 system-ui!important}
+.dsec>summary{font-size:13px;padding:10px 4px}
+.risk{font-size:13px;padding:8px 10px}
+#gauges .gauge .t b{font-size:13px!important}
+#system .sys-t{font-size:16px!important}
+#system .sys-side .grp,#system .sys-side h3{font-size:13.5px!important}
+#system .sb-t{font-size:13px!important}
+.sys-foot b{font-size:14px!important}
+.flowHeader h2{font-size:16px!important}
+.unitCard strong{font-size:13px!important}
+.reviewFilters b{font-size:16px!important}
+#tour .reader-head strong{font-size:15px!important}
+#tour p{font-size:14.5px!important}
+#tour article p,#tour article .payload,#tour article .next-up{font-size:13.5px!important}
+#tour .unit{font-size:14px!important;padding:14px!important}
+#tour .map-window .tb-card strong{font-size:13px!important}
+#tour .map-window .tb-card.now strong{font-size:14.5px!important}
+#tour button,#tour select{font-size:13px!important;padding:8px 13px!important}
+.card .cl,.card .cs{font-size:12px}
+#flyBar strong{font-size:14px}
+.coach .cstep strong{font-size:13px}
+
+/* 3D view settings: one button, a small popover */
+#bar .viewSet{position:relative}
+#bar .viewSet>summary{list-style:none;cursor:pointer;padding:5px 10px;border:1px solid var(--border);border-radius:var(--r-sm);color:var(--text-2);font:600 var(--fs-sm) system-ui;background:var(--surface-2)}
+#bar .viewSet>summary::-webkit-details-marker{display:none}
+#bar .viewSet[open]>summary{border-color:var(--accent);color:var(--text)}
+#bar .viewPop{position:absolute;right:0;bottom:calc(100% + 8px);display:grid;gap:10px;min-width:200px;padding:12px;border:1px solid var(--border-strong);border-radius:var(--r-md);background:var(--surface-1);box-shadow:0 12px 40px #0006;z-index:30}
+#bar .viewPop label{justify-content:space-between}
+
+/* Brief: labelled rows instead of a bullet block */
+#list .brief .bpts{display:grid;gap:6px;margin-top:8px}
+#list .brief .bpt{display:grid;grid-template-columns:92px 1fr;gap:10px;padding:7px 9px;border-radius:var(--r-sm);background:var(--surface-2);font:12.5px/1.45 system-ui;color:var(--text-2)}
+#list .brief .bpt b{font:650 var(--fs-xs) system-ui;letter-spacing:.04em;color:var(--text-3);text-transform:uppercase;padding-top:2px}
+/* Top gauges: they open a tab, so say so */
+#gauges .gauge{cursor:pointer;border-radius:var(--r-sm);padding:3px 6px;transition:background .15s}
+#gauges .gauge:hover{background:var(--surface-2)}
+#gauges .gauge:hover .t{color:var(--text)}
+#list .brief .bpt{display:block;padding:6px 9px}
+#list .brief .bpt b{display:block;padding:0 0 1px;font-size:10px}
+
+/* Map for keyboards and screen readers: hidden list of the boxes, the canvas shows the focused one */
+#atlas-list{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#atlas:has(#atlas-list.kbd) #atlas-cv{outline:2px solid var(--accent);outline-offset:-2px}

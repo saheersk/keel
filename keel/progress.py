@@ -14,6 +14,14 @@ import time
 _start = 0.0
 _shown = False
 _last = 0.0
+_listeners: list = []  # e.g. the local server, which shows each stage in the PR map's picker
+
+
+def listen(fn) -> None:
+    """Call fn(text, done, total) on every stage, terminal or not. Pass None to stop."""
+    _listeners.clear()
+    if fn:
+        _listeners.append(fn)
 DELAY = 1.5  # seconds before the first line appears
 
 
@@ -24,6 +32,8 @@ def _on() -> bool:
 def stage(text: str, done: int | None = None, total: int | None = None) -> None:
     """Report what is happening now. Cheap to call often: it redraws at most ten times a second."""
     global _start, _shown, _last
+    for fn in _listeners:
+        fn(text, done, total)
     now = time.monotonic()
     if not _start:
         _start = now

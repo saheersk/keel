@@ -602,6 +602,9 @@
     lastNames=performance.now();
     if(state.labels==="none"){names.replaceChildren();return}
     const used=[], placed=document.createDocumentFragment();
+    // Nothing picked: a calm overview, a few of the busiest units per floor. Picking one brings its labels.
+    const overview=!state.sel&&!state.flow&&!state.focus&&state.labels!=="all";
+    const cap=state.labels==="all"?60:overview?14:28, perFloorCap=overview?3:99, onFloor={}, gap=overview?44:33;
     const priority=n=>n.id===state.focus?1e9:n.id===state.sel?1e8:((n.degree||0)+(n.k==="endpoint"?50:0));
     const candidates=graph.graphData().nodes.filter(n=>visible(n)&&inScope(n)&&Number.isFinite(n.x)
       &&(state.labels==="all"||state.flow||["endpoint","page","table","external","job","missing_endpoint","handler","service","queue"].includes(n.k)));
@@ -611,13 +614,14 @@
       if(tmp.z>1||tmp.z< -1||x<left||x>right||y<top||y>bottom)continue;
       const text=shortName(n),width=Math.min(195,text.length*8+24);
       const l=Math.max(left,Math.min(x-width/2,right-width));
-      if(right-left<width||used.some(b=>l<b.r+5&&l+width>b.l-5&&Math.abs(y-b.y)<33))continue;
-      used.push({l,r:l+width,y});
+      if((onFloor[n.layer]||0)>=perFloorCap)continue;
+      if(right-left<width||used.some(b=>l<b.r+8&&l+width>b.l-8&&Math.abs(y-b.y)<gap))continue;
+      used.push({l,r:l+width,y});onFloor[n.layer]=(onFloor[n.layer]||0)+1;
       const el=document.createElement("button");
       el.style.cssText=`left:${l}px;top:${y}px;width:${width}px;--t:${floorColor(n.layer)}`;
       if(n.id===state.focus)el.className="now";
       el.textContent=text;el.title=n.name;el.dataset.unit=n.id;el.onclick=()=>select(n.id,{fly:true});placed.append(el);
-      if(used.length>=(state.labels==="all"?60:28))break;
+      if(used.length>=cap)break;
     }
     // Keep hovered labels in place across camera frames.
     for(const item of placed.children){
@@ -708,12 +712,12 @@
   const sevColor = (c) => (issueCount(c, "high") ? SEV.high : issueCount(c, "medium") ? SEV.medium : STATE.ok);
   const gaugeRing = (label, v, color, tab, title) => {
     const C = 2 * Math.PI * 15;
-    return `<div class="gauge" data-goto="${tab}" title="${esc(title)}"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" fill="none" stroke="rgba(125,255,168,.12)" stroke-width="3"/>
+    return `<div class="gauge" data-goto="${tab}" title="${esc(title)} · click to open"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" fill="none" stroke="rgba(125,255,168,.12)" stroke-width="3"/>
       <circle cx="18" cy="18" r="15" fill="none" stroke="${color}" stroke-width="3" stroke-dasharray="${(C * v) / 100} ${C}"/></svg>
       <div class="t">${label}<b>${v}%</b></div></div>`;
   };
   $("#gauges").innerHTML = (cov ? gaugeRing(LIBRARY ? "Code tested" : "API tested", fmtPct(headCov()), fmtPct(headCov()) >= 80 ? STATE.ok : STATE.medium, "tests", "API endpoints reached by at least one test") : "")
-    + Object.entries(CAT).slice(0, 4).map(([c, v]) => `<div class="gauge" data-goto="issues" data-cat="${c}" title="${v.label} issues in the live product">
+    + Object.entries(CAT).slice(0, 4).map(([c, v]) => `<div class="gauge" data-goto="issues" data-cat="${c}" title="${v.label} issues in the live product · click to open">
         <div class="t">${v.icon} ${v.label}<b style="color:${sevColor(c)}">${issueCount(c)}</b></div></div>`).join("");
   $("#gauges").onclick = (e) => { const g = e.target.closest("[data-goto]"); if (g) goTab(g.dataset.goto, g.dataset.cat || null); };
 
@@ -826,7 +830,7 @@
       <button class="swap" data-swap title="swap before and after" aria-label="Swap before and after">⇅</button>
       <label>After<select id="liveHead">${opts(head)}</select></label>
       <button class="btn" data-build ${state.building?"disabled":""}>${state.building?"Mapping both sides…":"Compare"}</button>
-      ${state.building?`<div class="buildBar"><i></i></div><div class="note">Keel maps the code at both points. Large repositories take a minute.</div>`:""}
+      ${state.building?`<div class="buildBar"><i></i></div><div class="note" id="buildStage">Keel maps the code at both points. Large repositories take a minute.</div>`:""}
       ${state.buildError?`<div class="callout red">${esc(state.buildError)}</div>`:""}</section>`;
   }
   async function buildComparison(){
@@ -834,12 +838,18 @@
     state.liveBase=base;state.liveHead=head;state.buildError="";
     if(base===head){state.buildError="Pick two different branches.";return renderList()}
     state.building=true;renderList();
+    // Show what the server is doing: which side it is mapping and how far it got.
+    const poll=setInterval(async()=>{
+      try{const s=await (await fetch("/__keel/compare/status")).json();const el=$("#buildStage");
+        if(s.busy&&el)el.textContent=`${s.text[0].toUpperCase()+s.text.slice(1)}${s.done!=null&&s.total?` · ${s.done} of ${s.total}`:""} · ${Math.round(Date.now()/1000-s.started)}s`;}catch{}
+    },700);
     try{
       const res=await fetch("/__keel/compare",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({base,head})});
       const pair=await res.json();
       if(!res.ok)throw new Error(pair.error||"The comparison failed.");
       if(/^[a-f0-9]{16}$/.test(pair.key))location.href=ROOT+"reviews/"+pair.key+"/index.html";
     }catch(e){state.buildError=e.message;state.building=false;renderList()}
+    finally{clearInterval(poll)}
   }
   // Before and after, side by side: what each side holds, then what moved.
   function beforeAfter(d){
@@ -918,7 +928,7 @@
         </div>`) + `
         <div class="note">The whole system in plain words, section by section. Click a section to open it. Each floor of the map is labelled: hover a label to see what it means.</div>`
         + (G.brief || []).map((b) => `<div class="brief ${TONE[b.tone]}" data-goto="${BRIEF_GOTO[b.key] || (CAT[b.key] ? "issues" : "explore")}" data-cat="${CAT[b.key] ? b.key : ""}">
-            <h4>${esc(b.title)}</h4><p>${mdb(b.summary ?? b.text ?? "")}</p>${(b.points || []).length ? `<ul>${b.points.map((x) => `<li>${mdb(x)}</li>`).join("")}</ul>` : ""}</div>`).join("");
+            <h4>${esc(b.title)}</h4><p>${mdb(b.summary ?? b.text ?? "")}</p>${briefPoints(b.points || [])}</div>`).join("");
     } else if (state.tab === "explore") {
       html = `<div class="seg">${[["api", "API flows"], ["screens", "Screens"], ["data", "Data"]].map(([k, l]) => `<button data-explore="${k}" class="${state.explore === k ? "on" : ""}">${l}</button>`).join("")}</div>`;
       if (state.explore === "api") {
@@ -1307,14 +1317,21 @@
     }));
     return codeLoads.get(c);
   }
+  function briefPoints(points) {
+    if (!points.length) return "";
+    const rows = points.map((x) => { const m = /^\*\*([^*]{1,40}?):?\*\*:?\s*(.*)$/s.exec(x); return m ? [m[1].replace(/:$/, ""), m[2]] : null; });
+    if (rows.some((r) => !r)) return `<ul>${points.map((x) => `<li>${mdb(x)}</li>`).join("")}</ul>`;
+    return `<div class="bpts">${rows.map(([k, v]) => `<div class="bpt"><b>${esc(k)}</b><span>${mdb(v)}</span></div>`).join("")}</div>`;
+  }
   function renderDetail() {
     const n = state.sel && byId.get(state.sel);
     const box = $("#right");
     box.classList.toggle("open", !!n);
     if (!n) return;
     const issues = [...(findingsOf.get(n.id) || [])].sort((a,b)=>Number(b.id===state.fid)-Number(a.id===state.fid));
-    const tabs = [["overview", "Overview"], ["walk", "Walk through"], ...(n.k === "endpoint" ? [["load", "Load"]] : []), ["code", "Code"],
-      ["issues", `Issues${issues.length ? " " + issues.length : ""}`], ["tests", "Tests"], ["links", "Links"]];
+    const FOLDED = { issues: "risk", code: "code", links: "links" };  // these used to be tabs: now Overview sections
+    if (FOLDED[state.dtab]) { state.focusSec = FOLDED[state.dtab]; state.dtab = "overview"; }
+    const tabs = [["overview", "Overview"], ...(n.k === "endpoint" ? [["load", "Load"]] : []), ["tests", `Tests${n.tests === 0 ? " ·  none" : n.tests ? " " + n.tests : ""}`]];
     if (!tabs.some(([k]) => k === state.dtab)) state.dtab = "overview";
     const crumbs = state.trail.map((id) => byId.get(id)).filter(Boolean);
     const href = n.file && vsc(n);
@@ -1334,9 +1351,19 @@
         </div>
       </div>
       <div class="dtabs">${tabs.map(([k, l]) => `<button data-dtab="${k}" class="${state.dtab === k ? "on" : ""}">${l}</button>`).join("")}</div>
-      <div class="dbody">${detailBody(n, issues)}</div>
+      <div class="dbody">${detailBody(n, issues)}</div>${""}
       <div class="dfoot">${mainAction(n, issues)}<button class="btn" data-act="tour" title="read the flow one step at a time">Walk through</button>
         <button class="btn" data-act="fly" title="move the 3D camera along this request, one step at a time">Fly along</button></div>`;
+    focusSection();
+  }
+  function focusSection() {
+    const key = state.focusSec; if (!key) return;
+    state.focusSec = null;
+    const sec = $(`#right [data-sec="${key}"]`); if (!sec) return;
+    sec.open = true;
+    const target = (key === "risk" && state.fid && sec.querySelector(`[data-issue="${CSS.escape(state.fid)}"]`)) || sec;
+    if (target.tagName === "DETAILS") target.open = true;
+    requestAnimationFrame(() => target.scrollIntoView({ block: "start", behavior: document.body.classList.contains("motion") ? "auto" : "smooth" }));
   }
   // The one thing to do next, pinned under the panel: fix the worst issue, else add the missing test, else read the flow.
   function mainAction(n, issues) {
@@ -1377,6 +1404,26 @@
       (affected.length ? affected.map(n=>'<button data-id="'+esc(n.id)+'">'+esc(n.name)+'</button>').join("") :
         "No screen or endpoint linked to this finding.")+'</div>';
   }
+  function issueCard(n, x) {
+    return `
+        <div class="issue">
+          <div class="kindline" style="margin:0 0 6px"><span class="chipx" style="background:${SEV[x.severity]}">${x.severity}</span><span>${CAT[x.category].icon} ${CAT[x.category].label}</span>${x.scope === "dev" ? '<span class="tag">dev only</span>' : ""}</div>
+          <h3>Impact</h3><div class="plain">${md(x.plain)}</div>
+          ${affectedFeatures(x)}
+          <h3>Suggested fix</h3><div class="plain repair">${md(x.fix)}</div>
+          <details class="proof"><summary>Technical detail & source</summary><div class="doc" style="border-color:var(--cyan)">${md(x.tech)}${x.line && n.file && vsc(n, x.line) ? ` <a href="${vsc(n, x.line)}">line ${x.line} ↗</a>` : ""}</div>
+          ${n.code ? codeBlock(n) : '<button class="btn" data-sec-go="code">Open source</button>'}</details>
+          <p>Owner · ${esc(x.owner || "Unassigned")} (${esc(x.ownerSource || "no history")})</p>
+          <div class="actions"><button class="btn" data-handoff="${esc(x.id)}">Share handoff</button>
+          <button class="btn" data-assign="${esc(x.id)}">Copy assignment</button></div>
+          <div class="actions"><button class="btn" data-copy="${(findingsOf.get(n.id)||[]).indexOf(x)}">Copy fix prompt</button><button class="btn" data-ignore="${esc(x.id)}" title="copy the keel.json entry that hides this">Copy ignore rule</button></div>
+        </div>`;
+  }
+  function linksBody(n) {
+    const ins = inc.get(n.id), outs = [...out.get(n.id)].sort((a, b) => (a.line || 0) - (b.line || 0));
+    return `<h3>Uses · ${outs.length}</h3>${outs.map((l) => linkRow(l, byId.get(idOf(l.target)))).join("") || '<div class="note" style="padding:0">nothing</div>'}
+      <h3>Used by · ${ins.length}</h3>${ins.map((l) => linkRow(l, byId.get(idOf(l.source)))).join("") || '<div class="note" style="padding:0">nothing</div>'}`;
+  }
   function detailBody(n, issues) {
     const f = state.flow;
     if (state.dtab === "load") return loadBody(n);
@@ -1390,10 +1437,11 @@
       const testLine = n.tests === undefined || n.k === "test" ? "" : n.tests
         ? `<div class="risk ok"><b>✓</b><span>${plural(n.tests, "test")} reach this.</span></div>`
         : `<div class="risk bad"><b>!</b><span>No test reaches this. A change here can break without anyone noticing.</span></div>`;
-      const risk = issues.map((x) => `<button class="risk ${x.severity}" data-dtab-go="issues"><b>${x.severity === "high" ? "!" : x.severity === "medium" ? "▲" : "·"}</b>
-          <span>${md(x.title)}<small>${CAT[x.category].label} · ${x.severity}</small></span></button>`).join("") + testLine
+      const risk = issues.map((x, i) => `<details class="riskIssue" data-issue="${esc(x.id)}" ${x.id === state.fid || !state.fid && i === 0 && state.focusSec === "risk" ? "open" : ""}>
+          <summary class="risk ${x.severity}"><b>${x.severity === "high" ? "!" : x.severity === "medium" ? "▲" : "·"}</b>
+          <span>${md(x.title)}<small>${CAT[x.category].label} · ${x.severity} · details</small></span></summary>${issueCard(n, x)}</details>`).join("") + testLine
         + (n.change ? `<div class="risk warn"><b>Δ</b><span>Changed in this comparison (${esc(n.change)}).</span></div>` : "");
-      const fix = worst ? `<div class="plain repair">${md(worst.fix)}</div><div class="note fixfor">For: ${md(worst.title)}${issues.length > 1 ? ` · <button class="linkish" data-dtab-go="issues">${plural(issues.length - 1, "more issue")}</button>` : ""}</div>`
+      const fix = worst ? `<div class="plain repair">${md(worst.fix)}</div><div class="note fixfor">For: ${md(worst.title)}${issues.length > 1 ? ` · <button class="linkish" data-sec-go="risk">${plural(issues.length - 1, "more issue")}</button>` : ""}</div>`
         : n.tests === 0 ? `<div class="plain">Add a test that goes through this. The Tests tab lists the cases worth checking.</div><button class="linkish" data-dtab-go="tests">See the cases →</button>`
         : `<div class="note" style="padding:0">Nothing to fix from the enabled checks.</div>`;
       const codeUnit = n.code || n.cc !== undefined ? n : n.k === "endpoint" ? outOf(n.id, "handles")[0] : null;
@@ -1423,48 +1471,8 @@
         ${n.connections?.length ? `<h3>Database connections</h3><div class="note">${esc(n.connections.join(" · "))}</div>` : ""}
         ${n.server || (n.k === "page" && n.path) ? `<h3>Location</h3><div class="note">${esc(n.server || n.path)}</div>` : ""}
         ${n.info?.length ? `<div class="note">${esc(n.info.join(" · "))}</div>` : ""}`, true)
+        + section("links", "Connections", badge(`${out.get(n.id).length} out · ${inc.get(n.id).length} in`, ""), linksBody(n), false)
         + section("code", "The code", codeUnit?.file ? badge(esc(codeUnit.file.split("/").pop()), "") : "", code, false);
-    }
-    if (state.dtab === "walk") {
-      const steps = state.tour?.steps || walkthrough(n.id);
-      return `<div class="note" style="padding:0 0 10px">How a request travels through <b>${esc(shortName(n))}</b>: inferred from source, including possible branches. Click a step to pause there. Use ← → to move.</div>`
-        + steps.map((s, i) => {
-          const x = byId.get(s.id);
-          return `<div class="step ${state.tour && state.tour.cur === s ? "cur" : ""}" data-step="${i}" data-id="${esc(s.id)}" style="padding-left:${6 + Math.min(s.depth, 6) * 14}px;${s.again ? "opacity:.45" : ""}">
-            <span class="no">${i + 1}</span>
-            <div><div class="t"><span class="via" style="color:${VIA_COLOR[s.via] ?? "var(--dim)"}">${esc(s.via)}</span>
-              <span style="color:${floorColor(x.layer)}">${esc(shortName(x))}</span>${x.worst && x.worst !== "low" ? `<span class="dot" style="color:${SEV[x.worst]};width:6px;height:6px;margin:0"></span>` : ""}${s.line ? `<span class="tag">L${s.line}</span>` : ""}</div>
-              <div class="why">${md(stepWhy(s))}</div></div></div>`;
-        }).join("");
-    }
-    if (state.dtab === "code") {
-      if (!n.code && n.cc !== undefined) {  // big maps keep source in code/cN.js, fetched on first look
-        loadCode(n.cc).then(renderDetail);
-        return `<div class="note" style="padding:0"><div class="loading-code" aria-label="Loading code"></div></div>`;
-      }
-      if (!n.code) {
-        const h = n.k === "endpoint" ? outOf(n.id, "handles")[0] : null;
-        if (h && !h.code && h.cc !== undefined) { loadCode(h.cc).then(renderDetail); return `<div class="note" style="padding:0"><div class="loading-code" aria-label="Loading code"></div></div>`; }
-        return h && h.code ? `<div class="note" style="padding:0 0 8px">An endpoint's code is its handler, <code>${esc(h.name)}</code>:</div>` + codeBlock(h) : `<div class="note" style="padding:0">No source for this unit (${esc(KINDS[n.k].label)}).</div>`;
-      }
-      return `<div class="note" style="padding:0 0 8px">Highlighted lines call another unit: click to jump there.${n.lineCoverage !== undefined ? ` Measured coverage <b>${Math.round(n.lineCoverage * 100)}%</b>; red lines never ran in tests.` : ""}</div>` + codeBlock(n);
-    }
-    if (state.dtab === "issues") {
-      if (!issues.length) return `<div class="callout green" style="margin:0">No findings from the enabled checks for this unit.</div>`;
-      return issues.map((x, i) => `
-        <div class="issue">
-          <div class="kindline" style="margin:0 0 6px"><span class="chipx" style="background:${SEV[x.severity]}">${x.severity}</span><span>${CAT[x.category].icon} ${CAT[x.category].label}</span>${x.scope === "dev" ? '<span class="tag">dev only</span>' : ""}</div>
-          <div class="ititle">${md(x.title)}</div>
-          <h3>Impact</h3><div class="plain">${md(x.plain)}</div>
-          ${affectedFeatures(x)}
-          <h3>Suggested fix</h3><div class="plain repair">${md(x.fix)}</div>
-          <details class="proof"><summary>Technical detail & source</summary><div class="doc" style="border-color:var(--cyan)">${md(x.tech)}${x.line && n.file && vsc(n, x.line) ? ` <a href="${vsc(n, x.line)}">line ${x.line} ↗</a>` : ""}</div>
-          ${n.code ? codeBlock(n) : '<button class="btn" data-dtab-go="code">Open source</button>'}</details>
-          <p>Owner · ${esc(x.owner || "Unassigned")} (${esc(x.ownerSource || "no history")})</p>
-          <div class="actions"><button class="btn" data-handoff="${esc(x.id)}">Share handoff</button>
-          <button class="btn" data-assign="${esc(x.id)}">Copy assignment</button></div>
-          <div class="actions"><button class="btn" data-copy="${(findingsOf.get(n.id)||[]).indexOf(x)}">Copy fix prompt</button><button class="btn" data-ignore="${esc(x.id)}" title="copy the keel.json entry that hides this">Copy ignore rule</button></div>
-        </div>`).join("");
     }
     if (state.dtab === "tests") {
       if (n.k === "test") {
@@ -1488,9 +1496,7 @@
         + (todo ? `<div class="actions"><button class="btn" data-copy-ideas="1">⧉ Copy test prompt for Codex or Claude Code</button></div>` : "")
         + (by.length ? `<h3>Tests that reach it · ${by.length}</h3>` + by.map((t) => `<div class="link" data-id="${esc(t.id)}"><span class="via" style="color:${floorColor(5)}">test</span><span class="nm">${esc(t.name)}</span><span class="ln">${esc(t.file.split("/").pop())}</span></div>`).join("") : "");
     }
-    const ins = inc.get(n.id), outs = [...out.get(n.id)].sort((a, b) => (a.line || 0) - (b.line || 0));
-    return `<h3>Uses · ${outs.length}</h3>${outs.map((l) => linkRow(l, byId.get(idOf(l.target)))).join("") || '<div class="note" style="padding:0">nothing</div>'}
-      <h3>Used by · ${ins.length}</h3>${ins.map((l) => linkRow(l, byId.get(idOf(l.source)))).join("") || '<div class="note" style="padding:0">nothing</div>'}`;
+    return linksBody(n);
   }
   function codeBlock(n) {
     const start = n.codeStart || n.line || 1;
@@ -1514,6 +1520,8 @@
     if (act === "tour") return startTour();
     if (act === "fly") return flyAlong(state.sel);
     if (state.tour && (act || t.closest("[data-dtab]"))) stopTour();
+    const sg = t.closest("[data-sec-go]")?.dataset.secGo;
+    if (sg) { state.focusSec = sg; focusSection(); return; }
     const dt = t.closest(".dtabs [data-dtab]")?.dataset.dtab || t.closest("[data-dtab-go]")?.dataset.dtabGo;
     if (dt) { if (dt === "walk") return startTour(0, false); state.dtab = dt; renderDetail(); return; }
     const pr = t.closest("[data-profile]");
@@ -2074,11 +2082,14 @@
     <div class="ctrl">
       <label>Colour <select id="colorMode"><option value="floor">by floor</option>${G.diff ? `<option value="change">change</option>` : ""}
         <option value="issues">issues</option>${cov ? `<option value="coverage">test coverage</option>` : ""}<option value="owner">owner</option><option value="churn">hot spots</option></select></label>
-      <label>Show <select id="detail"><option value="key">key units</option><option value="all">everything</option></select></label>
+      <details class="viewSet"><summary title="what the 3D view shows">View ▾</summary><div class="viewPop">
+      <label>Show <select id="detail"><option value="key">key units</option><option value="all">${nodes.length > 3000 ? `everything (${fmtN(nodes.length)}, slow)` : "everything"}</option></select></label>
       <label>Labels <select id="labels"><option value="key">key</option><option value="all">all</option><option value="none">none</option></select></label>
       <label><input type="checkbox" id="spin" ${localStorage.getItem("keel.spin") === "0" ? "" : "checked"}> spin</label>
       <label><input type="checkbox" id="glow" ${localStorage.getItem("keel.glow") === "1" ? "checked" : ""}> glow</label>
+      </div></details>
     </div>`;
+  document.addEventListener("pointerdown", (e) => { const d = $("#bar .viewSet[open]"); if (d && !d.contains(e.target)) d.open = false; });
   function renderKey() {
     const dot = (c, l) => `<span><span class="dot" style="color:${c}"></span>${l}</span>`;
     const keys = {
@@ -2103,7 +2114,7 @@
     if (state.tour && e.key === " " && e.target.tagName !== "BUTTON") { e.preventDefault(); $("#tour [data-t=play]").click(); return; }
     if (state.tour && e.key === "/") return;
     if (e.key === "/") { e.preventDefault(); $("#q").focus(); }
-    if (state.fly && ["ArrowRight","ArrowLeft"," "].includes(e.key) && e.target.tagName !== "BUTTON") {
+    if (state.fly && ["ArrowRight","ArrowLeft"," "].includes(e.key) && !e.target.matches?.("input, select, textarea, [contenteditable]") && !(e.key === " " && e.target.tagName === "BUTTON")) {
       e.preventDefault(); return e.key === " " ? flyPlay() : flyStep(state.fly.i + (e.key === "ArrowRight" ? 1 : -1), false);
     }
     if (e.key === "Escape" && state.fly) { stopFly(); return; }

@@ -327,7 +327,31 @@
     else {S.cam={...fit,k:fit.k*.94};animate(fit,215)}
     S.alpha = document.body.classList.contains("motion")?1:0; S.fade = performance.now();
     S.hover = null;
-    syncScope(); renderBar(); draw();
+    syncScope(); renderBar(); draw(); a11yList();
+  }
+  // The canvas has no elements, so the same boxes are listed as buttons: Tab or the arrow keys move
+  // between them (the box lights up on the map), Enter opens it, Escape goes back up a level.
+  function a11yList() {
+    const list = $("#atlas-list"); if (!list || !S.L) return;
+    const say = (it) => it.g && it.out !== undefined ? `${it.g.name}: outside this part, ${it.out} links out, ${it.in} in`
+      : it.g ? `${it.g.name}: ${it.g.count} units${it.g.eps ? `, ${it.g.eps} API endpoints, ${it.g.untested} untested` : ""}${it.g.issues ? `, ${it.g.issues} issues` : ""}. Enter to go inside`
+      : `${TAG[it.u.kind] || it.u.kind} ${it.u.name}${issuesOf.get(it.u.id) ? `, ${issuesOf.get(it.u.id)} issues` : ""}. Enter for details`;
+    const all = [...S.L.items, ...S.L.ghosts], had = list.contains(document.activeElement);
+    list.replaceChildren(...all.map((it, i) => {
+      const b = document.createElement("button");
+      b.textContent = say(it); b.dataset.i = i; b.tabIndex = i ? -1 : 0;
+      b.onfocus = () => { S.hover = it; list.classList.add("kbd"); draw(); };
+      b.onblur = () => { if (S.hover === it) { S.hover = null; draw(); } list.classList.remove("kbd"); };
+      b.onclick = () => { if (it.out !== undefined) goTo(it.g); else if (it.g) enter(it); else window.keel?.select(it.u.id, { keepTrail: false }); };
+      b.onkeydown = (e) => {
+        const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!d) return;
+        e.preventDefault(); e.stopPropagation();
+        const next = list.children[(i + d + all.length) % all.length]; b.tabIndex = -1; next.tabIndex = 0; next.focus();
+      };
+      return b;
+    }));
+    list.setAttribute("aria-label", `Map: ${[...S.stack, S.view].map((v) => v.flow ? "Flow · " + (units.get(v.flow)?.name || "?") : v.g.name).join(" › ")} · ${all.length} items`);
+    if (had) list.firstChild?.focus();  // keep the keyboard in the map after going in or up a level
   }
   function enter(it) {
     if (S.anim) return;
@@ -511,7 +535,13 @@
           const sw = fw * g.floors[f] / g.count;
           ctx.fillStyle = FC[f]; ctx.fillRect(fx, fy, Math.max(1, sw - 1), 3 * k); fx += sw;
         }
-        if (k > 1.1 && g.untested && g.eps) text(`${g.untested} untested API`, x + bw - 12 * k - ctx.measureText(`${g.untested} untested API`).width, y + 26 * k, 11 * k, T.warn);
+        if (k > .9 && g.untested && g.eps) {  // a small badge, not a sentence: hover the box for the full count
+          const label = `${g.untested} untested`; ctx.font = `600 ${10 * k}px system-ui`;
+          const pw = ctx.measureText(label).width + 12 * k, ph = 16 * k, px = x + bw - pw - 10 * k, py = y + 10 * k;
+          rr(px, py, pw, ph, ph / 2); ctx.fillStyle = mix(T.warn, .14); ctx.fill();
+          ctx.strokeStyle = mix(T.warn, .45); ctx.lineWidth = 1; ctx.stroke();
+          text(label, px + 6 * k, py + 11.5 * k, 10 * k, T.warn, 600);
+        }
       } else {
         const u = it.u;
         text(u.method || TAG[u.kind] || u.kind.toUpperCase(), lx, y + bh / 2 - 4 * k, 11 * k, fc, 700, lw * .6);
@@ -759,7 +789,7 @@
     if (!S.mounted) {
       S.mounted = true;
       wrap = $("#atlas");
-      wrap.innerHTML = `<div id="atlas-bar"></div><canvas id="atlas-cv"></canvas><canvas id="overviewMap" width="320" height="198" title="Click to reposition the map" hidden></canvas><div id="atlas-tip" hidden></div><div id="atlas-hint"></div>
+      wrap.innerHTML = `<div id="atlas-bar"></div><canvas id="atlas-cv"></canvas><canvas id="overviewMap" width="320" height="198" title="Click to reposition the map" hidden></canvas><div id="atlas-tip" hidden></div><div id="atlas-list" role="group"></div><div id="atlas-hint"></div>
         <div id="atlas-zoom"><button data-step="in" title="zoom in · goes inside the box in the middle when it fills the view (+)">+</button><button data-step="out" title="zoom out · goes back up a level when the whole level is in view (−)">−</button><button data-step="fit" title="fit this level (0)">Fit</button><button data-step="up" title="go back up one level (Esc)">↑</button></div>`;
       cv = $("#atlas-cv"); ctx = cv.getContext("2d"); dpr = Math.min(2, devicePixelRatio || 1);
       bind();

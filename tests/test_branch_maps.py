@@ -90,8 +90,18 @@ def test_server_compares_branches_for_local_pages_only(sample_repo, tmp_path):
         assert status == 200 and refs["branches"]
         assert ask("GET", "/__keel/refs", headers={"Origin": "https://evil.example"})[0] == 403
         assert ask("POST", "/__keel/compare", json.dumps({"base": "--help", "head": "HEAD"}))[0] == 400
-        status, pair = ask("POST", "/__keel/compare", json.dumps({"base": "HEAD~1", "head": "HEAD"}))
+        import threading
+        import time
+        seen, result = [], {}
+        job = threading.Thread(target=lambda: result.update(r=ask("POST", "/__keel/compare", json.dumps({"base": "HEAD~1", "head": "HEAD"}))))
+        job.start()
+        while job.is_alive():
+            seen.append(ask("GET", "/__keel/compare/status")[1])
+            time.sleep(0.01)
+        status, pair = result["r"]
         assert status == 200 and (out / "reviews" / pair["key"] / "index.html").exists()
+        assert any(s.get("busy") and s.get("text") for s in seen), seen  # the picker can show each stage
+        assert ask("GET", "/__keel/compare/status")[1] == {"busy": False}
     finally:
         server.shutdown()
 

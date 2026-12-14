@@ -32,3 +32,17 @@ def test_progress_quiet(monkeypatch):
     progress.stage("checking for issues")
     progress.end()
     assert term.getvalue() == ""
+
+
+def test_listeners_hear_every_stage_even_off_a_terminal():
+    from keel import progress
+
+    heard = []
+    progress.listen(lambda *a: heard.append(a))
+    try:
+        progress.stage("reading Python", 3, 10)
+    finally:
+        progress.listen(None)
+    progress.stage("not heard")
+    progress.end()
+    assert heard == [("reading Python", 3, 10)]

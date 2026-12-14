@@ -7,6 +7,7 @@ import http.server
 import json
 import shutil
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -99,11 +100,13 @@ class _Fresh(http.server.SimpleHTTPRequestHandler):
     PR map can compare branches without a terminal:
       GET  /__keel/refs     the branches and tags to choose from
       POST /__keel/compare  {"base": ref, "head": ref}  builds reviews/<key>/ and returns it
+      GET  /__keel/compare/status  what that build is doing now, for the picker's progress line
     """
 
     repo: Path | None = None
     out: Path | None = None
     lock = threading.Lock()
+    status: dict = {"busy": False}
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
@@ -136,6 +139,10 @@ class _Fresh(http.server.SimpleHTTPRequestHandler):
             if not self.repo:
                 return self._json(404, {"error": "this map was not served from a repository"})
             return self._json(200, refs(self.repo))
+        if self.path.split("?")[0] == "/__keel/compare/status":
+            if not self._local():
+                return
+            return self._json(200, dict(_Fresh.status))
         return super().do_GET()
 
     def do_POST(self):
@@ -153,12 +160,17 @@ class _Fresh(http.server.SimpleHTTPRequestHandler):
                 raise ValueError("Choose two revisions.")
         except (ValueError, json.JSONDecodeError) as e:
             return self._json(400, {"error": str(e)})
-        from . import branch_maps
+        from . import branch_maps, progress
         with self.lock:  # one comparison at a time; each one maps the repository twice
+            _Fresh.status = {"busy": True, "text": "starting", "started": time.time()}
+            progress.listen(lambda text, done, total: _Fresh.status.update(text=text, done=done, total=total))
             try:
                 pair = branch_maps.add_pair(self.repo, self.out, base, head)
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
+            finally:
+                progress.listen(None)
+                _Fresh.status = {"busy": False}
         return self._json(200, pair)
 
 

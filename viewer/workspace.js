@@ -596,7 +596,7 @@ const MOD_KEY = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || nav
       const at=progress();
       if(at===0&&isRequest(state.sel))advance(1);
       else if(at===1&&state.tour)advance(2);
-      else if(at===2&&!state.tour&&state.sel&&state.dtab==='issues'&&$('#right.open'))advance(3);
+      else if(at===2&&!state.tour&&state.sel&&$('#right.open [data-sec=risk][open] .riskIssue[open]'))advance(3);
     },400);
     draw();document.body.append(coach);
   }
