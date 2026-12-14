@@ -153,3 +153,38 @@ def test_a_clean_change_with_wide_reach_still_needs_a_look():
     assert risk(report(3, 2))["level"] == "low"
     wide = risk(report(12, 8))
     assert wide["level"] == "medium" and "reaches 20 entry points" in wide["why"][0]
+
+
+def test_screens_with_generic_names_are_named_by_route(tmp_path):
+    write(tmp_path, {
+        "package.json": pkg("web"),
+        "app/(main)/bookings/[status]/page.tsx": "export default function Page() { return <div />; }\n",
+        "app/settings/page.tsx": "export default function SettingsPage() { return <div />; }\n",
+    })
+    r = analyze_tree(tmp_path)
+    generic = r["nodes"]["ts:app/(main)/bookings/[status]/page.tsx#Page"]
+    named = r["nodes"]["ts:app/settings/page.tsx#SettingsPage"]
+    assert (generic["kind"], generic["name"], generic["symbol"]) == ("page", "/bookings/[status]", "Page")
+    assert (named["name"], named["route"]) == ("SettingsPage", "/settings")  # a real name is kept
+
+
+def test_outside_library_types_never_resolve_to_repo_mocks(tmp_path):
+    write(tmp_path, {
+        "package.json": pkg("web"),
+        "src/mocks/ng-gallery.ts": "export class GalleryRef {\n  addImage() { return 1; }\n}\n",
+        "src/about.ts": "import { type GalleryRef } from 'ng-gallery';\n"
+                        "export class About {\n  public galleryRef: GalleryRef;\n  show() { this.galleryRef.addImage(); }\n}\n",
+    })
+    r = analyze_tree(tmp_path)
+    assert not calls(r, "ts:src/about.ts#About.show", "ts:src/mocks/ng-gallery.ts#GalleryRef.addImage")
+
+
+def test_root_layouts_are_not_named_like_the_home_page(tmp_path):
+    write(tmp_path, {
+        "package.json": pkg("mobile"),
+        "app/_layout.tsx": "export default function Root() { return <div />; }\n",
+        "app/index.tsx": "export default function Index() { return <div />; }\n",
+    })
+    r = analyze_tree(tmp_path)
+    assert r["nodes"]["ts:app/_layout.tsx#Root"]["name"] == "/ layout"
+    assert r["nodes"]["ts:app/index.tsx#Index"]["name"] == "/"

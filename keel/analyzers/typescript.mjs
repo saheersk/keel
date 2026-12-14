@@ -261,6 +261,17 @@ function classFields(node, into) {
 const nodes = [];
 const edges = [];
 const fileDecls = new Map(); // file -> Map(name -> id)
+// the URL a file-based screen answers on: app/(group)/bookings/[status]/page.tsx -> /bookings/[status]
+const GENERIC_PAGE = /^(page|server_?page|client_?page|index|index_?page|default|default_?page|component|screen|route|root|main|wrapper|view)$/i;
+function routeOf(r) {
+  const m = r.match(/(?:^|\/)(pages|app|routes|screens|views)\/(.+)$/);
+  if (!m) return null;
+  const all = m[2].replace(/\.[^./]+$/, "").split("/");
+  const layout = /^(_layout|layout|__root|_root|root)$/.test(all.at(-1));
+  const parts = all.filter((x) => !/^\(.*\)$/.test(x) && !x.startsWith("@") && !x.startsWith("_"));
+  if (/^(page|index|layout|route|default|root)$/.test(parts.at(-1) ?? "")) parts.pop();
+  return "/" + parts.join("/") + (layout ? " layout" : "");
+}
 // classes by name, and what functions say they return: `const s = getService(); s.create()` -> Service.create
 const classes = new Map(); // name -> [{file, name, parent, fields: Map(field -> class name)}]
 const returns = new Map(); // function id -> {name: class name, file: where the function is}
@@ -352,6 +363,14 @@ for (const file of files) {
     const n = nodes.find((x) => x.id === decls.get(defaultName));
     if (n && (n.kind === "component" || n.kind === "function")) n.kind = "page";
   }
+  // a screen called Page, ServerPage or index says nothing: name it by its route (/bookings/[status])
+  const route = isPageFile && routeOf(r);
+  if (route) for (const t of tops) {
+    const n = nodes.find((x) => x.id === t.id);
+    if (n?.kind !== "page") continue;
+    n.route = route;
+    if (GENERIC_PAGE.test(n.name)) { n.symbol = n.name; n.name = route; }
+  }
   fileDecls.set(file, decls);
   parsed.push({ file, sf, r, tops, decls });
 }
@@ -387,8 +406,27 @@ for (const p of parsed) {
   fileImports.set(p.file, set);
 }
 // the class `name` as seen from `fromFile`: the only one, or the one its imports reach first (within a few hops)
+// names a file imports from outside the repo (npm packages): `GalleryRef` from 'ng-gallery' is never a class of ours,
+// even when a mock of it with the same name sits in the repo
+const outsideNames = new Map();
+function importedFromOutside(file, name) {
+  if (!outsideNames.has(file)) {
+    const set = new Set();
+    for (const st of modules.get(file)?.sf.statements ?? []) {
+      if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || resolveImport(file, st.moduleSpecifier.text)) continue;
+      const clause = st.importClause, nb = clause?.namedBindings;
+      if (clause?.name) set.add(clause.name.text);
+      if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) set.add(el.name.text);
+    }
+    outsideNames.set(file, set);
+  }
+  return outsideNames.get(file).has(name);
+}
+const MOCK = /(^|\/)(mocks?|__mocks__|stubs?|fakes?)\/|\.(mock|stub|fake)\.[jt]sx?$/;
 function classFor(name, fromFile, not = null) {
-  const all = name && classes.get(name)?.filter((c) => c !== not);
+  if (!name || importedFromOutside(fromFile, name)) return null;
+  const mockCaller = MOCK.test(rel(fromFile));
+  const all = classes.get(name)?.filter((c) => c !== not && (mockCaller || !MOCK.test(rel(c.file))));
   if (!all?.length) return null;
   if (all.length === 1) return all[0];
   let level = new Set([fromFile]);
