@@ -1,5 +1,18 @@
 # Keel releases
 
+## v2.11.0
+
+Keel v2.11.0 adds trace evidence to Business journeys and improves architecture mapping.
+
+- Compare predicted table writes with OpenTelemetry database attempts. Select a table to inspect the relationship, including writes outside the prediction.
+- Run `keel watch . --architecture --otlp-port 4318` to refresh evidence while keeping your current journey open.
+- Map static Helm selectors, simple chart defaults, Go RabbitMQ bindings and consumers, and SQLModel foreign keys.
+- All 111 checked relationships matched across four pinned samples. This result applies only to those examples.
+
+[Try the synthetic checkout trace](https://keel.saheersk.in/demo/?architecture#Business) · [Install the wheel](https://github.com/saheersk/keel/releases/download/v2.11.0/keel_code_map-2.11.0-py3-none-any.whl)
+
+Keel reads chart metadata without executing Helm. Trace matching requires server and database spans in the same export batch. A database attempt can roll back.
+
 ## v2.10.0
 
 Keel v2.10.0 brings customer journeys, schema relationships and cross-repository review into a single workspace.
