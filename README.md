@@ -24,7 +24,7 @@ Install the release wheel with [pipx](https://pipx.pypa.io), which gives keel it
 `keel` command on your PATH. The unrelated PyPI package named `keel` is a different tool.
 
 ```bash
-pipx install https://github.com/saheersk/keel/releases/download/v2.6.0/keel_code_map-2.6.0-py3-none-any.whl
+pipx install https://github.com/saheersk/keel/releases/download/v2.7.0/keel_code_map-2.7.0-py3-none-any.whl
 keel --version
 ```
 
@@ -36,7 +36,7 @@ Or inside a virtual environment of your own (plain `pip install` outside one is 
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.6.0/keel_code_map-2.6.0-py3-none-any.whl
+python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.7.0/keel_code_map-2.7.0-py3-none-any.whl
 ```
 
 The wheel includes the viewer and TypeScript library. Pip installs a third-party
@@ -200,7 +200,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: saheersk/keel@v2.6.0
+      - uses: saheersk/keel@v2.7.0
 ```
 
 ## Activity, history and infrastructure costs
@@ -287,3 +287,9 @@ With telemetry loaded, open **Business view**, choose a request path and enter t
 of failed calls that could become distinct successful outcomes and the value per outcome in USD.
 The scenario multiplies those inputs by errors in the sample. Allow for retries, client errors
 and multiple requests per customer. The result cannot establish actual lost revenue.
+
+### Architecture intelligence preview
+
+Install with `python -m pip install -e '.[architecture]'` and run `python -m keel analyze path/to/api path/to/worker --architecture --serve`.
+Explore schema relationships, event channels, API contracts and deployment resources from the workspace menu.
+See [the sample, supported evidence and roadmap](docs/architecture-intelligence.md).

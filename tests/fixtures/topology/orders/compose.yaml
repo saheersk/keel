@@ -1,0 +1,6 @@
+services:
+  checkout:
+    build: .
+    depends_on: [database]
+  database:
+    image: postgres

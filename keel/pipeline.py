@@ -51,10 +51,7 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
     """Map `repo` (or `head`), compared with `base` when given. `local_paths=False` leaves out the absolute repo path."""
     repo = repo.resolve()
     cfg = config.load(repo)
-    services = {k: (repo / v).resolve() for k, v in cfg.get("services", {}).items() if isinstance(v, str) and "://" not in v}
-    roots = list(dict.fromkeys([repo, *[Path(x).resolve() for x in repos], *[(repo / x).resolve() for x in cfg.get("repos", [])], *[x for x in services.values() if x.is_dir()]]))
-    if any(not root.is_dir() for root in roots) or len(set(x.name for x in roots)) != len(roots):
-        raise RuntimeError("Use existing repository directories with distinct names.")
+    roots, services = repository_roots(repo, repos, cfg)
 
     def snapshot(ref):
         if len(roots) == 1:
@@ -245,3 +242,11 @@ def structural_issues(nodes: dict, edges: list) -> dict:
             and n["name"] not in ENTRY_NAMES
         ),
     }
+
+
+def repository_roots(repo, repos, cfg):
+    services = {k: (repo / v).resolve() for k, v in cfg.get("services", {}).items() if isinstance(v, str) and "://" not in v}
+    roots = list(dict.fromkeys([repo, *[Path(x).resolve() for x in repos], *[(repo / x).resolve() for x in cfg.get("repos", [])], *[x for x in services.values() if x.is_dir()]]))
+    if any(not root.is_dir() for root in roots) or len(set(x.name for x in roots)) != len(roots):
+        raise RuntimeError("Use existing repository directories with distinct names.")
+    return roots, services

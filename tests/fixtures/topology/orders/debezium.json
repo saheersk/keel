@@ -1,0 +1,1 @@
+{"name":"Order changes","config":{"connector.class":"io.debezium.connector.postgresql.PostgresConnector","topic.prefix":"shop","table.include.list":"public.orders"}}

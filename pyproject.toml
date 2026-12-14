@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "keel-code-map"
-version = "2.6.0"
+version = "2.7.0"
 description = "A 3D hologram of how your codebase flows: screens → API → server → data, with change impact, test gaps and plain-English issues."
 dependencies = ["PyYAML>=6,<7", "tree-sitter>=0.24,<0.26", "tree-sitter-go>=0.23,<0.26", "tree-sitter-java>=0.23,<0.24"]
 requires-python = ">=3.10"
@@ -14,7 +14,8 @@ license = { text = "MIT" }
 keel = "keel.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
+architecture = ["sqlglot>=27,<30", "graphql-core>=3.2,<3.3", "python-hcl2>=7,<8"]
+dev = ["pytest>=8", "ruff>=0.6", "sqlglot>=27,<30", "graphql-core>=3.2,<3.3", "python-hcl2>=7,<8"]
 
 [tool.setuptools]
 packages = ["keel", "keel.analyzers"]
