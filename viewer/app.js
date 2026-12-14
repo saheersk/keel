@@ -268,6 +268,7 @@
   const visible = (n) => state.tour ? state.tour.points.has(n?.id) : !!n && !state.hiddenFloors.has(n.layer) && (state.listFocus ? state.listFocus.has(n.id) || (!state.prOnly && n.k === "test" && state.listFocusTests) : state.detail === "all" || important(n) || (LIBRARY && nodes.length > 3000)) && (!state.isolate || !state.flow || state.flow.all.has(n.id));
   const nodeColor = (n) => state.tour ? (n.id===state.focus ? "#93ffbf" : n.id===state.tour.cur?.from ? "#e3f1ff" : "#48756a") : (n.id === state.focus ? "#88ffc2" : inScope(n) ? baseColor(n) : theme().dim);
   const nodeScale = (n) => (n.id === state.focus ? 1.35 : inScope(n) ? 1 : 0.45) * (KINDS[n.k]?.size ?? 1.5) * (1 + Math.sqrt(n.degree || 0) * 0.15);
+  const linkShown = (l) => visible(byId.get(idOf(l.source))) && visible(byId.get(idOf(l.target)));
   const activeLink = l => state.tour ? idOf(l.target) === state.focus : state.flow?.links.has(l);
   const linkColor = (l) => {
     if(state.tour) return activeLink(l)?"#93ffbf":"#264d40";
@@ -304,29 +305,46 @@
     cyl: new THREE.CylinderGeometry(0.6, 0.6, 1, 10), ring: new THREE.TorusGeometry(0.6, 0.22, 8, 18), barrel: new THREE.CylinderGeometry(0.7, 0.7, 1.1, 14),
     portal: new THREE.TorusKnotGeometry(0.45, 0.14, 48, 8), tetra: new THREE.TetrahedronGeometry(0.7), flat: new THREE.PlaneGeometry(1.15, 1.15),
   };
-  const matCache = new Map();
-  function material(color, dim) {
-    const key = `${state.view}|${color}|${dim}`;
-    if (!matCache.has(key)) {
-      matCache.set(key, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: dim ? 0.28 : 0.95, side: THREE.DoubleSide }));
-    }
-    return matCache.get(key);
-  }
+  for (const g of Object.values(geo)) g.computeBoundingSphere();
 
-  function nodeObject(n) {
+  // How one unit looks: its shape, colour, size and whether it is dimmed (out of the current flow or floor).
+  function nodeLook(n) {
     const dim = !state.tour && !inScope(n);
-    const s = Math.cbrt(nodeScale(n)) * (dim ? 3 : n.id===state.sel || n.id===state.focus ? 9 : important(n) ? 6.6 : 4.8);
+    let s = state.tour ? (n.id===state.focus || n.id===state.tour.cur?.from ? 17 : 9)
+      : Math.cbrt(nodeScale(n)) * (dim ? 3 : n.id===state.sel || n.id===state.focus ? 9 : important(n) ? 6.6 : 4.8);
     const shape = state.view === "2d" ? "flat" : state.view === "3d" ? (["page", "table", "external"].includes(n.k) ? "box" : "cube") : KINDS[n.k]?.shape ?? "cube";
-    const mesh = new THREE.Mesh(geo[shape], material(nodeColor(n), dim));
-    mesh.scale.setScalar(state.tour ? (n.id===state.focus || n.id===state.tour.cur?.from ? 17 : 9) : s);
+    let color = nodeColor(n);
     // Status text lives in a screen-space review list, independent of zoom.
     const chip = chipFor(n);
     if (chip && !state.tour && !dim) {
-      mesh.material = material(chip.color, false);
-      if (!state.sel) mesh.scale.multiplyScalar(1.28);
+      color = chip.color;
+      if (!state.sel) s *= 1.28;
     }
-    return mesh;
+    return { shape, dim, color, s };
   }
+
+  // Units are drawn in batches (one instanced mesh per shape and opacity, one line set for the quiet links), so a
+  // 16,000-unit map costs a handful of draw calls instead of one per unit and link. The force graph still keeps one
+  // empty placeholder per unit for layout, hover, click and drag; the placeholder hit-tests the shape drawn for it.
+  const looks = new Map();  // node object -> nodeLook, for the units drawn now
+  const probe = new THREE.Mesh(geo.cube, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  const hitAt = new THREE.Vector3(), hitSize = new THREE.Vector3(), hitTurn = new THREE.Quaternion(), hits = [];
+  class UnitHit extends THREE.Object3D {
+    raycast(raycaster, out) {
+      const n = this.__data, k = looks.get(n);
+      if (!k || !this.visible) return;
+      const g = geo[k.shape], r = g.boundingSphere.radius * k.s;
+      hitAt.set(n.x || 0, n.y || 0, n.z || 0);
+      hitSize.copy(g.boundingSphere.center).multiplyScalar(k.s).add(hitAt);
+      if (raycaster.ray.distanceSqToPoint(hitSize) > r * r) return;  // cheap miss for nearly every unit
+      probe.geometry = g;
+      probe.matrixWorld.compose(hitAt, hitTurn, hitSize.setScalar(k.s));
+      hits.length = 0;
+      probe.raycast(raycaster, hits);
+      for (const h of hits) { h.object = this; out.push(h); }
+    }
+  }
+  const unitHit = () => new UnitHit();
 
   // Limit GPU objects and force calculations for the overview. Search still uses the full index.
   const large = nodes.length > 3000 || links.length > 15000;
@@ -420,13 +438,13 @@
   const graph = ForceGraph3D({ controlType: "orbit" })($("#graph"))
     .graphData(sceneData())
     .nodeId("id")
-    .nodeThreeObject(nodeObject).nodeThreeObjectExtend(false)
+    .nodeThreeObject(unitHit).nodeThreeObjectExtend(false)
     .nodeLabel((n) => `<div class="nodeTip">
         <span class="nt-k" style="color:${floorColor(n.layer)}">${n.layer + 1} ${esc(LAYERS[n.layer]?.name ?? "")} · ${esc(KINDS[n.k]?.label)}</span>
         ${n.worst ? `<span style="color:${SEV[n.worst]}"> · ${findingsOf.get(n.id)?.length} issue(s)</span>` : ""}<br><b>${esc(shortName(n))}</b><br>
         <span class="nt-f">${esc(n.file ?? "")}${n.line ? ":" + n.line : ""}</span></div>`)
     .nodeVisibility(visible)
-    .linkVisibility((l) => visible(byId.get(idOf(l.source))) && visible(byId.get(idOf(l.target))))
+    .linkVisibility((l) => linkShown(l) && activeLink(l))  // the quiet links are drawn in one batch, below
     .linkColor(linkColor).linkOpacity(0.7)
     .linkWidth((l) => (activeLink(l) ? state.tour ? 3 : 1.45 : 0))
     .linkDirectionalParticles((l) => (activeLink(l) && !document.body.classList.contains("motion") ? 2 : 0))
@@ -437,6 +455,7 @@
     .onNodeRightClick((n,event)=>{event.preventDefault();window.keelMenu?.(n.id,event)})
     .onNodeClick(n => state.tour ? tourMove(state.tour.steps.findIndex(s=>s.id===n.id)-state.tour.i) : inspect(n))
     .onBackgroundClick(() => { if (!state.tour) select(null); })
+    .onEngineTick(() => { batch.move = true; })
     .onEngineStop(() => { if (state.fitPending) { state.fitPending = false; fit(); } })
     .cooldownTicks(large?65:110).warmupTicks(1);
   graph.d3Force("charge").strength(-60).distanceMax(520);
@@ -451,6 +470,97 @@
   graph.d3Force("link").distance((l) => (l.kind === "http" || l.kind === "handles" || l.kind === "tests" ? 60 : 24)).strength(0.25);
 
   const scene = graph.scene();
+  // ---- the batches. Drawing happens just before each frame, so many state changes in a row cost one repaint.
+  const batch = { paint: true, move: true, meshes: new Map(), group: new THREE.Group() };
+  scene.add(batch.group);
+  const unitMats = [false, true].map((dim) => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: dim ? 0.28 : 0.95, side: THREE.DoubleSide, depthWrite: !dim }));
+  const wireGeo = new THREE.BufferGeometry();
+  const wires = new THREE.LineSegments(wireGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
+  wires.frustumCulled = false; wires.renderOrder = 10; wires.raycast = () => {};  // as the force graph's own lines: drawn after the units
+  batch.group.add(wires);
+  const colors = new Map();
+  function rgbaOf(str) {  // linear RGB plus alpha, as three's colour parsing does for a material colour
+    let v = colors.get(str);
+    if (v) return v;
+    const c = new THREE.Color(), m = /^rgba?\(([^)]+)\)/.exec(str);
+    let a = 1;
+    if (m) { const p = m[1].split(",").map(parseFloat); c.setRGB(p[0] / 255, p[1] / 255, p[2] / 255, THREE.SRGBColorSpace); if (p.length > 3) a = p[3]; }
+    else c.set(str);
+    colors.set(str, v = [c.r, c.g, c.b, a]);
+    return v;
+  }
+  function repaint() { batch.paint = true; }
+  function paintUnits() {
+    looks.clear();
+    const groups = new Map();
+    for (const n of graph.graphData().nodes) {
+      if (!visible(n)) continue;
+      const k = nodeLook(n);
+      looks.set(n, k);
+      const key = k.shape + (k.dim ? "|dim" : "");
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(n);
+    }
+    for (const [key, m] of batch.meshes) if (!groups.has(key)) { m.count = 0; m.visible = false; }
+    for (const [key, ns] of groups) {
+      let m = batch.meshes.get(key);
+      if (!m || m.instanceMatrix.count < ns.length) {
+        if (m) { batch.group.remove(m); m.dispose(); }
+        const [shape, dim] = key.split("|");
+        m = new THREE.InstancedMesh(geo[shape], unitMats[dim ? 1 : 0], 2 ** Math.ceil(Math.log2(Math.max(16, ns.length))));
+        m.setColorAt(0, new THREE.Color());
+        m.frustumCulled = false; m.raycast = () => {};  // the placeholders do the hit-testing
+        m.renderOrder = dim ? 1 : 0;  // faint units blend over the solid ones
+        batch.group.add(m); batch.meshes.set(key, m);
+      }
+      m.count = ns.length; m.visible = true; m.userData.nodes = ns;
+      const col = m.instanceColor.array;
+      ns.forEach((n, i) => { const c = rgbaOf(looks.get(n).color); col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2]; });
+      m.instanceColor.needsUpdate = true;
+    }
+  }
+  function placeUnits() {
+    for (const m of batch.meshes.values()) {
+      if (!m.count) continue;
+      const a = m.instanceMatrix.array, ns = m.userData.nodes;
+      for (let i = 0; i < ns.length; i++) {  // uniform scale, no rotation: only the diagonal and the position change
+        const n = ns[i], s = looks.get(n).s, o = i * 16;
+        a[o] = a[o + 5] = a[o + 10] = s;
+        a[o + 12] = n.x || 0; a[o + 13] = n.y || 0; a[o + 14] = n.z || 0;
+      }
+      m.instanceMatrix.needsUpdate = true;
+    }
+  }
+  function paintWires() {
+    const ls = graph.graphData().links.filter((l) => linkShown(l) && !activeLink(l));
+    batch.wired = ls;
+    if (!wireGeo.attributes.position || wireGeo.attributes.position.count < ls.length * 2) {
+      const cap = 2 ** Math.ceil(Math.log2(Math.max(64, ls.length)));
+      wireGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(cap * 6), 3));
+      wireGeo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(cap * 8), 4));
+    }
+    const col = wireGeo.attributes.color.array, opacity = graph.linkOpacity();
+    ls.forEach((l, i) => {
+      const c = rgbaOf(linkColor(l)), o = i * 8;
+      col[o] = col[o + 4] = c[0]; col[o + 1] = col[o + 5] = c[1]; col[o + 2] = col[o + 6] = c[2]; col[o + 3] = col[o + 7] = opacity * c[3];
+    });
+    wireGeo.attributes.color.needsUpdate = true;
+    wireGeo.setDrawRange(0, ls.length * 2);
+  }
+  function placeWires() {
+    const p = wireGeo.attributes.position?.array;
+    if (!p) return;
+    batch.wired.forEach((l, i) => {
+      const a = l.source, b = l.target, o = i * 6;
+      if (typeof a !== "object" || typeof b !== "object") { batch.move = true; return; }  // the layout has not linked it up yet
+      p[o] = a.x || 0; p[o + 1] = a.y || 0; p[o + 2] = a.z || 0; p[o + 3] = b.x || 0; p[o + 4] = b.y || 0; p[o + 5] = b.z || 0;
+    });
+    wireGeo.attributes.position.needsUpdate = true;
+  }
+  scene.onBeforeRender = () => {
+    if (batch.paint) { batch.paint = false; paintUnits(); paintWires(); batch.move = true; }
+    if (batch.move) { batch.move = false; placeUnits(); placeWires(); }
+  };
   const controls = graph.controls();
   const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.5, 0.2);
   bloom.enabled = localStorage.getItem("keel.glow") === "1";  // glow is off unless you turned it on
@@ -491,7 +601,6 @@
     state.view = view;
     // a chosen unit shows its whole request path, not just the Map folder it was picked in
     if(state.tab==="routes"||state.sel)state.scope=null;
-    matCache.forEach((m) => m.dispose()); matCache.clear();
     for (const [k, g] of Object.entries(scenery)) g.visible = k === view;
     graph.backgroundColor(theme().bg);
     bloom.enabled = theme().bloom > 0 && $("#glow").checked;
@@ -542,7 +651,8 @@
       state.scoped = !!state.scope;
       $("#meta").innerHTML = esc(G.meta.name + " · " + data.nodes.length + " of " + nodes.length + " units") + (state.scope ? ` · inside one part <button class="scope-x" data-unscope title="show the whole map again">× show all</button>` : " · search all");
     }
-    graph.nodeThreeObject(nodeObject).linkColor(linkColor).linkWidth(graph.linkWidth()).linkDirectionalParticles(graph.linkDirectionalParticles())
+    repaint();
+    graph.linkColor(linkColor).linkWidth(graph.linkWidth()).linkDirectionalParticles(graph.linkDirectionalParticles())
       .linkDirectionalArrowLength(graph.linkDirectionalArrowLength()).nodeVisibility(visible).linkVisibility(graph.linkVisibility());
     bloom.strength = ["coverage","issues"].includes(state.colorMode) ? 0 : theme().bloom;
     renderFloors(); renderKey(); renderReview();
@@ -1724,7 +1834,7 @@
       const failed = Math.round(sent * s.fail);
       r.sent += sent; r.failed += failed; r.ok += sent - failed;
       for (let i = 0; i < Math.min(6, Math.ceil(sim.rps / 20)); i++) { const l = flowLinks[Math.floor(Math.random() * flowLinks.length)]; if (l) graph.emitParticle(l); }
-      if (r.failed && target && Math.round(r.t * 4) % 4 === 0) { state.simChip = { id: target.id, text: `500 × ${fmtN(r.failed)} · ${m.bottleneck}` }; graph.nodeThreeObject(nodeObject); }
+      if (r.failed && target && Math.round(r.t * 4) % 4 === 0) { state.simChip = { id: target.id, text: `500 × ${fmtN(r.failed)} · ${m.bottleneck}` }; repaint(); }
       const live = $("#simlive"); if (live) live.innerHTML = htop(p, m, sim.rps, true);
       if (r.t >= 10) { clearInterval(r.timer); r.timer = null; const done = sim.run; sim.run = null; renderDetail(); sim.lastRun = done; }
     }, 250);
@@ -1915,7 +2025,7 @@
     const s = f.steps[f.i], n = byId.get(s.id), from = byId.get(s.from);
     state.focus = n.id;
     controls.autoRotate = false;
-    graph.nodeThreeObject(nodeObject);
+    repaint();
     if (Number.isFinite(n.x)) {
       const a = from && Number.isFinite(from.x) ? from : n;
       const c = { x: (n.x + a.x) / 2, y: (n.y + a.y) / 2, z: ((n.z || 0) + (a.z || 0)) / 2 };
@@ -1937,7 +2047,7 @@
     const f = state.fly; if (!f) return;
     clearTimeout(f.timer); state.fly = null; state.focus = null;
     $("#flyBar")?.remove();
-    graph.nodeThreeObject(nodeObject);
+    repaint();
   }
   const VERB_3D = { renders: "shows", calls: "calls", http: "sends an HTTP request to", handles: "is handled by", depends: "needs", reads: "reads",
     writes: "writes", external: "calls out to", enqueues: "queues", runs: "runs", tests: "tests" };
@@ -1999,7 +2109,8 @@
     const t=state.tour, s=t.steps[t.i], n=byId.get(s.id), parent=byId.get(s.from);
     const next=t.steps[t.i+1], panel=$("#tour");
     t.cur=s; state.focus=n.id;
-    graph.nodeThreeObject(nodeObject).linkColor(linkColor).linkWidth(graph.linkWidth())
+    repaint();
+    graph.linkColor(linkColor).linkWidth(graph.linkWidth())
       .linkDirectionalParticles(graph.linkDirectionalParticles()).linkDirectionalArrowLength(graph.linkDirectionalArrowLength());
     const pin=(unit,active)=>`<button data-pin="${esc(unit.id)}" class="${active?"current":""}">${active?"Now":"From"} · ${esc(unit.name)}</button>`;
     if(t.mode!=="3d"){
@@ -2083,7 +2194,7 @@
       <label>Colour <select id="colorMode"><option value="floor">by floor</option>${G.diff ? `<option value="change">change</option>` : ""}
         <option value="issues">issues</option>${cov ? `<option value="coverage">test coverage</option>` : ""}<option value="owner">owner</option><option value="churn">hot spots</option></select></label>
       <details class="viewSet"><summary title="what the 3D view shows">View ▾</summary><div class="viewPop">
-      <label>Show <select id="detail"><option value="key">key units</option><option value="all">${nodes.length > 3000 ? `everything (${fmtN(nodes.length)}, slow)` : "everything"}</option></select></label>
+      <label>Show <select id="detail"><option value="key">key units</option><option value="all">${nodes.length > 3000 ? `everything (${fmtN(nodes.length)})` : "everything"}</option></select></label>
       <label>Labels <select id="labels"><option value="key">key</option><option value="all">all</option><option value="none">none</option></select></label>
       <label><input type="checkbox" id="spin" ${localStorage.getItem("keel.spin") === "0" ? "" : "checked"}> spin</label>
       <label><input type="checkbox" id="glow" ${localStorage.getItem("keel.glow") === "1" ? "checked" : ""}> glow</label>
@@ -2153,7 +2264,7 @@
   const linkTab = LINK.get("tab");
   if (linkTab && document.querySelector(`#tabs [data-tab="${CSS.escape(linkTab)}"]`)) goTab(linkTab);
   renderTabs(); renderList(); syncControls();
-  window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample, link: shareLink };
+  window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, repaint, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample, link: shareLink };
   applyView(LINK.has("simulate") ? "system" : VIEWS[LINK.get("view")] && !VIEWS[LINK.get("view")].hidden ? LINK.get("view") : state.view);
   requestAnimationFrame(placeFloorLabels);
   // loading screen: every step done, then fade out
@@ -2167,7 +2278,7 @@
       select(fromHash); startTour(Math.max(0, (parseInt(LINK.get("step"), 10) || 1) - 1));
     } else state.deepLinkTimer = setTimeout(() => select(fromHash, { fly: true }), state.view==="3d"?420:0);
   }
-  window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample, link: shareLink };
+  window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, repaint, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample, link: shareLink };
 
   // keel watch: the map reloads itself when the code changes, on the same tab and the same unit
   const liveTab = sessionStorage.getItem("keel.liveTab");
