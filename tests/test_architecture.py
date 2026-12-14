@@ -121,6 +121,7 @@ def test_journeys_preserve_ambiguity_and_ignore_deleted_edges():
     result = summarize(dict(nodes=nodes, edges=edges, config={"watch": [{"endpoint": "/join"}, {"endpoint": "/join", "repo": "us"}, {"endpoint": "/unknown"}]}))
     assert result[0]["matches"] == 2 and "id" not in result[0]
     assert result[1]["tables"] == ["table"]
+    assert result[1]["paths"] == {"table": ["us", "handler", "table"]}
     assert result[2]["matches"] == 0
 
 
