@@ -31,7 +31,14 @@ def links(sample: dict, root: Path) -> set:
     roots, _ = pipeline.repository_roots(paths[0], paths[1:], config.load(paths[0]))
     architecture.attach(g, roots, None, None)
     items = {x["id"]: x for x in g["architecture"]["resources"]}
-    return {(e["kind"], items[e["source"]]["name"], items[e["target"]]["name"]) for e in g["architecture"]["links"] if e["kind"] in sample["kinds"]}
+    # Go entry points all share the name main. Score the owning source file
+    # so another service's main cannot satisfy this relationship.
+    def target(node):
+        if node["kind"] == "Code" and node["name"] == "main" and node["file"].endswith(".go"):
+            return node["file"]
+        return node["name"]
+
+    return {(e["kind"], items[e["source"]]["name"], target(items[e["target"]])) for e in g["architecture"]["links"] if e["kind"] in sample["kinds"]}
 
 
 def main() -> int:

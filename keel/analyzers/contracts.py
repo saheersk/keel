@@ -169,3 +169,41 @@ def javascript(out, text):
     for m in re.finditer(r"\b(?:trpc|api)\.(?:\w+\.)*(\w+)\.(query|mutate|subscribe|useQuery|useMutation)\s*\(", text):
         op = {"useQuery": "query", "useMutation": "mutation", "mutate": "mutation", "subscribe": "subscription"}.get(m[2], m[2])
         out.use("tRPC", m[1] + "." + op, text.count("\n", 0, m.start()) + 1)
+
+
+def go_messages(out, code):
+    """Follow literal RabbitMQ subscriptions and bindings in Go AMQP clients."""
+    from .polyglot import descend, parser, text
+
+    root = parser("go").parse(code.encode()).root_node
+    if not any(n.type == "import_spec" and re.search(r'github.com/(?:streadway/amqp|rabbitmq/amqp091-go)["`]', text(n)) for n in descend(root)):
+        return
+    queues = {}
+    for call in descend(root):
+        if call.type != "call_expression":
+            continue
+        fn = call.child_by_field_name("function")
+        if not fn or fn.type != "selector_expression":
+            continue
+        op = text(fn.child_by_field_name("field"))
+        channel = text(fn.child_by_field_name("operand"))
+        args = call.child_by_field_name("arguments")
+        if not args:
+            continue
+        values = [text(n) for n in args.named_children if n.type != "comment"]
+        literals = [v[1:-1] if re.fullmatch(r'(["`])[\w.-]{1,249}\1', v) else None for v in values]
+        if not values:
+            continue
+        line = call.start_point.row + 1
+        statement = call.parent.parent if call.parent.type == "expression_list" else call.parent
+        scope = statement.parent if statement else None
+        key = (scope, channel)
+        if op == "QueueDeclare" and statement and statement.type in {"short_var_declaration", "assignment_statement"}:
+            left = statement.child_by_field_name("left")
+            if left and left.named_children:
+                queues[key, text(left.named_children[0]) + ".Name"] = literals[0]
+        queue = literals[0] or queues.get((key, values[0]))
+        if op == "QueueBind" and queue and len(values) >= 5 and literals[2]:
+            out.link(out.channel("Rabbit exchange", literals[2]), out.channel("Rabbit queue", queue), "Binds queue", literals[1] or "", line)
+        elif op == "Consume" and queue and len(values) >= 7:
+            out.event("Rabbit queue", queue, line, True)

@@ -1371,3 +1371,9 @@ dialog.topology{
 .journeyProof>div button{font-size:12px;max-width:100%}
 .journeyProof p{margin-top:8px}
 .topology .archModes button:focus-visible[aria-pressed=true]{outline-offset:1px}
+
+.traceEvidence{margin-top:16px;padding:14px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2)}
+.traceEvidence p{margin:5px 0;font-size:13px;line-height:1.5;color:var(--text-2)}
+.journeyLayout .traceEvidence button{display:flex;width:100%;flex-wrap:wrap;overflow-wrap:anywhere;justify-content:flex-start;margin-top:6px;padding:8px 10px;font-size:13px}
+.traceEvidence button small{margin-left:auto;font-weight:550;color:var(--accent)}
+.traceEvidence button[data-match=false] small{color:var(--warn);font-weight:650}

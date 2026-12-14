@@ -133,8 +133,27 @@ An architecture analysis with --head reads that revision, and --base maps the ba
 `python bench/architecture.py` maps the topology sample and three open-source applications at pinned commits and scores
 every link type for precision and recall against [bench/architecture.json](../bench/architecture.json), an answer key a
 person checked in the source. A link keel reports that is not in the key fails `--check` in CI, and so does a listed link
-that goes missing. Real links keel cannot see yet stay in the key under `missed` with the reason, so recall shows them:
-today Helm templates, messaging in Go, and SQLModel foreign keys.
+that goes missing. Keep known misses in the key under `missed` until verified. The pinned examples exercise
+111 links. They do not estimate accuracy on an arbitrary repository.
+
+Keel reads literal Helm service selectors and pod labels plus simple string references to chart defaults.
+It does not execute templates, load deployment overrides or contact a cluster. Dynamic metadata may be skipped.
+The Go AMQP analyzer follows literal queue bindings and consumers. SQLModel support includes literal
+`Field(foreign_key=...)` declarations on table models.
+
+## Check a journey against traces
+
+Configure a watched endpoint in keel.json and install the architecture extra. For a saved OTLP JSON export, run
+`keel analyze . --architecture --telemetry traces.json --serve`. For live data, run
+`keel watch . --architecture --otlp-port 4318` and send OTLP HTTP JSON to the local /v1/traces endpoint.
+Open Business and choose a journey.
+
+Keel links a client database span to its nearest server ancestor in the same trace and export batch.
+Supply `http.route`, HTTP method, status and timestamps on the server, plus `db.operation.name` and
+`db.collection.name` on the client. INSERT, UPDATE, DELETE, MERGE and UPSERT count as attempts.
+Only exact, unique table names are matched. Missing or split traces can leave a write unobserved.
+An attempt outside the prediction merits review. It can signal an incomplete map or different deployment.
+No trace establishes a committed transaction. SQL statements and unknown table names stay out of the map.
 
 ## Optional PostgreSQL wait snapshot
 

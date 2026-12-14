@@ -26,3 +26,28 @@ def test_routes_and_runtime(tmp_path):
     path.write_text('{"method":"GET","route":"/api/users/:id?private","duration_ms":3,"status":200}\n{}\n')
     data = runtime.summarize(g, path)
     assert data["skipped"] == 1 and "private" not in str(data)
+
+
+def test_database_attempts_require_unique_trace_ancestry_and_table(tmp_path):
+    def span(trace, sid, parent, kind, **attrs):
+        return dict(traceId=trace, spanId=sid, parentSpanId=parent, kind=kind, startTimeUnixNano=1, endTimeUnixNano=2,
+                    attributes=[dict(key=k, value=dict(stringValue=v)) for k, v in attrs.items()])
+
+    def write(table, sid, parent="middle", trace="a", op="UPDATE"):
+        return span(trace, sid, parent, 3, **{"db.operation.name": op, "db.collection.name": table, "db.statement": "sensitive"})
+
+    server = span("a", "req", "", 2, **{"http.route": "/buy", "http.request.method": "POST", "http.response.status_code": "200"})
+    rows = [write("orders", "one"), write("orders", "two"), write("private_table", "three"), write("logs", "four"),
+            write("orders", "five", trace="b"), write("orders", "six", op="SELECT"),
+            write("orders", "seven", parent="loop"), span("a", "loop", "loop", 1),
+            write("orders", "eight", parent="dup"), span("a", "dup", "req", 1), span("a", "dup", "req", 1),
+            span("a", "middle", "req", 1), server]
+    g = {"nodes": [dict(id="post", method="POST", path="/buy", kind="endpoint"), dict(id="t", kind="table", name="orders"),
+                   dict(id="x", kind="table", name="logs"), dict(id="y", kind="table", name="logs")]}
+    path = tmp_path / "trace.json"
+    path.write_text(json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": rows}]}]}))
+    result = runtime.summarize(g, path)
+    route = result["routes"][0]
+    assert route["writeAttempts"] == {"t": 2}
+    assert route["unresolvedWrites"] == 2
+    assert "private_table" not in str(result) and "sensitive" not in str(result)

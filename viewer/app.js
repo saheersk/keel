@@ -2563,6 +2563,7 @@
             const updates = await fetch("activity.json", {cache:"no-store"});
             if (updates.ok) {
               G.runtime = await updates.json();
+              window.dispatchEvent(new Event("keel:activity"));
               const badge = $('#tabs [data-tab="evidence"] .n');
               if (badge) badge.textContent=G.runtime.routes.length;
               if (state.tab==="work" && !$("#list").contains(document.activeElement)) renderList();

@@ -433,14 +433,38 @@
     return unit&&tables.get(tableKey(unit.repo,unit.name));
   }
   let activeJourney=0;
-  function journeyList(group,watched,observed){
+  function traceEvidence(item,rt){
+    const box=make('div',null,'traceEvidence');
+    const rows=Object.entries(rt.writeAttempts||{});
+    const matches=rows.filter(([id])=>item.tables.includes(id)).length;
+    box.append(make('strong',g.meta.example?'Database attempts · synthetic demo trace':'Database attempts in traces'));
+    if(!rows.length&&!rt.unresolvedWrites){
+      box.append(make('p','Requests were sampled without linked database writes. Check database instrumentation and trace sampling.'));
+      return box;
+    }
+    box.append(make('p',matches+' of '+item.tables.length+' predicted tables seen. A write attempt can still roll back.'));
+    for(const [id,count] of rows){
+      const node=tableFor(id);
+      const predicted=item.tables.includes(id);
+      const row=control(units.get(id)?.name||id,'table',()=>node?go(node):openUnit(id));
+      row.disabled=!units.has(id);
+      const status=count+(count===1?' attempt':' attempts')+' · '+(predicted?'Predicted':'Outside prediction');
+      row.append(make('small',status));
+      row.setAttribute('aria-label',row.title+', '+status);
+      row.dataset.match=String(predicted);
+      box.append(row);
+    }
+    if(rt.unresolvedWrites)box.append(make('p','Attempts without a unique table match: '+rt.unresolvedWrites+'. Check the schema and repository mapping.'));
+    return box;
+  }
+  function journeyList(group,watched){
     const view=make('div',null,'journeyLayout');
     const choices=make('div',null,'journeyChoices'),panel=make('article');
     view.append(choices,panel);
     group.append(view);
     function inspect(index){
       activeJourney=index;
-      const item=watched[index],ep=units.get(item.id),rt=observed.get(item.id);
+      const item=watched[index],ep=units.get(item.id),rt=g.runtime?.routes?.find(r=>r.id===item.id);
       for(const [i,b] of [...choices.children].entries())b.setAttribute('aria-pressed',String(i===index));
       panel.replaceChildren(make('h3',item.name),make('code',ep?.name||item.endpoint));
       if(!ep){
@@ -460,6 +484,7 @@
         chip.disabled=!units.has(id);targets.append(chip);
       }
       panel.append(make('small',item.tables.length?'Potential writes along mapped calls and jobs':'No writes identified along mapped calls'),targets);
+      if(rt)panel.append(traceEvidence(item,rt));
       const evidence=Object.entries(item.paths||{});
       if(evidence.length){
         const proof=make('details',null,'journeyProof');
@@ -495,6 +520,26 @@
 
   }
 
+  // Update only live cells, keeping the open proof, focus and scroll position.
+  window.addEventListener('keel:activity',()=>{
+    if(!dlg.open||page!=='Business')return;
+    const routes=g.runtime?.routes||[];
+    const card=report.querySelector('.archStats button:last-child');
+    if(card){
+      card.querySelector('strong').textContent=routes.length||'—';
+      card.lastElementChild.textContent=routes.length?'Routes in the sample':'No traffic supplied';
+    }
+    const item=data.journeys?.[activeJourney];
+    const metrics=report.querySelector('.journeyFacts');
+    if(!item||!metrics)return;
+    const rt=routes.find(r=>r.id===item.id);
+    metrics.lastElementChild.querySelector('strong').textContent=rt?rt.failed+' / '+rt.count:'No sample';
+    const box=report.querySelector('.traceEvidence');
+    if(box?.contains(document.activeElement))return;
+    if(!rt){box?.remove();return}
+    if(box)box.replaceWith(traceEvidence(item,rt));
+    else report.querySelector('.journeyTargets')?.after(traceEvidence(item,rt));
+  });
   function dashboard(){
     const portfolio=page==='Portfolio';
     report.replaceChildren();
@@ -616,7 +661,7 @@
     }else{
       const journeys=section('Watch list','Choose an action to see its route, tests and possible database changes.');
       if(!watched.length)journeys.append(make('pre','Add a watch list to keel.json and rebuild the map.\n'+JSON.stringify({watch:[{name:'Example journey',endpoint:endpoints[0]?.name||'POST /orders'}]},null,2)));
-      if(watched.length)journeyList(journeys,watched,observed);
+      if(watched.length)journeyList(journeys,watched);
       const next=section('Test gaps to review','Routes without linked tests, with configured journeys first. Static analysis can miss tests.');
       const focus=new Set(matched.map(w=>w.id));
       if(!gaps.length)next.append(make('p',endpoints.some(reach)?'No gaps identified among routes with test evidence.':'No endpoints with test evidence.'));
