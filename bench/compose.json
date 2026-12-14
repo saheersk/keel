@@ -1,0 +1,328 @@
+[
+  {
+    "repo": "chatwoot/chatwoot",
+    "commit": "5d0f055461e08c93288042c9d2dd9a655913d181",
+    "path": "docker-compose.yaml",
+    "expected": {
+      "rails": [
+        "mailhog",
+        "postgres",
+        "redis",
+        "sidekiq",
+        "vite"
+      ],
+      "sidekiq": [
+        "mailhog",
+        "postgres",
+        "redis"
+      ]
+    }
+  },
+  {
+    "repo": "plausible/community-edition",
+    "commit": "5ce37d85f75fba08f2aeef016310f9f7abab5804",
+    "path": "compose.yml",
+    "expected": {
+      "plausible": [
+        "plausible_db",
+        "plausible_events_db"
+      ]
+    }
+  },
+  {
+    "repo": "langgenius/dify",
+    "commit": "8dc17c08fc27bdad7ba6389a1d6cb2759954d67c",
+    "path": "docker/tidb/docker-compose.yaml",
+    "expected": {
+      "tikv": [
+        "pd0"
+      ],
+      "tidb": [
+        "tikv"
+      ],
+      "tiflash": [
+        "tidb",
+        "tikv"
+      ]
+    }
+  },
+  {
+    "repo": "mattermost/docker",
+    "commit": "7ead5a1af03ee3641302386b85faf2c8580b4296",
+    "path": "docker-compose.yml",
+    "expected": {
+      "mattermost": [
+        "postgres"
+      ]
+    }
+  },
+  {
+    "repo": "dockersamples/example-voting-app",
+    "commit": "63e9150ca17af4ed05880d4245e486481f73fcb4",
+    "path": "docker-compose.yml",
+    "expected": {
+      "vote": [
+        "redis"
+      ],
+      "result": [
+        "db"
+      ],
+      "worker": [
+        "db",
+        "redis"
+      ],
+      "seed": [
+        "vote"
+      ]
+    }
+  },
+  {
+    "repo": "apache/flink",
+    "commit": "1cfc27f48487d31b08abff23d9caedf1d2c2a6ed",
+    "path": "docs/static/downloads/docker-compose.yml",
+    "expected": {
+      "taskmanager": [
+        "jobmanager"
+      ],
+      "sql-client": [
+        "jobmanager"
+      ]
+    }
+  },
+  {
+    "repo": "immich-app/immich",
+    "commit": "a24ee80125fa0450527b52065fc80d4c57e82e19",
+    "path": "e2e/docker-compose.yml",
+    "expected": {
+      "immich-server": [
+        "database",
+        "redis"
+      ]
+    }
+  },
+  {
+    "repo": "apache/kafka",
+    "commit": "ebd507f272784e7b221dbd4bb15236dd7c54b3a1",
+    "path": "docker/test/fixtures/mode/isolated/docker-compose.yml",
+    "expected": {
+      "broker1": [
+        "controller1",
+        "controller2",
+        "controller3"
+      ],
+      "broker2": [
+        "controller1",
+        "controller2",
+        "controller3"
+      ],
+      "broker3": [
+        "controller1",
+        "controller2",
+        "controller3"
+      ]
+    }
+  },
+  {
+    "repo": "langfuse/langfuse",
+    "commit": "3e0e02b355e77fe60395a091d862ccd37b02e1f8",
+    "path": "docker-compose.yml",
+    "expected": {
+      "langfuse-worker": [
+        "clickhouse",
+        "minio",
+        "postgres",
+        "redis"
+      ],
+      "langfuse-web": [
+        "clickhouse",
+        "minio",
+        "postgres",
+        "redis"
+      ],
+      "langfuse-ai-gateway": [
+        "langfuse-web"
+      ]
+    }
+  },
+  {
+    "repo": "grafana/loki",
+    "commit": "71c59cebf7c7dd9f5f2ec85a43abce9f4d1eedaa",
+    "path": "tools/kafka/ssl/docker-compose.yml",
+    "expected": {
+      "kafka": [
+        "zookeeper"
+      ]
+    }
+  },
+  {
+    "repo": "metabase/metabase",
+    "commit": "8e29ea16f5b07b3f5a046464658658643b60e3e4",
+    "path": "cross-version/docker-compose.yml",
+    "expected": {
+      "metabase": [
+        "postgres"
+      ]
+    }
+  },
+  {
+    "repo": "n8n-io/n8n",
+    "commit": "4ef6ac805a5d14051472671684a55d92bd2e3b34",
+    "path": "docker/get-n8n-compose.yml",
+    "expected": {
+      "sandbox-api": [
+        "sandbox-certs"
+      ],
+      "sandbox-runner-1": [
+        "sandbox-api"
+      ],
+      "n8n": [
+        "sandbox-api"
+      ],
+      "runners": [
+        "n8n"
+      ]
+    }
+  },
+  {
+    "repo": "nocodb/nocodb",
+    "commit": "d9001b9e4fdb5949753ff1cd4f3b2aff0f8911b6",
+    "path": "docker-compose/1_Auto_Upstall/docker-compose.yml",
+    "expected": {
+      "nocodb": [
+        "db",
+        "redis"
+      ],
+      "worker": [
+        "nocodb"
+      ]
+    }
+  },
+  {
+    "repo": "open-webui/open-webui",
+    "commit": "f8e9e6cef585b4bb83029d717ac4bef47ddb2a28",
+    "path": "docker-compose.yaml",
+    "expected": {
+      "open-webui": [
+        "ollama"
+      ]
+    }
+  },
+  {
+    "repo": "open-telemetry/opentelemetry-demo",
+    "commit": "bc82e79f8e7224c4604e9f6bf1df2d81cd471d73",
+    "path": "compose.full.yaml",
+    "expected": {
+      "accounting": [
+        "kafka",
+        "otel-collector"
+      ],
+      "fraud-detection": [
+        "kafka",
+        "otel-collector"
+      ],
+      "checkout": [
+        "kafka"
+      ]
+    }
+  },
+  {
+    "repo": "paperless-ngx/paperless-ngx",
+    "commit": "8afd3d5a56d6e254d46444c28c9fb8ed3e0def40",
+    "path": "docker/compose/docker-compose.sqlite.yml",
+    "expected": {
+      "webserver": [
+        "broker"
+      ]
+    }
+  },
+  {
+    "repo": "penpot/penpot",
+    "commit": "eb3fbcb6501dd36446719d4f7bf001f0806f8523",
+    "path": "docker/images/docker-compose.yaml",
+    "expected": {
+      "penpot-frontend": [
+        "penpot-admin-console",
+        "penpot-backend",
+        "penpot-exporter",
+        "penpot-mcp"
+      ],
+      "penpot-backend": [
+        "penpot-postgres",
+        "penpot-valkey"
+      ],
+      "penpot-admin-console": [
+        "penpot-postgres"
+      ],
+      "penpot-exporter": [
+        "penpot-valkey"
+      ]
+    }
+  },
+  {
+    "repo": "supabase/supabase",
+    "commit": "b7097ee85974df355ee66a638ef776ee61a53940",
+    "path": "docker/docker-compose.yml",
+    "expected": {
+      "auth": [
+        "db"
+      ],
+      "rest": [
+        "db"
+      ],
+      "realtime": [
+        "db"
+      ],
+      "storage": [
+        "db",
+        "imgproxy"
+      ],
+      "meta": [
+        "db"
+      ],
+      "supavisor": [
+        "db"
+      ]
+    }
+  },
+  {
+    "repo": "apache/superset",
+    "commit": "0de7df73d2c6bb99c4a8095b629bf3b4a20b1f45",
+    "path": "docker-compose.yml",
+    "expected": {
+      "superset": [
+        "superset-init"
+      ],
+      "superset-websocket": [
+        "redis"
+      ],
+      "superset-init": [
+        "db",
+        "redis"
+      ],
+      "superset-worker": [
+        "superset-init"
+      ],
+      "superset-worker-beat": [
+        "superset-worker"
+      ],
+      "superset-tests-worker": [
+        "superset-init"
+      ]
+    }
+  },
+  {
+    "repo": "twentyhq/twenty",
+    "commit": "5d780b05e18531f0319a5063277945281a84a22f",
+    "path": "packages/twenty-docker/docker-compose.yml",
+    "expected": {
+      "server": [
+        "db",
+        "redis"
+      ],
+      "worker": [
+        "db",
+        "server"
+      ]
+    }
+  }
+]

@@ -18,7 +18,7 @@ const assert=require("node:assert/strict");
     const icons=await page.locator(".topology svg:not(.relBoard svg)").evaluateAll(els=>els.filter(e=>e.parentElement.closest(".topoDiagram")?e.parentElement!==e.closest(".topoDiagram"):true).map(e=>e.getBoundingClientRect().width));
     assert(icons.length&&Math.max(...icons)<=24,"icons are drawn small: "+Math.max(...icons));
     assert.equal(await page.locator(".topology>header").evaluate(el=>getComputedStyle(el).display),"grid");
-    assert.equal(await page.locator(".archModes button").count(),3);
+    assert.equal(await page.locator(".archModes button").count(),4);
     assert.equal(await page.locator(".topoDiagram").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length),3);
     await page.getByText("View all relationships",{exact:true}).click();
     // four foreign keys (one of them one-to-one) and one query join

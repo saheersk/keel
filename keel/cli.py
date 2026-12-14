@@ -27,10 +27,14 @@ def cmd_analyze(args) -> None:
     if contract and not args.base:
         raise RuntimeError(f"--fail-on {contract} compares two commits: add --base REF")
     g = pipeline.build(args.repo, args.base, args.head, args.coverage, local_paths=not args.portable, repos=args.repos)
-    if args.architecture or args.lock_snapshot or args.schema_catalog or contract:
+    from .deployments import environments
+    profiles = environments(args.helm_chart, args.overlay, args.deployed, args.namespace)
+    if profiles or args.architecture or args.lock_snapshot or args.schema_catalog or contract:
         from . import architecture, config
         roots, _ = pipeline.repository_roots(args.repo.resolve(), args.repos, config.load(args.repo))
         architecture.attach(g, roots, args.head, args.lock_snapshot, args.schema_catalog, base=args.base)
+        if profiles:
+            g["architecture"]["environments"] = profiles
     from . import planning
     planning.attach(g, args.infra, args.calibration)
     if args.telemetry:
@@ -164,6 +168,10 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--base", help="git ref to compare against: shows what changed and what it affects")
     a.add_argument("--head", help="git ref to map instead of the working tree (with --base: a commit range)")
     a.add_argument("--architecture", action="store_true", help="include contracts, infrastructure, messaging and schema relationships (with --base: also what the change breaks in them)")
+    a.add_argument("--helm-chart", type=Path, help="render a trusted local Helm chart offline")
+    a.add_argument("--namespace", default="default", help="namespace used for Helm rendering")
+    a.add_argument("--overlay", action="append", help="NAME=values.yaml, repeat to layer files")
+    a.add_argument("--deployed", action="append", help="NAME=export.yaml, compare the matching rendered environment")
     a.add_argument("--lock-snapshot", type=Path, help="offline PostgreSQL blocking relationships in JSON (implies --architecture)")
     a.add_argument("--schema-catalog", type=Path, help="read-only information_schema export in JSON, compared with source tables (implies --architecture)")
     a.add_argument("--infra", type=Path, help="Compose or Kubernetes YAML with CPU limits")
