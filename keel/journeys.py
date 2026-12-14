@@ -1,6 +1,6 @@
 """Project business-facing evidence from the call graph without scoring risk or guessing revenue."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 
 
 def summarize(g):
@@ -18,15 +18,24 @@ def summarize(g):
             writes[src].add(dst)
 
     def changes(start):
-        pending, seen, found = [start], set(), set()
+        # Keep one shortest path per table, with deterministic ties even in cyclic call graphs.
+        pending, parent, paths = deque([start]), {start: None}, {}
         while pending:
-            current = pending.pop()
-            if current in seen:
-                continue
-            seen.add(current)
-            found.update(writes[current])
-            pending.extend(downstream[current] - seen)
-        return sorted(found)
+            current = pending.popleft()
+            for table in sorted(writes[current]):
+                if table in paths:
+                    continue
+                path = [table]
+                cursor = current
+                while cursor is not None:
+                    path.append(cursor)
+                    cursor = parent[cursor]
+                paths[table] = list(reversed(path))
+            for child in sorted(downstream[current]):
+                if child not in parent:
+                    parent[child] = current
+                    pending.append(child)
+        return paths
 
     routes = []
     for item in g.get("config", {}).get("watch", []):
@@ -37,6 +46,7 @@ def summarize(g):
         row = {"name": item.get("name") or target, "endpoint": target, "matches": len(hits)}
         if len(hits) == 1:
             node = hits[0]
-            row.update(id=node["id"], tables=changes(node["id"]))
+            paths = changes(node["id"])
+            row.update(id=node["id"], tables=sorted(paths), paths=paths)
         routes.append(row)
     return routes

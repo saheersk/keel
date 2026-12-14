@@ -1,5 +1,18 @@
 # Keel releases
 
+## v2.10.0
+
+Keel v2.10.0 brings customer journeys, schema relationships and cross-repository review into a single workspace.
+
+- Follow a customer action from its API to linked tests and possible table writes. Expand the evidence to see the shortest mapped path.
+- Trace foreign keys to individual columns and filter portfolio findings by repository.
+- Exclude removed database links and dropped tables from current storage relationships. Resolve cross-repository tables in the target repository.
+- Try the [checkout journey](https://keel.saheersk.in/demo/?architecture#Business), [shop schema](https://keel.saheersk.in/demo/?architecture#Schema) and [two-repository portfolio](https://keel.saheersk.in/topology/?architecture#Portfolio).
+
+Paths are inferred from source. A possible write does not prove a transaction ran.
+
+[Download the Python wheel](https://github.com/saheersk/keel/releases/download/v2.10.0/keel_code_map-2.10.0-py3-none-any.whl)
+
 ## v2.9.0
 
 **What a change breaks in contracts, schema and messaging.** With `--base`, Keel maps the architecture of both commits and checks every change.

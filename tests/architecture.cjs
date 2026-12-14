@@ -47,13 +47,33 @@ const assert=require("node:assert/strict");
     // everything is Community, and Portfolio lists the findings
     await page.locator(".archModes [data-mode=Portfolio]").click();
     assert.doesNotMatch(await page.innerText(".topology"),/Enterprise|Preview/);
-    assert.equal(await page.locator(".archReview").first().locator("button").count(),6);
+    const rows=page.locator(".archReview").first().locator(":scope > button");
+    assert.equal(await rows.count(),6);
+    await page.locator(".reportFilters button").filter({hasText:"Schema"}).click();
+    assert.equal(await rows.count(),4);
+    await page.locator(".reportFilters button").filter({hasText:"Messaging"}).click();
+    assert.equal(await rows.count(),2);
+    await rows.first().click();
+    await page.locator(".archTitle [aria-label=Back]").click();
+    assert.equal(await page.locator('[data-mode="Portfolio"]').getAttribute('aria-pressed'),'true');
     await page.locator(".archModes [data-mode=Architecture]").click();
     for(const width of [1024,390]){
       await page.setViewportSize({width,height:800});
       assert(await page.locator(".topology").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
       assert(await page.locator(".topology>header").evaluate(el=>[...el.children].every(c=>c.getBoundingClientRect().right<=innerWidth+1)),"header fits at "+width);
     }
+    // Exercise the same watch-list interactions without bundling customer project data.
+    await page.evaluate(()=>{
+      const route=KEEL.nodes.find(n=>n.kind==='endpoint');
+      KEEL.architecture.journeys=[{name:'Order lookup',matches:1,id:route.id,tables:[]},
+        {name:'Match needed',endpoint:'/orders',matches:2}];
+    });
+    await page.locator('[data-mode=Business]').click();
+    assert.match(await page.innerText('.journeyLayout article'),/Order lookup/);
+    await page.locator('.journeyChoices button').last().click();
+    assert.match(await page.innerText('.journeyLayout article'),/More than one endpoint/);
+    await page.locator('.archTools button').first().click();
+    assert(await page.locator('.archReport').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     assert.deepEqual(errors,[]);
     if(process.argv[3]){
       // a comparison: the PR map lists breaking and risky changes, the focus card marks changed columns

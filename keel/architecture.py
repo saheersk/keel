@@ -161,15 +161,15 @@ class Map:
         self.uses.append((self.repo, self.file, self.source(line), kind, name, line))
 
     def storage(self, edges, default):
-        tables = {(x["repo"], x["name"]): x["id"] for x in self.items.values() if x["kind"] == "Table" and x["declared"]}
+        tables = {(x["repo"], x["name"]): x["id"] for x in self.items.values() if x["kind"] == "Table" and x["declared"] and not x.get("dropped")}
         for edge in edges:
-            if edge["kind"] not in {"reads", "writes"}:
+            if edge["kind"] not in {"reads", "writes"} or edge.get("change") == "removed":
                 continue
             a, b = [self.by_id.get(edge[key]) for key in ("source", "target")]
             if not a or not b or b["kind"] != "table":
                 continue
             self.repo = a.get("repo") or default
-            target = tables.get((self.repo, b["name"]))
+            target = tables.get((b.get("repo") or self.repo, b["name"]))
             if target:
                 self.file = a.get("file", "")
                 self.link(self.unit(a), target, edge["kind"].capitalize(), "", edge.get("line"), "Code map")

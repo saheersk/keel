@@ -1,0 +1,8 @@
+{
+  "watch": [
+    {"name": "Complete checkout", "endpoint": "POST /api/orders/checkout"},
+    {"name": "Add to cart", "endpoint": "POST /api/cart/items"},
+    {"name": "Refund a payment", "endpoint": "POST /api/payments/{payment_id}/refund"},
+    {"name": "Create an account", "endpoint": "POST /api/auth/signup"}
+  ]
+}
