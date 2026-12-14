@@ -8,7 +8,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import brief, cache, config, coverage, diff, findings, git, graph, identity, merges, progress, reach, system, team
+from . import brief, cache, config, coverage, diff, findings, git, graph, identity, impact, merges, progress, reach, system, team
 from .analyzers import analyze_tree, combine
 
 # keel watch keeps parsed files in memory and re-analyzes on every save: writing each working-tree
@@ -118,6 +118,7 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
         change["fixedFindings"] = [{k: f.get(k) for k in ("title", "severity", "category", "file")} for f in old if f["id"] in fixed][:200]
         change["totals"] = {"before": _totals(before["nodes"].values(), old),
                             "after": _totals([n for n in nodes.values() if n.get("change") != "removed"], found)}
+        change["impact"] = impact.compute(cur, before, change, found, old)
     g = {
         "meta": {
             "name": repo.name,

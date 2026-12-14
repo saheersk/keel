@@ -885,7 +885,7 @@
   function mergeList(){
     const live=!!state.refs, list=state.liveMerges??G.merges??[];
     const into=state.mergesRef||list[0]?.into||(G.meta.branch!=="HEAD"?G.meta.branch:"")||"this branch";
-    const built=new Set((G.reviews||[]).map(p=>p.key));
+    const built=new Set((G.reviews||[]).map(p=>p.key)), pairOf=new Map((G.reviews||[]).map(p=>[p.key,p]));
     const pick=live?`<label class="mergeRef">Merges into<select id="mergesRef">${[...new Set([into,...state.refs.branches])].map(b=>`<option ${b===into?"selected":""}>${esc(b)}</option>`).join("")}</select></label>`:"";
     if(!list.length)return `<section class="merges">${pick||`<small>Recent merges</small>`}<div class="note">${state.liveMerges===null&&live?"Reading the history…":`No merges found on <b>${esc(into)}</b>. Merges show here once branches are merged into it.`}</div></section>`;
     const rows=list.map((m,i)=>{
@@ -893,6 +893,7 @@
       const action=has?"Open":live?(busy?"Mapping…":"Map it"):"How to open";
       return `<button class="mergeRow ${has?"built":""} ${state.mergeHelp===m.sha?"on":""}" data-merge="${esc(m.sha)}" data-mkey="${esc(m.key)}" data-mi="${i}" ${busy?"disabled":""}>
         <span class="mr-top">${m.pr?`<b class="mr-pr">#${m.pr}</b>`:""}<b class="mr-br">${esc(mergeName(m))}</b><em class="mr-act">${action}</em></span>
+        ${has&&pairOf.get(m.key)?.risk?`<span class="mr-risk">${riskChips(pairOf.get(m.key).risk)}</span>`:""}
         ${m.title&&m.title!==mergeName(m)?`<span class="mr-title">${esc(m.title)}</span>`:""}
         <span class="mr-meta">${esc(m.author)} · ${esc(ago(m.date))} · ${plural(m.files,"file")} <i class="plus">+${m.added}</i> <i class="minus">−${m.removed}</i></span></button>`
         +(state.mergeHelp===m.sha?`<div class="mergeHelp">Run this in the repository, then reopen this map: Keel maps the branch just before and just after each merge.
@@ -945,6 +946,71 @@
     return `<section class="story">${head}<div class="st-lines">${lines}</div>
       ${changed.length?`<button class="btn primary st-3d" data-pronly>${state.prOnly?"Show the full map again":"See it in 3D: only this change"}</button>`:""}</section>`;
   }
+  // The impact report: one card per area (security, speed, reliability, API, data, tests, code quality)
+  const RISK={high:"High risk",medium:"Medium risk",low:"Low risk"};
+  function riskChips(r){
+    if(!r)return "";
+    const c=r.counts||{};
+    return `<span class="riskChip r-${r.level}">${RISK[r.level]}</span>`
+      +(c.security?`<span class="miniChip bad" title="security">⛨ ${c.security}</span>`:"")
+      +(c.performance?`<span class="miniChip warn" title="slower requests or performance issues">⚡ ${c.performance}</span>`:"")
+      +(c.reliability?`<span class="miniChip warn" title="reliability">⚠ ${c.reliability}</span>`:"")
+      +(c.untested?`<span class="miniChip" title="changed parts without a test">untested ${c.untested}</span>`:"");
+  }
+  function impactReport(d){
+    const im=d.impact;
+    if(!im)return "";
+    const node=id=>byId.get(id), name=id=>{const n=node(id);return n?shortName(n):id.split(/[:#.]/).pop()};
+    const link=id=>node(id)?`<button class="linkish" data-id="${esc(id)}">${esc(name(id))}</button>`:`<code>${esc(name(id))}</code>`;
+    const links=(ids,max=8)=>ids.slice(0,max).map(link).join(", ")+(ids.length>max?` and ${ids.length-max} more`:"");
+    const issue=f=>`<button class="reviewFinding" data-fid="${esc(f.id)}"><small>${esc(f.severity)}${f.node&&node(f.node)?` · ${esc(name(f.node))}`:""}</small>${esc(f.title).replace(/`([^`]+)`/g,"<code>$1</code>")}</button>`;
+    const fixedLine=arr=>arr?.length?`<p class="im-good">${plural(arr.length,"issue")} fixed: ${arr.slice(0,3).map(f=>esc(f.title)).join("; ")}${arr.length>3?"…":""}</p>`:"";
+    const card=(key,icon,title,tone,headline,body)=>`<details class="imCard ${tone}" data-im="${key}" ${state.openImpact?.[key]?"open":""}>
+      <summary><span class="im-dot"></span><span class="im-ic">${icon}</span><b>${title}</b><span class="im-sum">${headline}</span></summary><div class="im-body">${body||'<p class="muted">Nothing to report.</p>'}</div></details>`;
+    const s=im.security, p=im.performance, r=im.reliability, a=im.api, da=im.data, t=im.tests, q=im.quality;
+    const secHigh=s.new.filter(f=>f.severity==="high").length;
+    const cards=[
+      card("security","⛨","Security",s.authRemoved.length||secHigh?"bad":s.new.length?"warn":"ok",
+        s.authRemoved.length?`Sign-in check removed from ${plural(s.authRemoved.length,"endpoint")}`:s.new.length?`${plural(s.new.length,"new security issue")}`:"No new security issues",
+        (s.authRemoved.length?`<p class="im-bad">Anyone may now reach these without the check that was there before:</p><ul>${s.authRemoved.map(x=>`<li>${link(x.id)} lost <code>${x.removed.map(esc).join("</code>, <code>")}</code></li>`).join("")}</ul>`:"")
+        +(s.new.length?`<p>Came in with this change:</p>${s.new.map(issue).join("")}`:"")
+        +(s.newEndpoints.length?`<p>New endpoints: check each one needs sign-in and checks its input: ${links(s.newEndpoints)}</p>`:"")
+        +(s.newServices.length?`<p>Now sends data to: <b>${s.newServices.map(esc).join(", ")}</b>. Check what is sent and that keys are not in the code.</p>`:"")
+        +(s.existing.length?`<p>Already there, in code this change touches:</p>${s.existing.map(issue).join("")}`:"")+fixedLine(s.fixed)),
+      card("performance","⚡","Performance",p.slower.length||p.new.length?"warn":"ok",
+        p.slower.length?`${plural(p.slower.length,"request")} do${p.slower.length===1?"es":""} more work`:p.new.length?plural(p.new.length,"new performance issue"):p.reached?`No request got heavier (${plural(p.reached,"request")} checked)`:"No request runs this code",
+        (p.slower.length?`<p>Database calls and outside services each request reaches, before → after:</p><ul>${p.slower.map(x=>`<li>${link(x.id)}${x.new?' <span class="chg added">new</span>':""}: ${x.db[0]!==x.db[1]?`database ${x.new?"":x.db[0]+" → "}<b>${x.db[1]}</b>`:""}${x.kv[0]!==x.kv[1]?` · cache ${x.new?"":x.kv[0]+" → "}<b>${x.kv[1]}</b>`:""}${x.ext.length?` · now waits on <b>${x.ext.map(esc).join(", ")}</b>`:""}</li>`).join("")}</ul>`:"")
+        +(p.new.length?`<p>Came in with this change:</p>${p.new.map(issue).join("")}`:"")
+        +(p.existing.length?`<p>Already there, in code this change touches:</p>${p.existing.map(issue).join("")}`:"")+fixedLine(p.fixed)
+        +(p.reached?`<p class="muted">Counted from the code, not measured: open a request and use <b>Load</b> to see what it can handle.</p>`:"")),
+      card("reliability","⚠","Reliability",r.missing.length?"bad":r.new.length?"warn":"ok",
+        r.missing.length?`Calls ${plural(r.missing.length,"API address")} the server does not have`:r.new.length?plural(r.new.length,"new reliability issue"):"No new failure points found",
+        (r.missing.length?`<p class="im-bad">The app calls these, but no server route answers them: they will fail.</p><p>${links(r.missing)}</p>`:"")
+        +(r.new.length?r.new.map(issue).join(""):"")+fixedLine(r.fixed)),
+      card("api","⇄","API and screens",a.removed.length?"warn":"neutral",
+        a.added.length||a.modified.length||a.removed.length||a.screens.length?[a.added.length&&`${a.added.length} new`,a.modified.length&&`${a.modified.length} changed`,a.removed.length&&`${a.removed.length} removed`].filter(Boolean).join(", ")+(a.added.length||a.modified.length||a.removed.length?" endpoints":"")+(a.screens.length?`${a.added.length||a.modified.length||a.removed.length?" · ":""}${plural(a.screens.length,"screen")} affected`:""):"No endpoint or screen affected",
+        (a.added.length?`<p>New: ${links(a.added)}</p>`:"")+(a.modified.length?`<p>Changed: ${links(a.modified)}</p>`:"")
+        +(a.removed.length?`<p class="im-bad">Removed: ${links(a.removed)}. Apps or other services that still call them will get errors.</p>`:"")
+        +(a.screens.length?`<p>Screens that run this code: ${links(a.screens)}</p>`:"")),
+      card("data","▤","Data",da.tables.removed.length||da.tables.modified.length?"warn":"neutral",
+        da.tables.added.length||da.tables.modified.length||da.tables.removed.length?`Table shape changed: ${[...da.tables.added,...da.tables.modified,...da.tables.removed].slice(0,3).map(esc).join(", ")}`:da.writes.length?`Writes to ${da.writes.slice(0,3).map(esc).join(", ")}${da.writes.length>3?"…":""}`:da.reads.length?`Reads ${da.reads.slice(0,3).map(esc).join(", ")}`:"No database table touched",
+        (da.tables.added.length?`<p>New tables: <b>${da.tables.added.map(esc).join(", ")}</b></p>`:"")
+        +(da.tables.modified.length?`<p class="im-bad">Changed tables: <b>${da.tables.modified.map(esc).join(", ")}</b>. Check the migration runs before the new code.</p>`:"")
+        +(da.tables.removed.length?`<p class="im-bad">Removed tables: <b>${da.tables.removed.map(esc).join(", ")}</b>. Data in them is lost unless it was moved.</p>`:"")
+        +(da.writes.length?`<p>The changed code writes to: <b>${da.writes.map(esc).join(", ")}</b></p>`:"")
+        +(da.reads.length?`<p>${da.writes.length?"…and reads":"The changed code reads"}: <b>${da.reads.map(esc).join(", ")}</b></p>`:"")),
+      card("tests","✓","Tests",!t.code?"neutral":t.untestedCount/t.code>0.5?"warn":t.untestedCount?"neutral":"ok",
+        !t.code?"No code to test":t.untestedCount?`${t.untestedCount} of ${plural(t.code,"changed part")} have no test`:`Every changed part has a test`,
+        (t.rerun?`<p><b>${plural(t.rerun,"test")}</b> go through this change: rerun them.</p>`:"")
+        +(t.untested.length?`<p>No test runs these yet:</p><p>${links(t.untested,12)}</p>`:"")),
+      card("quality","✎","Code quality",q.new.length?"neutral":"ok",
+        q.new.length?plural(q.new.length,"new readability issue"):"No new readability issues",
+        (q.new.length?q.new.map(issue).join(""):"")+fixedLine(q.fixed)),
+    ].join("");
+    const rk=im.risk;
+    return `<section class="impact"><div class="im-risk r-${rk.level}"><b>${RISK[rk.level]}</b><span>${rk.why.length?esc(rk.why.join(" · ")):"Nothing worrying found in security, speed, reliability, data or tests."}</span></div>
+      <div class="grp">Impact</div>${cards}<p class="note im-note">Static checks of the code, not a test run: they point at what to review.</p></section>`;
+  }
   function changeByFloor(changed){
     const floors={};for(const n of changed)(floors[n.layer]??=[]).push(n);
     return Object.keys(floors).sort((a,b)=>a-b).map(l=>`<div class="grp" style="color:${floorColor(+l)}">${+l+1} · ${esc(LAYERS[l]?.name||"")} <span class="tag">${floors[l].length}</span></div>`
@@ -981,7 +1047,7 @@
       `<button class="reviewFinding" data-fid="${esc(f.id)}"><small>${esc(f.category)} · ${esc(f.severity)}${introduced.has(f.id)?" · new":""}</small>${esc(f.title)}</button>`).join(""):filters[key].map(n=>row(n)).join("");
     const securityReported=findings.some(f=>f.category==="security");
     const hints={changed:"code edited in this change",affected:"code that uses the edited code",tests:"tests that go through it",issues:"issues in the code it touches",new:"issues that came in with it",security:"security issues in the code it touches"};
-    return picker+story(d,changed,affected,tests,related,introduced)
+    return picker+story(d,changed,affected,tests,related,introduced)+impactReport(d)
       +(key==="changed"&&!state.reviewFilter?`<div class="grp">What changed, floor by floor</div>${changeByFloor(changed)||'<div class="note">No mapped code changed.</div>'}`:"")
       +`<section class="reviewSummary"><small>Lists</small>
       <div class="reviewFilters">${Object.entries(labels).map(([k,label])=>`<button data-review-filter="${k}" aria-pressed="${k===key&&!!state.reviewFilter}" title="${hints[k]}">${label}<small>${hints[k]}</small><b>${k==="security"&&!securityReported?"—":filters[k].length}</b></button>`).join("")}</div>
@@ -1224,6 +1290,7 @@
     if(e.target.closest("[data-build]"))return buildComparison();
     const mr=e.target.closest("[data-merge]");if(mr)return openMerge(mr);
     if(e.target.closest(".compareTwo>summary"))state.openTwo=!e.target.closest(".compareTwo").open;
+    { const im=e.target.closest(".imCard>summary"); if(im){const k=im.parentElement.dataset.im;(state.openImpact||={})[k]=!im.parentElement.open} }
     if(e.target.closest("[data-swap]")){[state.liveBase,state.liveHead]=[$("#liveHead").value,$("#liveBase").value];renderList();return}
     if(e.target.closest("[data-review]")){
       const pair=G.reviews.find(p=>!p.merge&&p.base===$("#reviewBase").value&&p.head===$("#reviewHead").value);

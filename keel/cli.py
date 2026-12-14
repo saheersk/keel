@@ -123,6 +123,9 @@ def cmd_merges(args) -> None:
         m = p["merge"]
         what = (f"#{m['pr']} " if m.get("pr") else "") + (m.get("branch") or m.get("title") or p["after"])
         print(f"  {what}  →  {m.get('into') or args.branch}   ({m['files']} files, {p['before']} → {p['after']})")
+        if p.get("risk"):
+            r = p["risk"]
+            print(f"      {r['level']} risk" + (": " + "; ".join(r["why"]) if r["why"] else ""))
     print(f"\n→ open {(out / 'index.html').resolve()}  (PR map: pick a merge to see what it changed)")
     if args.serve:
         site.serve(out, args.port, repo=args.repo)

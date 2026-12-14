@@ -60,9 +60,12 @@ def add_pair(repo: Path, out: Path, base: str, head: str, merge: dict | None = N
     if merge:  # name the sides by commit: the merge itself says which branch came in
         pair.update(base=a[:10], head=b[:10], merge=_merge_label(merge))
     listed = out / "reviews.json"
-    pairs = [p for p in (json.loads(listed.read_text()) if listed.exists() else []) if p.get("key") != key]
+    listed_before = json.loads(listed.read_text()) if listed.exists() else []
+    pairs = [p for p in listed_before if p.get("key") != key]
+    pair["risk"] = next((p["risk"] for p in listed_before if p.get("key") == key and p.get("risk")), None)
     if not (out / "reviews" / key / "graph.js").exists():
         result = pipeline.build(repo, base=a, head=b, local_paths=False)
+        pair["risk"] = (result["diff"].get("impact") or {}).get("risk")  # the list shows it before the page is opened
         result["diff"].update(pair)
         m = pair.get("merge")
         result["meta"]["branch"] = (f"{m['into'] or 'merge'} ← " + (f"#{m['pr']} " if m.get("pr") else "") + (m.get("branch") or m.get("title") or b[:10])) if m else head
@@ -78,8 +81,12 @@ def build_merges(repo: Path, out: Path, ref: str = "HEAD", last: int = 5) -> lis
     if not found:
         raise ValueError(f"No merges found on {ref}.")
     root = pipeline.build(repo, head=None if ref == "HEAD" else ref, local_paths=False)
+    out.mkdir(parents=True, exist_ok=True)
+    built = [add_pair(repo, out, m["base"], m["sha"], merge=m) for m in found]
+    # written last, with every comparison listed in it: a map opened as a file cannot read reviews.json
+    root["reviews"] = json.loads((out / "reviews.json").read_text())
     site.write(root, out)
-    return [add_pair(repo, out, m["base"], m["sha"], merge=m) for m in found]
+    return built
 
 
 def add_merge(repo: Path, out: Path, sha: str, into: str = "") -> dict:
