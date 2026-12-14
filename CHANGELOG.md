@@ -1,5 +1,24 @@
 # Keel releases
 
+## v2.4.0
+
+A new workspace: one look across every screen, and the parts that were hard to find are now one click away.
+
+- **Design.** One set of colours, spacing and type for every screen, in dark and light, with smaller, calmer text. The light theme passes 4.5:1 contrast.
+- **Flows-style Map.** Boxes are cards with a type icon, the floor's colour and more detail as you zoom in. The Map can be used from the keyboard and by screen readers.
+- **3D.** It opens framed on what you picked in the Map or Flows, shows only floors with content, and keeps the overview calm until you pick something. **Fly along** moves the camera down a request one step at a time. View settings sit behind one button.
+- **Detail panel.** Three tabs (Overview, Load, Tests). Overview reads in order: what it is, risk, the fix, how a request flows, connections, the code. The main action stays pinned at the bottom.
+- **PR map without the terminal.** With `keel analyze . --serve`, `keel branches --serve` or `keel watch`, pick two branches in the app; Keel maps both, shows its progress and opens a before/after view (totals, what was added or removed, issues fixed or introduced). The server answers pages on this machine only.
+- **First run.** A three-step guide: pick a request, walk it, open its issues.
+- **System.** Lanes for clients, edge, services, data and outside; a legend; fit-to-screen for large systems.
+- **Issues.** Group by feature or by rule; a severity bar that filters when clicked.
+- **Phone.** Bottom navigation, sheets instead of side panels, larger touch targets.
+- **Also.** Smooth view changes, share links to a view, tab or walkthrough step, a `?` shortcuts card, and a progress line in the terminal while large repositories are mapped.
+
+```bash
+pipx install --force https://github.com/saheersk/keel/releases/download/v2.4.0/keel_code_map-2.4.0-py3-none-any.whl
+```
+
 ## v2.3.0
 
 The System view now matches the real setup.
