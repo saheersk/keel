@@ -24,7 +24,7 @@ Install the release wheel with [pipx](https://pipx.pypa.io), which gives keel it
 `keel` command on your PATH. The unrelated PyPI package named `keel` is a different tool.
 
 ```bash
-pipx install https://github.com/saheersk/keel/releases/download/v2.8.0/keel_code_map-2.8.0-py3-none-any.whl
+pipx install https://github.com/saheersk/keel/releases/download/v2.9.0/keel_code_map-2.9.0-py3-none-any.whl
 keel --version
 ```
 
@@ -36,7 +36,7 @@ Or inside a virtual environment of your own (plain `pip install` outside one is 
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.8.0/keel_code_map-2.8.0-py3-none-any.whl
+python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.9.0/keel_code_map-2.9.0-py3-none-any.whl
 ```
 
 The wheel includes the viewer and TypeScript library. Pip installs a third-party
@@ -205,7 +205,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: saheersk/keel@v2.8.0
+      - uses: saheersk/keel@v2.9.0
 ```
 
 ## Activity, history and infrastructure costs

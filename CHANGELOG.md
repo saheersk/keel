@@ -1,5 +1,28 @@
 # Keel releases
 
+## v2.9.0
+
+**What a change breaks in contracts, schema and messaging.** With `--base`, Keel maps the architecture of both commits and checks every change.
+
+- **API contracts:**
+  - removed OpenAPI operations, GraphQL fields and types, gRPC methods and messages, and tRPC procedures
+  - inputs that are new and required, or that became required
+  - removed response fields and changed types
+  - protobuf fields removed without reserving them, or renumbered
+- **Schema:**
+  - columns or tables dropped or renamed while code still uses them, with the file and line of that code
+  - `NOT NULL` columns with no default on an existing table
+  - indexes built without `CONCURRENTLY`, `SET NOT NULL` and column type changes, marked risky
+- **Messaging:** a topic or queue left with consumers but no publisher, or the reverse. Keel names the new channel when one appeared.
+- **Users and tests:** each change lists who uses it and the tests that reach that code. Clients outside the mapped repositories are stated as not visible.
+- **Where it shows:** a Contracts and schema card in the PR map, the PR risk line, Portfolio, marked fields on each table or contract, REPORT.md and the Action comment.
+- **CI gate:** `--fail-on breaking`, or `--fail-on risky` to include risky migrations. The GitHub Action takes `fail-on:`.
+- **More contract detail:** OpenAPI parameters and request and response fields, GraphQL arguments and types, and protobuf messages. Names and types only; examples and defaults are never kept.
+- **Accuracy benchmark:** `bench/architecture.py` scores precision and recall per link type against a checked answer key, in CI. It found and fixed two gaps:
+  - Python channel names held in class constants
+  - Terraform references between files of one module
+- **CI** now runs the architecture browser test on a sample and on a comparison.
+
 ## v2.8.0
 
 **Schema and event lineage, with team corrections.** Everything in Architecture is now Community; the Enterprise preview label is gone.
