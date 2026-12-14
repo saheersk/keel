@@ -7,6 +7,9 @@ inputs:
   comment:
     description: Set false for summary only
     default: 'true'
+  fail-on:
+    description: Fail the check on breaking contract, schema or messaging changes (breaking), or on those and risky migrations (risky). Empty to report only.
+    default: ''
 runs:
   using: composite
   steps:
@@ -21,13 +24,15 @@ runs:
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        FAIL_ON: ${{ inputs.fail-on }}
       run: |
         set -eu
         test -n "$HEAD_SHA" && test -n "$BASE_SHA" || exit 1
+        case "$FAIL_ON" in ""|breaking|risky) ;; *) echo "::error::fail-on must be breaking, risky or empty"; exit 1 ;; esac
         npm ci
-        python -m pip install . --quiet
+        python -m pip install ".[architecture]" --quiet
         base=$(git -C "$GITHUB_WORKSPACE" merge-base "$BASE_SHA" "$HEAD_SHA")
-        python -m keel.pr "$GITHUB_WORKSPACE" "$base" "$HEAD_SHA" > "$RUNNER_TEMP/keel-comment.md"
+        python -m keel.pr "$GITHUB_WORKSPACE" "$base" "$HEAD_SHA" ${FAIL_ON:+--fail-on "$FAIL_ON"} --gate "$RUNNER_TEMP/keel-gate" > "$RUNNER_TEMP/keel-comment.md"
         cat "$RUNNER_TEMP/keel-comment.md" >> "$GITHUB_STEP_SUMMARY"
     - if: inputs.comment == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
       shell: bash
@@ -43,4 +48,14 @@ runs:
           gh api -X PATCH "$url/comments/$id" -F body=@"$RUNNER_TEMP/keel-comment.md" --silent
         else
           gh api -X POST "$url/$PR/comments" -F body=@"$RUNNER_TEMP/keel-comment.md" --silent
+        fi
+    - if: inputs.fail-on != ''
+      shell: bash
+      env:
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        n=$(cat "$RUNNER_TEMP/keel-gate")
+        if [[ "$n" != "0" ]]; then
+          echo "::error::Keel found $n $FAIL_ON change(s) to contracts, schema or messaging. See the job summary."
+          exit 1
         fi

@@ -130,6 +130,39 @@ def wiring(g: dict, by_id: dict) -> list:
     return out
 
 
+def contract_changes(g, by_id):
+    ch = (g.get("architecture") or {}).get("changes")
+    if not ch:
+        return []
+    c = ch["counts"]
+    out = [f"### Contract and schema changes: `{ch['base']}` → `{ch['head']}`", "",
+           f"**{c['breaking']}** breaking · **{c['risky']}** risky · {c['added']} added, {c['removed']} removed and {c['changed']} changed contracts, tables and channels", ""]
+    for level, title in (("breaking", "Breaking"), ("risky", "Risky")):
+        checks = [x for x in ch["checks"] if x["level"] == level]
+        if not checks:
+            continue
+        out += [f"**{title}**", ""]
+        for x in checks[:40]:
+            where = f" ({x['file']}{':' + str(x['line']) if x.get('line') else ''})" if x.get("file") else ""
+            used = ", ".join(f"`{u['name']}`" + (f" {u['file']}:{u['line']}" if u.get("file") else "") for u in x["consumers"][:5])
+            out.append(f"- **{x['title']}** · {x['detail']}{where}")
+            if used:
+                out.append(f"  - Used by {used}" + (f" · and {len(x['consumers']) - 5} more" if len(x["consumers"]) > 5 else ""))
+            if x["tests"]:
+                out.append("  - Tests to run: " + ", ".join(f"`{t}`" for t in x["tests"][:8]))
+        out.append("")
+    if ch["checks"]:
+        out += ["Consumers and tests come from the mapped repositories. Clients, services and scripts outside them are not visible here.", ""]
+    rows = [r for r in ch["resources"] if r["change"] != "changed" or any(r["fields"].values())]
+    if rows:
+        out += ["<details><summary>Every contract, table and channel that changed</summary>", ""]
+        for r in rows[:120]:
+            parts = [f"+{k}" for k in r["fields"]["added"]] + [f"−{k}" for k in r["fields"]["removed"]] + [f"~{k}" for k in r["fields"]["changed"]]
+            out.append(f"- {r['change']}: {r['kind']} `{r['name']}`" + (" · " + ", ".join(parts[:12]) if parts else ""))
+        out += ["", "</details>", ""]
+    return out
+
+
 def architecture(g, by_id):
     if "architecture" not in g:
         return []
@@ -156,7 +189,7 @@ def architecture(g, by_id):
     return out + [f"Skipped or partially parsed files · {len(data['warnings'])}. Open Architecture for evidence.", ""]
 
 
-SECTIONS = (header, architecture, change_impact, plain_words, issues, test_coverage, wiring)
+SECTIONS = (header, contract_changes, architecture, change_impact, plain_words, issues, test_coverage, wiring)
 
 
 def render(g: dict) -> str:

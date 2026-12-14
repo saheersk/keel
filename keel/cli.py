@@ -21,11 +21,16 @@ from . import __version__, baseline, branch_maps, compare, git, pipeline, report
 def cmd_analyze(args) -> None:
     if args.no_cache:
         os.environ["KEEL_NO_CACHE"] = "1"
+    levels = args.fail_on or []
+    severity = next((x for x in ("low", "medium", "high") if x in levels), None)
+    contract = "risky" if "risky" in levels else "breaking" if "breaking" in levels else None
+    if contract and not args.base:
+        raise RuntimeError(f"--fail-on {contract} compares two commits: add --base REF")
     g = pipeline.build(args.repo, args.base, args.head, args.coverage, local_paths=not args.portable, repos=args.repos)
-    if args.architecture or args.lock_snapshot or args.schema_catalog:
+    if args.architecture or args.lock_snapshot or args.schema_catalog or contract:
         from . import architecture, config
         roots, _ = pipeline.repository_roots(args.repo.resolve(), args.repos, config.load(args.repo))
-        architecture.attach(g, roots, args.head, args.lock_snapshot, args.schema_catalog)
+        architecture.attach(g, roots, args.head, args.lock_snapshot, args.schema_catalog, base=args.base)
     from . import planning
     planning.attach(g, args.infra, args.calibration)
     if args.telemetry:
@@ -44,14 +49,21 @@ def cmd_analyze(args) -> None:
     if not args.quiet:
         print(md)
     print(f"\n→ open {(out / 'index.html').resolve()}")
-    failing = sarif.gate(g, args.fail_on)
+    failing = sarif.gate(g, severity)
     if failing:
         scope = "new in this change" if g.get("diff") else "in the code"
-        print(f"\nkeel: {len(failing)} finding(s) at or above {args.fail_on} {scope}:", file=sys.stderr)
+        print(f"\nkeel: {len(failing)} finding(s) at or above {severity} {scope}:", file=sys.stderr)
         for f in failing[:20]:
             print(f"  {f['severity']:6} {f['file'] or ''}:{f.get('line') or ''}  {f['title'].replace('`', '')}", file=sys.stderr)
-        if not args.serve:
-            sys.exit(1)
+    from . import changes
+    broken = changes.gate(g, contract) if contract else []
+    if broken:
+        print(f"\nkeel: {len(broken)} {'breaking or risky' if contract == 'risky' else 'breaking'} change(s) to contracts, schema or messaging:", file=sys.stderr)
+        for c in broken[:20]:
+            where = f"{c['file']}:{c['line'] or ''}" if c.get("file") else c["name"]
+            print(f"  {c['level']:8} {where}  {c['title']} · {c['detail']}", file=sys.stderr)
+    if (failing or broken) and not args.serve:
+        sys.exit(1)
     if args.serve:
         site.serve(out, args.port, repo=args.repo)
 
@@ -151,7 +163,7 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--out", type=Path, help="output folder (default: <repo>/.keel)")
     a.add_argument("--base", help="git ref to compare against: shows what changed and what it affects")
     a.add_argument("--head", help="git ref to map instead of the working tree (with --base: a commit range)")
-    a.add_argument("--architecture", action="store_true", help="include contracts, infrastructure, messaging and schema relationships")
+    a.add_argument("--architecture", action="store_true", help="include contracts, infrastructure, messaging and schema relationships (with --base: also what the change breaks in them)")
     a.add_argument("--lock-snapshot", type=Path, help="offline PostgreSQL blocking relationships in JSON (implies --architecture)")
     a.add_argument("--schema-catalog", type=Path, help="read-only information_schema export in JSON, compared with source tables (implies --architecture)")
     a.add_argument("--infra", type=Path, help="Compose or Kubernetes YAML with CPU limits")
@@ -163,7 +175,9 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--report", type=Path, help="also write the Markdown report to this file")
     a.add_argument("--no-cache", action="store_true", help="analyze from scratch; do not read or write the cache (~/.cache/keel)")
     a.add_argument("--sarif", type=Path, help="also write findings as SARIF 2.1.0 (GitHub code scanning and other CI tools)")
-    a.add_argument("--fail-on", choices=["high", "medium", "low"], help="exit with code 1 when a finding at or above this severity exists (with --base: only new ones)")
+    a.add_argument("--fail-on", action="append", choices=["high", "medium", "low", "breaking", "risky"],
+                   help="exit with code 1 when a finding at or above this severity exists (with --base: only new ones); "
+                        "breaking or risky: when the change breaks a contract, schema or messaging flow (needs --base; repeatable)")
     a.add_argument("--portable", action="store_true", help="leave the absolute repo path out of the output (for sharing)")
     a.add_argument("--quiet", "-q", action="store_true", help="do not print the report")
     a.add_argument("--serve", action="store_true", help="serve the viewer locally and open it")

@@ -23,6 +23,15 @@ def render(g):
         f"### New findings ({len(issues)})",
     ]
     lines += [f"- {safe(f['severity'])} · `{safe(f['rule'])}` at `{safe(f.get('file'))}:{safe(f.get('line'))}`" for f in issues[:15]]
+    ch = (g.get("architecture") or {}).get("changes")
+    if ch and ch["checks"]:
+        c = ch["counts"]
+        lines.append(f"### Contract and schema changes ({c['breaking']} breaking · {c['risky']} risky)")
+        for x in ch["checks"][:15]:
+            used = ", ".join(f"`{safe(u['name'])}`" for u in x["consumers"][:3])
+            lines.append(f"- {x['level']} · {safe(x['title'])} · `{safe(x['name'])}`" + (f" · `{safe(x['id'].rsplit(':', 1)[-1])}`" if x["id"].rsplit(":", 1)[-1] != x["name"] else "")
+                         + (f" · used by {used}" if used else " · no consumer in the mapped repositories") + (f" · {len(x['tests'])} tests" if x["tests"] else ""))
+        lines.append("Clients and services outside the mapped repositories are not visible here.")
     lines += [f"### Tests to rerun ({len(selected)})", *[f"- `{name}`" for name in selected[:20]]]
     affected = [n for n in g["nodes"] if n["id"] in tests]
     pages = [n for n in affected if n["kind"] == "page"]
@@ -43,5 +52,23 @@ def render(g):
     return "\n".join(lines)
 
 
+def main(argv):
+    """python -m keel.pr REPO BASE HEAD [--fail-on breaking|risky --gate FILE]: the comment on stdout, the count of failing changes in FILE."""
+    repo, base, head = Path(argv[0]), argv[1], argv[2]
+    opts = dict(zip(argv[3::2], argv[4::2], strict=False))
+    g = pipeline.build(repo, base=base, head=head, local_paths=False)
+    try:
+        from . import architecture
+        architecture.attach(g, [repo.resolve()], head, None, base=base)
+    except RuntimeError:
+        if opts.get("--fail-on"):
+            raise  # the gate needs the architecture packages
+    print(render(g))
+    if opts.get("--gate"):
+        from . import changes
+        failing = changes.gate(g, opts["--fail-on"]) if opts.get("--fail-on") in {"breaking", "risky"} else []
+        Path(opts["--gate"]).write_text(str(len(failing)))
+
+
 if __name__ == "__main__":
-    print(render(pipeline.build(Path(sys.argv[1]), base=sys.argv[2], head=sys.argv[3], local_paths=False)))
+    main(sys.argv[1:])

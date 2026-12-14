@@ -1075,11 +1075,23 @@
     const links=(ids,max=8)=>ids.slice(0,max).map(link).join(", ")+(ids.length>max?` and ${ids.length-max} more`:"");
     const issue=f=>`<button class="reviewFinding" data-fid="${esc(f.id)}"><small>${esc(f.severity)}${f.node&&node(f.node)?` · ${esc(name(f.node))}`:""}</small>${esc(f.title).replace(/`([^`]+)`/g,"<code>$1</code>")}</button>`;
     const fixedLine=arr=>arr?.length?`<p class="im-good">${plural(arr.length,"issue")} fixed: ${arr.slice(0,3).map(f=>esc(f.title)).join("; ")}${arr.length>3?"…":""}</p>`:"";
-    const card=(key,icon,title,tone,headline,body)=>`<details class="imCard ${tone}" data-im="${key}" ${state.openImpact?.[key]?"open":""}>
+    const card=(key,icon,title,tone,headline,body,open=false)=>`<details class="imCard ${tone}" data-im="${key}" ${(state.openImpact?.[key]??open)?"open":""}>
       <summary><span class="im-dot"></span><span class="im-ic">${icon}</span><b>${title}</b><span class="im-sum">${headline}</span></summary><div class="im-body">${body||'<p class="muted">Nothing to report.</p>'}</div></details>`;
     const s=im.security, p=im.performance, r=im.reliability, a=im.api, da=im.data, t=im.tests, q=im.quality;
     const secHigh=s.new.filter(f=>f.severity==="high").length;
-    const cards=[
+    const ch=G.architecture?.changes;
+    const where=x=>x.file?`<small class="muted">${esc(x.file)}${x.line?":"+x.line:""}</small>`:"";
+    const user=u=>(u.unit&&node(u.unit)?link(u.unit):`<code>${esc(u.name)}</code>`)+(u.file?` <small class="muted">${esc(u.file)}${u.line?":"+u.line:""}</small>`:"");
+    const contract=c=>`<div class="imContract ${c.level}"><small>${c.level==="breaking"?"Breaking":"Risky"} · ${esc(c.kind)} · ${esc(c.name)}</small><b>${esc(c.title)}</b><span>${esc(c.detail)} ${where(c)}</span>`
+      +(c.consumers.length?`<span>Used by ${c.consumers.slice(0,4).map(user).join(", ")}${c.consumers.length>4?` and ${c.consumers.length-4} more`:""}</span>`:`<span class="muted">No user found in the mapped repositories.</span>`)
+      +(c.tests.length?`<span>Tests to run: ${c.tests.slice(0,6).map(t=>`<code>${esc(t)}</code>`).join(", ")}</span>`:"")
+      +(c.resource?`<button class="linkish" data-architecture="${esc(c.resource)}">Show in architecture</button>`:"")+`</div>`;
+    const contracts=ch?card("contracts","⇆","Contracts and schema",ch.counts.breaking?"bad":ch.counts.risky?"warn":ch.resources.length?"neutral":"ok",
+      ch.counts.breaking?plural(ch.counts.breaking,"breaking change")+(ch.counts.risky?` · ${ch.counts.risky} risky`:""):ch.counts.risky?plural(ch.counts.risky,"risky migration or schema change"):ch.resources.length?`${plural(ch.resources.length,"contract, table or channel")} changed, nothing breaking`:"No contract, table or channel changed",
+      ch.checks.map(contract).join("")
+      +(ch.resources.length?`<p>${[ch.counts.added&&`${ch.counts.added} added`,ch.counts.changed&&`${ch.counts.changed} changed`,ch.counts.removed&&`${ch.counts.removed} removed`].filter(Boolean).join(", ")}: ${ch.resources.slice(0,12).map(r=>`<code title="${esc(r.change)}">${esc(r.name)}</code>`).join(", ")}${ch.resources.length>12?"…":""}</p>`:"")
+      +(ch.checks.length?`<p class="muted">Users and tests come from the mapped repositories. Clients and services outside them are not visible here.</p>`:""),ch.counts.breaking>0):"";
+    const cards=contracts+[
       card("security","⛨","Security",s.authRemoved.length||secHigh?"bad":s.new.length?"warn":"ok",
         s.authRemoved.length?`Sign-in check removed from ${plural(s.authRemoved.length,"endpoint")}`:s.new.length?`${plural(s.new.length,"new security issue")}`:"No new security issues",
         (s.authRemoved.length?`<p class="im-bad">Anyone may now reach these without the check that was there before:</p><ul>${s.authRemoved.map(x=>`<li>${link(x.id)} lost <code>${x.removed.map(esc).join("</code>, <code>")}</code></li>`).join("")}</ul>`:"")
