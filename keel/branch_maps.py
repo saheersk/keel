@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import git, pipeline, site
+from . import git, merges, pipeline, site
 
 
 def revision(repo, name):
@@ -42,26 +42,53 @@ def build_maps(repo: Path, out: Path, bases, heads):
     return pairs
 
 
-def add_pair(repo: Path, out: Path, base: str, head: str) -> dict:
+def _merge_label(m: dict) -> dict:
+    """What a comparison built from a merge carries, so the viewer can say what came in."""
+    return {k: m.get(k) for k in ("sha", "branch", "into", "pr", "title", "author", "date", "files", "added", "removed", "squash")}
+
+
+def add_pair(repo: Path, out: Path, base: str, head: str, merge: dict | None = None) -> dict:
     """Build one comparison next to an existing map and list it in every map's reviews.
 
-    Used by the local server when someone picks two branches in the PR map.
+    Used by the local server when someone picks two branches (or one merge) in the PR map.
     """
     a, b = revision(repo, base), revision(repo, head)
     if a == b:
         raise ValueError("Those two point at the same commit: nothing changed.")
     key = hashlib.sha256(f"{a}/{b}".encode()).hexdigest()[:16]
     pair = dict(base=base, head=head, before=a[:10], after=b[:10], key=key)
+    if merge:  # name the sides by commit: the merge itself says which branch came in
+        pair.update(base=a[:10], head=b[:10], merge=_merge_label(merge))
     listed = out / "reviews.json"
     pairs = [p for p in (json.loads(listed.read_text()) if listed.exists() else []) if p.get("key") != key]
     if not (out / "reviews" / key / "graph.js").exists():
         result = pipeline.build(repo, base=a, head=b, local_paths=False)
         result["diff"].update(pair)
-        result["meta"]["branch"] = head
+        m = pair.get("merge")
+        result["meta"]["branch"] = (f"{m['into'] or 'merge'} ← " + (f"#{m['pr']} " if m.get("pr") else "") + (m.get("branch") or m.get("title") or b[:10])) if m else head
         result["reviews"] = [*pairs, pair]
         site.write(result, out / "reviews" / key)
     listed.write_text(json.dumps([*pairs, pair], indent=1))
     return pair
+
+
+def build_merges(repo: Path, out: Path, ref: str = "HEAD", last: int = 5) -> list[dict]:
+    """Map the branch, then one comparison per recent merge into it: what each merge brought in."""
+    found = merges.recent(repo, ref, limit=last)
+    if not found:
+        raise ValueError(f"No merges found on {ref}.")
+    root = pipeline.build(repo, head=None if ref == "HEAD" else ref, local_paths=False)
+    site.write(root, out)
+    return [add_pair(repo, out, m["base"], m["sha"], merge=m) for m in found]
+
+
+def add_merge(repo: Path, out: Path, sha: str, into: str = "") -> dict:
+    """One merge, picked in the PR map's list (which says the branch it went into)."""
+    m = merges.find(repo, sha)
+    if not m:
+        raise ValueError("That commit is not a merge.")
+    m["into"] = m["into"] or merges.branch_name(into)
+    return add_pair(repo, out, m["base"], m["sha"], merge=m)
 
 
 def main():
