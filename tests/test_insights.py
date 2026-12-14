@@ -48,3 +48,14 @@ def test_removed_journey_and_new_issue():
     result = review(current, old)
     assert result["journeys"][0]["state"] == "Route missing"
     assert result["introduced"] == ["new"] and result["cleared"] == ["old"]
+
+
+def test_read_span_is_not_a_write_or_proof_of_cause():
+    from keel import runtime
+
+    graph = {"nodes": [dict(id="api", kind="endpoint", path="/", method="GET"), dict(id="t", kind="table", name="cart")]}
+    record = dict(route="/", method="GET", duration_ms=240, status=503, db_attempts=((runtime.fingerprint("cart"), "SELECT", 180, True),))
+    result = runtime.summarize_rows(graph, [record])
+    assert result["operations"][0]["concurrentErrors"] == 1
+    assert result["operations"][0]["p95"] == 180
+    assert "writeAttempts" not in result["routes"][0]

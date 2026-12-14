@@ -522,6 +522,7 @@
 
   // Update only live cells, keeping the open proof, focus and scroll position.
   window.addEventListener('keel:activity',()=>{
+    if(dlg.open&&page==='Insights')report.refreshActivity?.();
     if(!dlg.open||page!=='Business')return;
     const routes=g.runtime?.routes||[];
     const card=report.querySelector('.archStats button:last-child');

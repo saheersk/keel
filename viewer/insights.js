@@ -42,6 +42,19 @@
     }
     for(const key of sections.keys())tabs.append(button(key,()=>draw(key)));
     draw(active);
+    root.refreshActivity=()=>{
+      if(!box.isConnected||root.hidden||!['Operations','Executive'].includes(active))return;
+      if(main.contains(document.activeElement)||main.querySelector('details[open]')){
+        if(!tabs.querySelector('[data-refresh]')){
+          const refresh=button('Refresh sample',()=>{refresh.remove();draw(active)});
+          refresh.dataset.refresh='true';tabs.append(refresh);
+        }
+        return;
+      }
+      const old=root.scrollTop;
+      tabs.querySelector('[data-refresh]')?.remove();
+      draw(active);root.scrollTop=old;
+    };
   }
   window.keelInsights=render;
   sections.set('Topology',['Architecture evidence','Review connections, follow message paths and compare rendered deployments.',({card,row,go})=>{
@@ -132,5 +145,90 @@
       d.append(code);
     }
     if(!issues.length&&!a.changes.checks.length)prompts.append(make('p','No new code findings or compatibility risks.'));
+  }]);
+})();
+
+(()=>{
+  if(!window.keelInsightParts)return;
+  const {sections,make,button,g,units}=window.keelInsightParts;
+  const label=id=>units.get(id)?.name||id;
+  sections.set('Operations',['Production evidence','Review request failures, database timings and calibrated capacity. Only matched records are included.',({card,row,open})=>{
+    const rt=g.runtime;
+    if(!rt){
+      card('Connect a sample','Run keel analyze . --architecture --telemetry traces.json or keel watch . --architecture --otlp-port 4318.');
+      return;
+    }
+    const title=g.meta.example?'Synthetic example':rt.live?'Live sample':'Recorded sample';
+    const summary=card(title,rt.skipped+' records skipped or unmatched.'+(rt.truncated?' Partial window.':''));
+    const counts=new Map();
+    for(const r of rt.routes)for(const [status,n] of Object.entries(r.errors||{})){
+      const key=(units.get(r.id)?.server||'API')+' · '+status;
+      if(!counts.has(key))counts.set(key,[]);
+      counts.get(key).push({id:r.id,n});
+    }
+    row(summary,'Observed requests',rt.routes.reduce((n,r)=>n+r.count,0));
+    row(summary,'Failed requests',rt.routes.reduce((n,r)=>n+r.failed,0));
+    for(const [key,items] of counts){
+      const d=make('details');summary.append(d);
+      d.append(make('summary',key+' · '+items.reduce((n,r)=>n+r.n,0)+' failures'));
+      for(const r of items)row(d,label(r.id),r.n,()=>open(r.id,'load'),true);
+    }
+    const db=card('Database operations','Sorted by errors shared with a failed request, then p95 latency. Correlation alone cannot establish the cause.');
+    const cutoff=make('input');cutoff.type='number';cutoff.min=0;cutoff.value=0;cutoff.style.width='90px';
+    const filter=make('label','Minimum p95 in ms ');filter.append(cutoff);
+    const results=make('div');db.append(filter,results);
+    function show(){
+      results.replaceChildren();
+      const list=(rt.operations||[]).filter(op=>op.p95>=Number(cutoff.value));
+      if(!list.length)results.append(make('p','No matching timed database spans.'));
+      for(const op of list.slice(0,100)){
+        const d=make('details');results.append(d);
+        d.append(make('summary',op.operation+' · '+label(op.table)+' · '+op.p95+' ms'));
+        row(d,label(op.id),op.count+' spans',()=>open(op.id,'load'));
+        row(d,'Database errors',op.errors+' · '+op.concurrentErrors+' with request errors');
+        row(d,'Inspect table',label(op.table),()=>open(op.table));
+      }
+    }
+    cutoff.oninput=show;show();
+    const playback=card('Incident replay','Step through failed traces by start time. Parallel spans can overlap.');
+    if(!rt.replay?.length)playback.append(make('p','No linked failed traces in this sample.'));
+    for(const [i,steps] of (rt.replay||[]).entries()){
+      const d=make('details');playback.append(d);
+      d.append(make('summary','Trace '+(i+1)+' · '+steps.length+' requests'));
+      let at=0;
+      const step=make('div'),prev=button('Previous',()=>draw(-1)),next=button('Next',()=>draw(1));
+      function draw(delta){
+        at+=delta;prev.disabled=at===0;next.disabled=at===steps.length-1;
+        const s=steps[at];step.replaceChildren();
+        row(step,(at+1)+' · +'+s.start+' ms · '+label(s.id),s.status+' · '+s.ms+' ms',()=>open(s.id,'load'),s.error);
+      }
+      draw(0);d.append(step,prev,next);
+    }
+    const capacity=card('Capacity check','Compare the average observed rate with tested load points. Requires a complete window and matching calibration profile.');
+    const costs=g.config.capacity?.monthlyUSD||{};
+    let matched=0;
+    for(const r of rt.routes){
+      if(!(rt.seconds>0)||rt.truncated)continue;
+      const rps=r.count/rt.seconds;
+      for(const [profile,points] of Object.entries(g.calibration?.[r.id]||{})){
+        matched++;
+        const last=points.at(-1),passing=points.filter(x=>x.fail<=.01).at(-1);
+        const note=passing?'Highest tested at ≤1% failures: '+passing.rps+' req/s':'No tested point at ≤1% failures';
+        const d=make('details');capacity.append(d);
+        d.append(make('summary',label(r.id)+' · '+profile+' · '+rps.toFixed(2)+' req/s'));
+        d.append(make('p',note));
+        row(d,'Observed p95',r.p95+' ms · '+(100*r.failed/r.count).toFixed(1)+'% errors',()=>open(r.id,'load'));
+        const hi=points.findIndex(p=>p.rps>=rps);
+        if(hi>=0&&rps>=points[0].rps){
+          const b=points[hi],a=points[Math.max(0,hi-1)],f=a===b?0:(rps-a.rps)/(b.rps-a.rps);
+          row(d,'Interpolated p95',Math.round(a.p95+f*(b.p95-a.p95))+' ms');
+        }else d.append(make('p',rps>last.rps?'Above tested range. Run a higher-rate load test.':'Below tested range. Collect a lower-rate baseline.'));
+        if(!passing||rps>passing.rps*.8){
+          d.append(make('p','Check slow operations first. If CPU is saturated, test another replica with the same workload before deploying.'));
+          if(Number.isFinite(costs.scale)&&costs.scale>=0)row(d,'One additional server','+$'+costs.scale+'/month');
+        }else d.append(make('p','Rate below 80% of the highest passing point. Verify peak traffic and latency before changing capacity.'));
+      }
+    }
+    if(!matched)capacity.append(make('p','Supply --window-seconds and --calibration with a complete traffic sample.'));
   }]);
 })();
