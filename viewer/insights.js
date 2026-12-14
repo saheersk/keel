@@ -19,7 +19,7 @@
     const box=make('div',null,'archBoard intelligence');
     const tabs=make('div',null,'insTabs'),main=make('div',null,'insMain');
     const title=make('h1'),desc=make('p');
-    box.append(make('small','KEEL / INSIGHTS','archEyebrow'),title,desc,tabs,main);
+    box.append(make('small',g.meta.example?'KEEL / INSIGHTS / SYNTHETIC DEMO':'KEEL / INSIGHTS','archEyebrow'),title,desc,tabs,main);
     root.replaceChildren(box);
     function card(heading,subtitle){
       const c=make('section',null,'insCard');
@@ -132,7 +132,7 @@
     for(const field of ['units','endpoints','tables','tests','issues','high']){
       if(totals)row(before,field,totals.before[field]+' → '+totals.after[field]);
     }
-    const journeys=card('Affected journeys',review.journeys.length+' watched actions affected.');
+    const journeys=card('Affected journeys',review.journeys.length+(review.journeys.length===1?' watched action affected.':' watched actions affected.'));
     for(const j of review.journeys){
       const d=make('details');journeys.append(d);
       d.append(make('summary',j.name+' · '+j.state));
