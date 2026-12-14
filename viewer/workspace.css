@@ -1234,3 +1234,22 @@ dialog.topology{width:min(1380px,96vw);height:min(900px,94dvh);max-height:94dvh;
  .archReport{padding:18px 14px 28px}
 }
 @media(prefers-reduced-motion:reduce){.topology *{transition:none!important}}
+/* Contract and schema changes between two commits */
+.topoDiagram article>small.changed{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.archFields div.added>span{color:var(--ok)}
+.archFields div.added>span::before{content:"+ "}
+.archFields div.modified>span{color:var(--warn)}
+.archFields div.modified>span::before{content:"~ "}
+.archFields div.removed>span,.archFields div.removed>small{color:var(--bad);text-decoration:line-through}
+.topoDiagram article>p.archNote.breaking{border-color:color-mix(in srgb,var(--bad) 50%,var(--border));background:color-mix(in srgb,var(--bad) 8%,transparent)}
+.archNote.breaking strong{color:var(--bad)}
+.archReview>button.breaking em.flag{color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,transparent)}
+.archReview>button:disabled{cursor:default;opacity:1}
+.archReview>button:disabled>svg:last-child{visibility:hidden}
+.archReview>button:disabled:hover{border-color:var(--border)}
+.imContract{display:grid;gap:2px;margin:8px 0;padding:6px 10px;border-left:3px solid var(--warn);border-radius:4px;background:var(--surface-2)}
+.imContract.breaking{border-left-color:var(--bad)}
+.imContract>small{color:var(--text-3);overflow-wrap:anywhere}
+.imContract>b{color:var(--text)}
+.imContract>span{overflow-wrap:anywhere}
+.imContract>button.linkish{justify-self:start}

@@ -6,11 +6,30 @@ import re
 from graphql import parse
 
 
+def gql_type(t):
+    return gql_type(t.type) + "!" if t.kind == "non_null_type" else "[" + gql_type(t.type) + "]" if t.kind == "list_type" else t.name.value
+
+
+def gql_input(arg):
+    """Type, and whether a client must now send it: non-null with no default."""
+    kind = gql_type(arg.type)
+    return kind + (" · has default" if arg.default_value is not None else " · required" if kind.endswith("!") else "")
+
+
 def graphql(out, text):
+    roots = {"Query", "Mutation", "Subscription"}
     for item in parse(text).definitions:
-        if item.kind in {"object_type_definition", "object_type_extension"} and item.name.value in {"Query", "Mutation", "Subscription"}:
+        if item.kind in {"object_type_definition", "object_type_extension"} and item.name.value in roots:
             for field in item.fields:
-                out.node("GraphQL", item.name.value + "." + field.name.value, field.loc.start_token.line)
+                src = out.node("GraphQL", item.name.value + "." + field.name.value, field.loc.start_token.line)
+                out.field(src, "returns", gql_type(field.type))
+                for arg in field.arguments or []:
+                    out.field(src, "arg " + arg.name.value, gql_input(arg))
+        elif item.kind in {"object_type_definition", "object_type_extension", "interface_type_definition", "input_object_type_definition"}:
+            entry = item.kind == "input_object_type_definition"
+            src = out.node("GraphQL input" if entry else "GraphQL type", item.name.value, item.loc.start_token.line)
+            for field in item.fields or []:
+                out.field(src, field.name.value, gql_input(field) if entry else gql_type(field.type))
         if item.kind == "operation_definition":
             for field in item.selection_set.selections:
                 if field.kind == "field":
@@ -18,10 +37,33 @@ def graphql(out, text):
                     out.use("GraphQL", item.operation.value.capitalize() + "." + field.name.value, line)
 
 
+def blocks(text, keyword):
+    """Top-level `keyword Name { ... }` bodies, braces balanced, so nested messages stay inside their parent."""
+    for m in re.finditer(r"\b" + keyword + r"\s+(\w+)\s*\{", text):
+        depth, i = 1, m.end()
+        while depth and i < len(text):
+            depth += {"{": 1, "}": -1}.get(text[i], 0)
+            i += 1
+        yield m, text[m.end(): i - 1]
+
+
 def proto(out, text):
     text = re.sub(r"//[^\n]*|/\*.*?\*/", lambda m: "\n" * m[0].count("\n"), text, flags=re.S)
     package = re.search(r"\bpackage\s+([\w.]+)", text)
     prefix = package[1] + "." if package else ""
+    for m, body in blocks(text, "message"):
+        if text.count("{", 0, m.start()) != text.count("}", 0, m.start()):
+            continue  # nested: read with its parent
+        src = out.node("gRPC message", prefix + m[1], text.count("\n", 0, m.start()) + 1)
+        flat, n = body, 1
+        while n:  # nested messages and enums are their own types
+            flat, n = re.subn(r"\b(?:message|enum)\s+\w+\s*\{[^{}]*\}", " ", flat)
+        flat = re.sub(r"\boneof\s+\w+\s*\{", ";", flat)  # oneof members are fields of the message
+        for f in re.finditer(r"(?:^|[;{}])\s*((?:repeated|optional|required)\s+)?([\w.]+|map\s*<[^>]+>)\s+(\w+)\s*=\s*(\d+)", flat):
+            if f[2] not in {"reserved", "option", "extensions"}:
+                out.field(src, f[3], ((f[1] or "").strip() + " " + re.sub(r"\s+", "", f[2])).strip() + " = " + f[4])
+        for r in re.finditer(r"\breserved\s+([^;]+);", body):
+            out.field(src, "reserved", ", ".join(x.strip() for x in r[1].split(",")))
     for block in re.finditer(r"\bservice\s+(\w+)\s*\{(.*?)(?=\bservice\s+\w+\s*\{|\Z)", text, re.S):
         for rpc in re.finditer(r"\brpc\s+(\w+)\s*\(\s*([.\w ]+)\s*\)\s*returns\s*\(\s*([.\w ]+)", block[2]):
             src = out.node("gRPC", prefix + block[1] + "/" + rpc[1], text.count("\n", 0, block.start(2) + rpc.start()) + 1)
@@ -29,9 +71,22 @@ def proto(out, text):
             out.field(src, "Response", rpc[3].strip())
 
 
+def constants(tree):
+    """String constants assigned once at module or class level: EXCHANGE = "orders" read as self.EXCHANGE."""
+    seen = {}
+    for scope in [tree, *(c for c in ast.walk(tree) if isinstance(c, ast.ClassDef))]:
+        for st in scope.body:
+            if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name):
+                v = st.value.value if isinstance(st.value, ast.Constant) and isinstance(st.value.value, str) else None
+                seen[st.targets[0].id] = v if st.targets[0].id not in seen or seen[st.targets[0].id] == v else None
+    return {k: v for k, v in seen.items() if v is not None}
+
+
 def python_events(out, text):
     consumed, groups = [], set()
-    for call in ast.walk(ast.parse(text)):
+    tree = ast.parse(text)
+    named = constants(tree)
+    for call in ast.walk(tree):
         if isinstance(call, ast.Dict):
             for k, v in zip(call.keys, call.values, strict=True):
                 if isinstance(k, ast.Constant) and k.value == "group.id" and isinstance(v, ast.Constant) and isinstance(v.value, str):
@@ -55,6 +110,8 @@ def python_events(out, text):
             item = args.get(key)
             if item is None and pos is not None and len(call.args) > pos:
                 item = call.args[pos]
+            if isinstance(item, (ast.Name, ast.Attribute)) and (item.id if isinstance(item, ast.Name) else item.attr) in named:
+                return named[item.id if isinstance(item, ast.Name) else item.attr]
             return item.value if isinstance(item, ast.Constant) and isinstance(item.value, str) else None
 
         if op in {"send", "produce", "subscribe", "send_and_wait"} and "kafka" in text.lower():

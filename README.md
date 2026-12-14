@@ -131,6 +131,7 @@ keel analyze . --base origin/main --fail-on high --sarif keel.sarif --quiet
 ```
 
 - `--fail-on high|medium|low` exits with code 1 when a finding at or above that level exists. With `--base` only **new** findings count, so problems already on main do not block every pull request. Name-only guesses never fail a build.
+- `--fail-on breaking` exits with code 1 when the change breaks an API contract (OpenAPI, GraphQL, protobuf, tRPC), drops a column code still uses, adds a NOT NULL column with no default, or leaves a topic or queue with consumers but no publisher. `--fail-on risky` also fails on migrations that lock or lose data. Both need `--base` and the `[architecture]` extra, and combine with a finding level.
 - `--sarif` writes SARIF 2.1.0 for GitHub code scanning (`github/codeql-action/upload-sarif`), GitLab and Azure DevOps.
 - Re-runs are fast: keel caches each analysis outside the repository (`~/.cache/keel`, or `$KEEL_CACHE`). A git ref is cached by its commit, so the `--base` branch is analyzed once; unchanged code is read from the cache in a fraction of a second. `--no-cache` (or `KEEL_NO_CACHE=1`) starts from scratch.
 
@@ -171,6 +172,8 @@ python bench/run.py --check  # exit 1 on a missed real problem, a returning fals
 
 The answer key is [bench/apps.json](bench/apps.json): problems keel must find, false alarms it must not repeat, and parts the map must show. Juice Shop marks its own vulnerable lines in the source, and the run reports how many of those keel lands on.
 
+`python bench/architecture.py --check` scores architecture links (foreign keys, messaging, contracts, Compose, Kubernetes, Terraform) for precision and recall per type against [bench/architecture.json](bench/architecture.json). Links keel cannot see yet are listed with the reason.
+
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [ROADMAP.md](ROADMAP.md).
 
 ## License
@@ -185,6 +188,8 @@ Narrow issues by severity, filter by filename, then select a result to inspect i
 
 Save this workflow as `.github/workflows/keel.yml` to update one summary per PR.
 Fork and Dependabot PRs receive a job summary without a comment.
+The comment lists breaking and risky changes to contracts, schema and messaging. Add `with: {fail-on: breaking}`
+to fail the check on them (`risky` also fails on migrations that lock or lose data).
 
 ```yaml
 name: Keel
@@ -295,4 +300,5 @@ Explore schema relationships, event channels, API contracts and deployment resou
 Keel applies SQL migrations in order, reads keys and indexes, and flags foreign keys with no index, dead-letter
 topics nobody reads and channels with no publisher or consumer. Add `--schema-catalog export.json` to compare
 source with a read-only database export. Teams confirm or hide relationships and findings in `keel.json`.
+With `--base`, Keel compares the architecture of both commits and lists breaking API, schema and messaging changes with their users and tests.
 See [the sample, supported evidence and roadmap](docs/architecture-intelligence.md).

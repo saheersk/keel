@@ -4,8 +4,11 @@
   if(!data)return;
   const {resources,links,warnings}=data;
   const findings=data.findings||[],corrections=data.corrections||{};
-  const noted=new Map();
+  const changes=data.changes,checks=changes?.checks||[];
+  const changed=new Map((changes?.resources||[]).filter(r=>r.change!=='removed').map(r=>[r.id,r]));
+  const noted=new Map(),flagged=new Map();
   for(const f of findings){if(!noted.has(f.resource))noted.set(f.resource,[]);noted.get(f.resource).push(f)}
+  for(const c of checks)if(c.resource){if(!flagged.has(c.resource))flagged.set(c.resource,[]);flagged.get(c.resource).push(c)}
   const VERIFY=/Inferred|Unresolved|Shared channel|Naming convention/;
   const byId=new Map(resources.map(n=>[n.id,n]));
   const adjacent=new Map(resources.map(n=>[n.id,[]]));
@@ -262,14 +265,22 @@
       if(node.dropped)focus.append(make('small','Dropped · '+node.dropped,'flag'));
       else if(!node.declared&&!node.database&&node.repo)focus.append(make('small','Referenced only'));
       if(node.database)focus.append(make('small',node.database,node.database.startsWith('Matches')?'ok':'flag'));
+      const delta=changed.get(node.id);
+      if(delta)focus.append(make('small',(delta.change==='added'?'Added':'Changed')+' since '+changes.base,'changed'));
       const fields=Object.entries(node.fields);
-      if(fields.length){
+      if(fields.length||delta?.fields.removed&&Object.keys(delta.fields.removed).length){
         const columns=make('section',null,'archFields');
         for(const [name,value] of fields){
           const col=make('div');
           col.append(make('span',name),make('small',value));
           if(value.includes('PK'))col.className='primaryKey';
+          if(delta?.fields.added[name]!==undefined&&delta.change==='changed'){col.classList.add('added');col.title='Added since '+changes.base}
+          if(delta?.fields.changed[name]){col.classList.add('modified');col.title='Was '+delta.fields.changed[name][0]}
           columns.append(col);
+        }
+        for(const [name,value] of Object.entries(delta?.fields.removed||{})){
+          const col=make('div',null,'removed');col.title='Removed since '+changes.base;
+          col.append(make('span',name),make('small',value));columns.append(col);
         }
         focus.append(columns);
       }
@@ -282,6 +293,12 @@
           keys.append(row);
         }
         focus.append(keys);
+      }
+      for(const c of flagged.get(node.id)||[]){
+        const note=make('p',null,'archNote '+c.level);
+        note.append(make('strong',(c.level==='breaking'?'Breaking · ':'Risky · ')+c.title),make('span',c.detail));
+        if(c.consumers.length)note.append(make('span','Used by '+c.consumers.slice(0,4).map(u=>u.name+(u.file?' ('+file(u)+')':'')).join(', ')));
+        note.title=c.outside;focus.append(note);
       }
       for(const f of noted.get(node.id)||[]){
         const note=make('p',null,'archNote');
@@ -416,6 +433,25 @@
       const name=make('span');name.append(make('strong',title),make('small',sub));
       item.append(icon(glyph),name,make('em',badge,warning?'flag':''),icon('next'));group.append(item);
     };
+    if(portfolio&&changes){
+      const counts=changes.counts;
+      const group=section('Changes since '+changes.base,counts.breaking+' breaking · '+counts.risky+' risky · '+counts.added+' added, '+counts.changed+' changed and '+counts.removed+
+        ' removed contracts, tables and channels. Users come from the mapped repositories; clients outside them are not visible here.');
+      if(!checks.length)group.append(make('p','Nothing breaking or risky found in contracts, schema or messaging.'));
+      let shownChecks=0;
+      function moreChecks(){
+        for(const c of checks.slice(shownChecks,shownChecks+12)){
+          const n=byId.get(c.resource);
+          const sub=[c.detail,c.consumers.length?'Used by '+c.consumers.slice(0,3).map(u=>u.name).join(', '):'',c.file?file(c):''].filter(Boolean).join(' · ');
+          row(group,category(c)||'Contracts',c.title+' · '+c.name,sub,c.level==='breaking'?'Breaking':'Risky',n?()=>go(n):null,true);
+          if(!n){group.lastChild.disabled=true;group.lastChild.title='Removed in this change'}
+          group.lastChild.classList.add(c.level);
+        }
+        shownChecks+=12;
+        if(checks.length>shownChecks){const next=button('Show more changes',()=>{next.remove();moreChecks()});group.append(next)}
+      }
+      moreChecks();
+    }
     if(portfolio){
       const found=section('Architecture findings','Candidates, not verdicts. Each comes from a declaration, a literal name or a supplied export. To hide one that is not a problem, add its id to architecture.ignore in keel.json.');
       if(!findings.length)found.append(make('p','No findings. Supply --schema-catalog to compare with the deployed database.'));
@@ -494,14 +530,15 @@
     if(e.key==='Escape'&&search.value&&e.target===search){e.preventDefault();search.value='';drawList()}
   });
   dlg.onclose=()=>observer.disconnect();
-  window.keelArchitecture=()=>{
+  window.keelArchitecture=target=>{
     trail.length=0;search.value='';
-    const key=location.hash.slice(1);
+    const key=location.hash.slice(1),n=byId.get(target);
     dlg.showModal();
-    mode(['Business','Portfolio'].includes(key)?key:'Architecture');
-    show(Object.hasOwn(groups,key)?key:'Organization',undefined,false);
+    mode(n?'Architecture':['Business','Portfolio'].includes(key)?key:'Architecture');
+    if(n)show(category(n),n,false);
+    else show(Object.hasOwn(groups,key)?key:'Organization',undefined,false);
     if(body.hidden)report.scrollTop=0;
   };
-  document.addEventListener('click',e=>{if(e.target.closest('[data-architecture]'))window.keelArchitecture()});
+  document.addEventListener('click',e=>{const t=e.target.closest('[data-architecture]');if(t)window.keelArchitecture(t.dataset.architecture)});
   if(new URLSearchParams(location.search).has('architecture'))window.keelArchitecture();
 })();

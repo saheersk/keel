@@ -1,4 +1,5 @@
 // Run against the generated two-repository sample in docs/architecture-intelligence.md (with --lock-snapshot and --schema-catalog).
+// An optional second map is a comparison: python -m tests.contract_sample DIR, then keel analyze DIR --base HEAD~1 --head HEAD --architecture.
 const {chromium}=require("playwright");
 const {pathToFileURL}=require("node:url");
 const path=require("node:path");
@@ -54,6 +55,33 @@ const assert=require("node:assert/strict");
       assert(await page.locator(".topology>header").evaluate(el=>[...el.children].every(c=>c.getBoundingClientRect().right<=innerWidth+1)),"header fits at "+width);
     }
     assert.deepEqual(errors,[]);
+    if(process.argv[3]){
+      // a comparison: the PR map lists breaking and risky changes, the focus card marks changed columns
+      await page.setViewportSize({width:1370,height:870});
+      await page.goto(pathToFileURL(path.resolve(process.argv[3],"index.html")).href);
+      const card=page.locator(".imCard[data-im=contracts]");
+      await card.waitFor();
+      assert.equal(await card.getAttribute("open"),"");
+      assert.match(await card.locator("summary").innerText(),/17 breaking changes · 4 risky/);
+      assert.equal(await card.locator(".imContract.breaking").count(),17);
+      assert.equal(await card.locator(".imContract.risky").count(),4);
+      assert.match(await page.innerText(".im-risk"),/17 breaking contract or schema changes/);
+      await card.locator(".imContract").filter({hasText:"Column dropped while code still uses it"}).getByText("Show in architecture").click();
+      await page.locator(".topology h2").filter({hasText:/^orders$/}).waitFor();
+      const focus=page.locator(".topoDiagram article");
+      assert.match(await focus.innerText(),/Changed since HEAD~1/);
+      assert.equal(await focus.locator(".archFields div.removed").count(),2);
+      assert.equal(await focus.locator(".archFields div.added").count(),2);
+      assert.match(await focus.locator("p.archNote.breaking").first().innerText(),/Used by totals \(report.py:2\)/);
+      await page.locator(".archModes [data-mode=Portfolio]").click();
+      const changes=page.locator(".archReview").first();
+      assert.match(await changes.locator("h2").innerText(),/Changes since HEAD~1/);
+      assert.equal(await changes.locator("button.breaking").count(),12);
+      await changes.getByText("Show more changes").click();
+      assert.equal(await changes.locator("button.breaking,button.risky").count(),21);
+      assert.equal(await changes.locator("button:disabled").count(),3);  // removed operations have nothing left to open
+      assert.deepEqual(errors,[]);
+    }
     console.log("Architecture checks passed");
   }finally{await browser.close()}
 })();

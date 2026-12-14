@@ -7,17 +7,25 @@ import hcl2
 
 
 def terraform(out, text):
+    """Resources of one file. A module is a directory, so references are linked once every file in it is read."""
     data = hcl2.loads(text)
-    resources = {}
+    module = out.modules[out.repo, posixpath.dirname(out.file)]
     for block in data.get("resource", []):
         for kind, entries in block.items():
             for label, fields in entries.items():
                 name = kind + "." + label
-                resources[name] = (out.node("Terraform", name), fields)
-    for name, (src, fields) in resources.items():
-        for ref in set(re.findall(r"\b(\w+\.\w+)\b", str(fields))):
-            if ref != name and ref in resources:
-                out.link(src, resources[ref][0], "Resource reference", "", evidence="Inferred")
+                module.append((name, out.node("Terraform", name), fields, out.file))
+
+
+def terraform_references(out):
+    for (repo, _), module in out.modules.items():
+        out.repo = repo
+        resources = {name: src for name, src, _, _ in module}
+        for name, src, fields, file in module:
+            out.file = file
+            for ref in set(re.findall(r"\b(\w+\.\w+)\b", str(fields))):
+                if ref != name and ref in resources:
+                    out.link(src, resources[ref], "Resource reference", "", evidence="Inferred")
 
 
 def playbook(out, plays):
@@ -29,6 +37,67 @@ def playbook(out, plays):
             name = role.get("role") if isinstance(role, dict) else role
             if isinstance(name, str):
                 out.link(src, out.node("Ansible role", name), "Runs role", "")
+
+
+def resolve(data, item, depth=0):
+    """Follow local $ref pointers (#/components/... or #/definitions/...)."""
+    while isinstance(item, dict) and isinstance(item.get("$ref"), str) and item["$ref"].startswith("#/") and depth < 10:
+        node = data
+        for part in item["$ref"][2:].split("/"):
+            node = node.get(part) if isinstance(node, dict) else None
+        item, depth = node, depth + 1
+    return item if isinstance(item, dict) else {}
+
+
+def schema_type(data, schema):
+    if isinstance(schema, dict) and isinstance(schema.get("$ref"), str):
+        return schema["$ref"].rsplit("/", 1)[-1]
+    schema = resolve(data, schema)
+    if schema.get("type") == "array":
+        return schema_type(data, schema.get("items")) + "[]"
+    return str(schema.get("type") or "object")
+
+
+def properties(data, schema, depth=0):
+    """Top-level properties of a JSON schema and the required ones, through allOf."""
+    schema = resolve(data, schema)
+    props = {k: v for k, v in (schema.get("properties") or {}).items() if isinstance(k, str)}
+    required = {x for x in schema.get("required") or [] if isinstance(x, str)}
+    for part in schema.get("allOf") or [] if depth < 5 else []:
+        more, need = properties(data, part, depth + 1)
+        props.update(more)
+        required |= need
+    return props, required
+
+
+def body_schema(data, holder):
+    content = resolve(data, holder).get("content")
+    if isinstance(content, dict) and content:
+        return resolve(data, content.get("application/json") or next(iter(content.values()))).get("schema")
+    return holder.get("schema") if isinstance(holder, dict) else None
+
+
+def operation(out, src, data, shared, op):
+    """Request inputs and response fields by name and type. Examples and defaults are never kept."""
+    for param in [resolve(data, x) for x in list(shared) + list(op.get("parameters") or [])]:
+        where, name = param.get("in"), param.get("name")
+        if not isinstance(name, str) or not isinstance(where, str):
+            continue
+        if where == "body":  # Swagger 2
+            props, need = properties(data, param.get("schema"))
+            for prop, spec in props.items():
+                out.field(src, "body " + prop, schema_type(data, spec) + (" · required" if prop in need else ""))
+            continue
+        required = param.get("required") is True or where == "path"
+        out.field(src, where + " " + name, schema_type(data, param.get("schema") or param) + (" · required" if required else ""))
+    props, need = properties(data, body_schema(data, resolve(data, op.get("requestBody"))))
+    for prop, spec in props.items():
+        out.field(src, "body " + prop, schema_type(data, spec) + (" · required" if prop in need else ""))
+    responses = op.get("responses") if isinstance(op.get("responses"), dict) else {}
+    ok = next((resolve(data, v) for k, v in sorted(responses.items(), key=lambda kv: str(kv[0])) if str(k).startswith("2")), {})
+    props, _ = properties(data, body_schema(data, ok))
+    for prop, spec in props.items():
+        out.field(src, "response " + prop, schema_type(data, spec))
 
 
 def doc(out, data, selectors):
@@ -45,6 +114,8 @@ def doc(out, data, selectors):
                 if method in {"get", "put", "post", "delete", "patch", "options", "head", "trace"}:
                     name = method.upper() + " " + str(path).split("?")[0]
                     src = out.node("OpenAPI", name)
+                    if isinstance(methods[method], dict):
+                        operation(out, src, data, methods.get("parameters") or [], methods[method])
                     for route in out.endpoints.get((out.repo, name), []):
                         out.link(src, out.unit(route), "Route match", "", evidence="Method + path")
     if "compose" in out.file.lower() and isinstance(data.get("services"), dict):
