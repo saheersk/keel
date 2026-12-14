@@ -49,3 +49,22 @@ body{background:radial-gradient(ellipse 800px 540px at 50% 12%,#18354c66,transpa
 .frame{border:1px solid var(--edge)}
 .btn.solid{background:var(--mint);color:#0b141c}
 @media(max-width:800px){.hero{padding:40px 0;gap:32px}.hero .lead{font-size:16px}}
+
+.hero .showcase{width:min(1120px,100%);margin:0}
+.previewTabs{display:inline-flex;align-items:center;border:1px solid #314050;border-radius:12px;padding:4px;gap:4px;background:#0c131d;margin-bottom:20px}
+.previewTabs button{background:transparent;cursor:pointer;border:0;border-radius:8px;color:var(--dim);font:550 14px system-ui;padding:10px 20px}
+.previewTabs button:hover{color:white}
+.previewTabs button[aria-pressed=true]{background:#1b3436;color:var(--mint);box-shadow:inset 0 0 0 1px #30605e}
+.previewTabs button:focus-visible,.previewShot:focus-visible{outline:2px solid var(--mint);outline-offset:4px}
+.previewShot{position:relative;overflow:hidden}
+.previewShot img{height:auto;aspect-ratio:1440/850}
+.previewShot span{position:absolute;bottom:20px;right:20px;border-radius:9px;border:1px solid #496f71;padding:10px 16px;background:#0c191bf5;color:var(--mint);font:600 14px system-ui;box-shadow:0 5px 24px #050c17aa}
+.previewShot:hover span{background:var(--mint);color:#09241a}
+@media(max-width:600px){
+ .hero .showcase{margin-top:0}
+ .previewTabs{display:flex;gap:0;margin-bottom:12px}
+ .previewTabs button{flex:1;font-size:13px;padding:9px 4px}
+ .previewShot{padding:4px;border-radius:12px}
+ .previewShot span{position:static;display:block;margin:5px 0 0;box-shadow:none;font-size:13px}
+}
+@media(max-width:420px){.eyebrow{letter-spacing:.025em}}

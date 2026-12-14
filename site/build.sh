@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Build the two live maps the landing page links to. Run from the repo root after `npm install && pip install -e .`
+# Run from a clean release checkout after npm ci and pip install -e '.[architecture]'.
 set -euo pipefail
 tmp=$(mktemp -d)
-git clone -q . "$tmp/keel"                      # a clean copy, so the map is named "keel" and holds no local paths
-keel analyze examples/shop --portable --out site/demo --quiet
-keel analyze "$tmp/keel" --portable --out site/keel-map --quiet
-rm -rf "$tmp"
-echo "built site/demo and site/keel-map; deploy the site/ folder as a static site"
+trap 'rm -rf "$tmp"' EXIT
+git clone -q . "$tmp/keel"
+repo="$tmp/keel"
+sample="$repo/tests/fixtures/topology"
+python -m keel analyze "$repo/examples/shop" --architecture --portable --out site/demo --quiet
+python -m keel analyze "$sample/orders" "$sample/dispatch" --architecture --lock-snapshot "$sample/locks.json" \
+    --schema-catalog "$sample/catalog.json" --portable --out site/topology --quiet
+python -m keel analyze "$repo" --portable --out site/keel-map --quiet
+echo "Built the shop, portfolio and Keel maps."
