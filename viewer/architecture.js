@@ -78,7 +78,7 @@
   project.append(make('small','Community'));
   const close=control('Close','close',()=>dlg.close(),true);
   tools.append(control('Toggle light and dark theme','theme',()=>document.querySelector('[data-tool=theme]')?.click(),true),close);
-  for(const [label,glyph] of [['Architecture','map'],['Business','Business'],['Portfolio','Portfolio'],['Insights','map']]){
+  for(const [label,glyph] of [['Architecture','map'],['Business','Business'],['Portfolio','Portfolio'],['Insights','info']]){
     const b=control(label,glyph,()=>mode(label));b.dataset.mode=label;
     pages.append(b);
   }

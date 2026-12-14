@@ -71,6 +71,11 @@ const assert=require("node:assert/strict");
       KEEL.architecture.journeys=[{name:'Order lookup',matches:1,id:route.id,tables:[]},
         {name:'Match needed',endpoint:'/orders',matches:2}];
     });
+    await page.locator('[data-mode=Insights]').click();
+    await page.locator('.insTabs button').filter({hasText:'Operations'}).click();
+    assert.match(await page.innerText('.insMain'),/Observed requests/);
+    await page.locator('.insTabs button').filter({hasText:'Executive'}).click();
+    assert.equal(await page.locator('.insKPIs strong').count(),4);
     await page.locator('[data-mode=Business]').click();
     assert.match(await page.innerText('.journeyLayout article'),/Order lookup/);
     assert.match(await page.innerText('.traceEvidence'),/2 attempts · Outside prediction/);
@@ -110,6 +115,10 @@ const assert=require("node:assert/strict");
       await changes.getByText("Show more changes").click();
       assert.equal(await changes.locator("button.breaking,button.risky").count(),21);
       assert.equal(await changes.locator("button:disabled").count(),3);  // removed operations have nothing left to open
+      await page.locator('[data-mode=Insights]').click();
+      await page.locator('.insTabs button').filter({hasText:'Review'}).click();
+      assert.match(await page.innerText('.insMain'),/21 API, migration or messaging risks/);
+      assert.equal(await page.locator('.insCard').filter({hasText:'Compatibility checks'}).locator('details').count(),21);
       assert.deepEqual(errors,[]);
     }
     console.log("Architecture checks passed");

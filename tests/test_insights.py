@@ -59,3 +59,21 @@ def test_read_span_is_not_a_write_or_proof_of_cause():
     assert result["operations"][0]["concurrentErrors"] == 1
     assert result["operations"][0]["p95"] == 180
     assert "writeAttempts" not in result["routes"][0]
+
+
+def test_business_goals_require_explicit_assumptions():
+    from keel import business
+
+    g = dict(nodes=[dict(id="x", name="Orders", kind="endpoint")], edges=[],
+             architecture=dict(journeys=[dict(name="Order", id="x")]),
+             config=dict(watch=[dict(endpoint="/orders", critical=True, targetSuccessPct=99, valueUSD=50)]))
+    business.attach(g)
+    traffic = dict(routes=[dict(id="x", count=20, failed=2)])
+    assert business.metrics(g, traffic)[0]["exposureUSD"] is None
+    g["config"]["watch"][0]["lossFraction"] = .25
+    business.attach(g)
+    assert business.metrics(g, traffic)[0] == dict(name="Order", success=90, meets=False, exposureUSD=25)
+    assert business.metrics(g, {})[0]["success"] is None
+    g["config"]["watch"][0]["lossFraction"] = 2
+    with pytest.raises(RuntimeError):
+        business.attach(g)

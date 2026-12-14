@@ -471,7 +471,7 @@ def build(g, roots, ref, locks=None, catalog=None):
 def before(g):
     """The code map as it was at the base commit: removed units back, added ones out."""
     nodes = [dict(n, change=None) for n in g["nodes"] if n.get("change") != "added"]
-    edges = [e for e in g["edges"] if e.get("change") != "added"]
+    edges = [dict(e, change=None) for e in g["edges"] if e.get("change") != "added"]
     return {"nodes": nodes, "edges": edges}
 
 
@@ -482,14 +482,13 @@ def attach(g, roots, head, locks, catalog=None, base=None):
         raise RuntimeError("--architecture needs three more packages: pip install 'sqlglot>=27,<30' 'graphql-core>=3.2,<3.3' 'python-hcl2>=7,<8' "
                            "(in a Keel checkout: pip install -e '.[architecture]')") from e
     g["architecture"] = build(g, roots, head, locks, catalog)
-    from . import lineage
+    from . import business, lineage
     lineage.summarize(g["architecture"])
     g["architecture"]["journeys"] = journeys.summarize(g)
+    business.attach(g)
     if base:
         from . import changes, decisions
         previous = before(g)
-        # Removed edges belong to the base map.
-        previous["edges"] = [dict(e, change=None) for e in previous["edges"]]
         previous["architecture"] = build(previous, roots, base)
         g["architecture"]["changes"] = changes.compare(previous["architecture"], g["architecture"], g, roots, head, base)
         g["architecture"]["review"] = decisions.review(g, previous)

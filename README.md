@@ -296,6 +296,8 @@ and multiple requests per customer. The result cannot establish actual lost reve
 
 ### Architecture intelligence
 
+See [Insights](docs/insights.md) for Helm overlays, transaction and messaging paths, pull request review, runtime calibration and executive briefs.
+
 Install with `python -m pip install -e '.[architecture]'` and run `python -m keel analyze path/to/api path/to/worker --architecture --serve`.
 Explore schema relationships, event channels, API contracts and deployment resources from the workspace menu.
 Keel applies SQL migrations in order, reads keys and indexes, and flags foreign keys with no index, dead-letter

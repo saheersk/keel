@@ -175,7 +175,8 @@ def summarize_rows(g, rows):
         operations.append(dict(id=nid, table=table, operation=operation, count=len(durations),
                                p95=round(p95, 2), errors=db_errors[key], concurrentErrors=correlations[key]))
     operations.sort(key=lambda row: (-row["concurrentErrors"], -row["p95"]))
-    return dict(operations=operations, replay=replay[-20:], successful=successful, routes=sorted(results, key=lambda x: (-x["failed"], -x["p95"])), skipped=skipped)
+    from .business import metrics
+    return dict(business=metrics(g, {"routes": results}), operations=operations, replay=replay[-20:], successful=successful, routes=sorted(results, key=lambda x: (-x["failed"], -x["p95"])), skipped=skipped)
 
 
 def snapshot(g, label):

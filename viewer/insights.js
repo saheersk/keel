@@ -14,7 +14,7 @@
   const resources=new Map(a.resources.map(n=>[n.id,n]));
   const units=new Map(g.nodes.map(n=>[n.id,n]));
   const sections=new Map();
-  let active='Topology';
+  let active=new URLSearchParams(location.search).get('insight')||'Topology';
   function render(root,go,open){
     const box=make('div',null,'archBoard intelligence');
     const tabs=make('div',null,'insTabs'),main=make('div',null,'insMain');
@@ -41,7 +41,7 @@
       drawSection({card,row,go,open});root.scrollTop=0;
     }
     for(const key of sections.keys())tabs.append(button(key,()=>draw(key)));
-    draw(active);
+    draw(sections.has(active)?active:"Topology");
     root.refreshActivity=()=>{
       if(!box.isConnected||root.hidden||!['Operations','Executive'].includes(active))return;
       if(main.contains(document.activeElement)||main.querySelector('details[open]')){
@@ -92,7 +92,26 @@
       d.append(make('summary',e.name+' · '+e.resources.length+' resources · '+(e.drift?e.drift.length+' differences in export':'No export')));
       for(const x of e.differences)row(d,x.resource,'Defaults → '+e.name+' · '+x.change);
       for(const x of e.drift||[])row(d,x.resource,'Export · '+x.change,null,true);
-      for(const [from,to] of e.edges)row(d,from,'→ '+to);
+      const select=make('select'),area=make('div');
+      select.setAttribute('aria-label','Simulate a workload outage in '+e.name);
+      const first=make('option','All workloads · simulate an outage');first.value='';select.append(first);
+      for(const key of e.resources.filter(id=>!id.includes('/Service/')))select.append(make('option',key));
+      function compare(){
+        area.replaceChildren();
+        const focus=select.value;
+        const affected=new Set(e.edges.filter(pair=>pair[1]===focus).map(pair=>pair[0]));
+        if(focus){
+          const unserved=[...affected].filter(name=>!e.edges.some(([s,t])=>s===name&&t!==focus));
+          area.append(make('p',affected.size+' matching services · '+unserved.length+' with no other mapped workload. This models loss of every replica, not a measured outage.'));
+        }
+        for(const [from,to] of e.edges){
+          if(focus&&!affected.has(from))continue;
+          const r=row(area,from,'→ '+to,()=>{select.value=to;compare()},to===focus);
+          r.title='Show services affected by losing this workload';
+        }
+        if(!e.edges.length)area.append(make('p','No service selectors matched.'));
+      }
+      select.onchange=compare;compare();d.append(select,area);
       env.append(d);
     }
   }]);
@@ -221,7 +240,11 @@
         const hi=points.findIndex(p=>p.rps>=rps);
         if(hi>=0&&rps>=points[0].rps){
           const b=points[hi],a=points[Math.max(0,hi-1)],f=a===b?0:(rps-a.rps)/(b.rps-a.rps);
-          row(d,'Interpolated p95',Math.round(a.p95+f*(b.p95-a.p95))+' ms');
+          const predicted=a.p95+f*(b.p95-a.p95), failure=a.fail+f*(b.fail-a.fail);
+          row(d,'Load test p95',Math.round(predicted)+' ms · '+(failure*100).toFixed(1)+'% failures');
+          const delta=r.p95-predicted;
+          row(d,'Observed minus expected',(delta>0?'+':'')+Math.round(delta)+' ms',null,delta>0);
+          if(delta>Math.max(10,predicted*.2))d.append(make('p','Latency exceeds the interpolated baseline by more than 20%. Compare request mix and database spans before adding capacity.'));
         }else d.append(make('p',rps>last.rps?'Above tested range. Run a higher-rate load test.':'Below tested range. Collect a lower-rate baseline.'));
         if(!passing||rps>passing.rps*.8){
           d.append(make('p','Check slow operations first. If CPU is saturated, test another replica with the same workload before deploying.'));
@@ -230,5 +253,73 @@
       }
     }
     if(!matched)capacity.append(make('p','Supply --window-seconds and --calibration with a complete traffic sample.'));
+  }]);
+})();
+
+(()=>{
+  if(!window.keelInsightParts)return;
+  const {sections,make,button,g,a,units}=window.keelInsightParts;
+  sections.set('Executive',['Business reliability','Request-level evidence for watched actions. Shared dependencies and risks are inferred from code.',({card,row,open})=>{
+    const data=a.business,rt=g.runtime;
+    const scores=make('div',null,'insKPIs');
+    const metrics=rt?.business||[];
+    const assessed=metrics.filter(m=>m.meets!=null);
+    for(const [name,value,note] of [
+      ['Watched actions',a.journeys.length,a.journeys.filter(j=>j.critical).length+' critical'],
+      ['Targets met',assessed.length?assessed.filter(m=>m.meets).length+' / '+assessed.length:'—','With matched traffic and targets'],
+      ['Shared dependencies',data.dependencies.filter(d=>d.journeys.length>1).length,'Used by multiple actions'],
+      ['Review queue',data.priorities.length,'Linked product findings']
+    ]){
+      const tile=button('',()=>{
+        const target=name==='Review queue'?priorities:name==='Shared dependencies'?dependencies:goals;
+        target.tabIndex=-1;
+        if(name==='Targets met')for(const [i,d] of [...goals.querySelectorAll('details')].entries())d.open=metrics[i]?.meets!=null;
+        if(name==='Watched actions')for(const d of goals.querySelectorAll('details'))d.open=true;
+        target.focus({preventScroll:true});target.scrollIntoView({block:'nearest'});
+      });tile.append(make('small',name),make('strong',value),make('small',note));scores.append(tile);
+    }
+    const goals=card('Customer journeys',g.meta.example?'Synthetic traffic and illustrative assumptions.':'A successful response does not guarantee a completed customer action.');
+    goals.before(scores);
+    if(!a.journeys.length)goals.append(make('p','Configure watch entries in keel.json to link business goals.'));
+    for(const [i,j] of a.journeys.entries()){
+      const stats=rt?.business?.[i],sample=rt?.routes?.find(r=>r.id===j.id);
+      const details=make('details');details.open=stats?.meets===false;goals.append(details);
+      const result=stats?.success==null?(j.id?'No sample':'Check mapping'):stats.success.toFixed(2)+'% success';
+      details.append(make('summary',(j.critical?'Critical · ':'')+j.name+' · '+result));
+      if(j.id)row(details,'Inspect route',j.endpoint,()=>open(j.id,'load'));
+      if(sample)row(details,'Requests',sample.failed+' errors / '+sample.count+' · '+sample.p95+' ms p95');
+      if(j.target!=null)row(details,'Target '+j.target+'%',stats?.meets==null?'Unknown':stats.meets?'Met':'Below target',null,stats?.meets===false);
+      if(stats?.exposureUSD!=null)row(details,'Estimated exposure','$'+stats.exposureUSD.toFixed(2)+' · '+sample.failed+' × $'+j.unitValue+' × '+j.lossFraction);
+      else details.append(make('p','Exposure needs traffic, valueUSD and lossFraction.'));
+    }
+    goals.append(make('p','Sample estimates can overlap and include retries. Do not add them together as lost revenue.'));
+    const dependencies=card('Shared dependencies','Sorted by the number of critical actions relying on each resource.');
+    const extra=make('details');extra.append(make('summary','More dependencies'));
+    data.dependencies.forEach((d,i)=>row(i<5?dependencies:extra,units.get(d.id)?.name,d.critical+' critical · '+d.journeys.length+' total',()=>open(d.id)));
+    if(data.dependencies.length>5)dependencies.append(extra);
+    if(!data.dependencies.length)dependencies.append(make('p','No dependencies linked to watched actions.'));
+    const priorities=card('Engineering priorities','Critical actions first, then severity and reach. Select an issue to review it.');
+    for(const f of data.priorities.slice(0,15))row(priorities,f.title,f.severity+' · '+f.reach+' actions',()=>open(f.node,'issues'),f.severity==='high');
+    if(!data.priorities.length)priorities.append(make('p','No mapped product findings on these actions.'));
+    const trend=card('Engineering trend','Findings per 100 mapped units, in the order supplied.');
+    const points=g.history||[],rate=p=>100*p.issues/Math.max(1,p.units);
+    const max=Math.max(1,...points.map(rate));
+    for(const p of points){
+      const r=row(trend,p.label,p.issues+' findings · '+rate(p).toFixed(1)+'/100');
+      r.style.borderImage='linear-gradient(to right,var(--accent) '+100*rate(p)/max+'%, var(--border) 0) 1';
+      r.style.borderTopWidth='3px';
+    }
+    if(!points.length)trend.append(make('p','Add --history with ordered Git refs to compare releases.'));
+    trend.append(button('Download brief',()=>{
+      const lines=['# Business reliability',g.meta.example?'Synthetic demonstration':'Mapped request sample'];
+      for(const section of [goals,dependencies,priorities,trend]){
+        lines.push('','## '+section.querySelector('h3').textContent);
+        for(const node of section.querySelectorAll('summary,.insRow,p')){
+          lines.push('- '+(node.classList.contains('insRow')?[...node.children].map(c=>c.textContent).join(' · '):node.textContent));
+        }
+      }
+      const link=make('a');link.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/plain'}));
+      link.download='keel-business-brief.txt';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+    }));
   }]);
 })();

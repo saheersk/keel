@@ -29,7 +29,7 @@ def cmd_analyze(args) -> None:
     g = pipeline.build(args.repo, args.base, args.head, args.coverage, local_paths=not args.portable, repos=args.repos)
     from .deployments import environments
     profiles = environments(args.helm_chart, args.overlay, args.deployed, args.namespace)
-    if profiles or args.architecture or args.lock_snapshot or args.schema_catalog or contract:
+    if profiles or args.executive or args.architecture or args.lock_snapshot or args.schema_catalog or contract:
         from . import architecture, config
         roots, _ = pipeline.repository_roots(args.repo.resolve(), args.repos, config.load(args.repo))
         architecture.attach(g, roots, args.head, args.lock_snapshot, args.schema_catalog, base=args.base)
@@ -37,6 +37,8 @@ def cmd_analyze(args) -> None:
             g["architecture"]["environments"] = profiles
     from . import planning
     planning.attach(g, args.infra, args.calibration)
+    if args.window_seconds is not None and not 0 < args.window_seconds < float("inf"):
+        raise RuntimeError("--window-seconds must be finite and positive.")
     if args.telemetry:
         g["runtime"] = runtime.summarize(g, args.telemetry)
         g["runtime"]["seconds"] = args.window_seconds
@@ -46,6 +48,9 @@ def cmd_analyze(args) -> None:
     out = args.out or (args.repo / ".keel")
     site.write(g, out)
     md = report.render(g)
+    if args.executive:
+        from .business import report as executive_report
+        args.executive.write_text(executive_report(g), encoding="utf-8")
     if args.report:
         args.report.write_text(md)
     if args.sarif:
@@ -180,6 +185,7 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--window-seconds", type=float, help="duration of the complete telemetry sample")
     a.add_argument("--history", nargs="+", help="ordered git refs for the architecture timeline")
     a.add_argument("--coverage", type=Path, help="coverage.py JSON, Istanbul JSON or LCOV, for measured line coverage")
+    a.add_argument("--executive", type=Path, help="write a Markdown brief for watched business actions (implies architecture)")
     a.add_argument("--report", type=Path, help="also write the Markdown report to this file")
     a.add_argument("--no-cache", action="store_true", help="analyze from scratch; do not read or write the cache (~/.cache/keel)")
     a.add_argument("--sarif", type=Path, help="also write findings as SARIF 2.1.0 (GitHub code scanning and other CI tools)")
