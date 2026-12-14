@@ -3,6 +3,10 @@
   const data=window.KEEL.architecture;
   if(!data)return;
   const {resources,links,warnings}=data;
+  const findings=data.findings||[],corrections=data.corrections||{};
+  const noted=new Map();
+  for(const f of findings){if(!noted.has(f.resource))noted.set(f.resource,[]);noted.get(f.resource).push(f)}
+  const VERIFY=/Inferred|Unresolved|Shared channel|Naming convention/;
   const byId=new Map(resources.map(n=>[n.id,n]));
   const adjacent=new Map(resources.map(n=>[n.id,[]]));
   for(const e of links){
@@ -39,7 +43,7 @@
     back:'M20 12H4m7-7-7 7 7 7',close:'M6 6l12 12m0-12L6 18',
     map:'M3 4h6v6H3zM15 14h6v6h-6zM9 7h3a6 6 0 0 1 6 6v1',
     Business:'M3 4v16h18M7 16v-4m5 4V6m5 10V9',
-    Enterprise:'M4 21V4h11v17m0-12h5v12M2 21h20M8 8h3M8 12h3M8 16h3',
+    Portfolio:'M4 21V4h11v17m0-12h5v12M2 21h20M8 8h3M8 12h3M8 16h3',
     theme:'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zM12 3v18',
     next:'M9 5l7 7-7 7',info:'M12 21a9 9 0 1 0 0-18 9 9 0 1 0 0 18M12 11v5M12 8v.1',
     copy:'M8 8h12v13H8zM5 16H3V3h12v2'
@@ -68,13 +72,11 @@
     if(s)show(s.tab,s.node,false,s.scope,s.q);
   },true);
   project.append(make('i'),make('strong','Keel'),make('span',g.meta.name));
-  const edition=make('small','Community');
-  project.append(edition);
+  project.append(make('small','Community'));
   const close=control('Close','close',()=>dlg.close(),true);
   tools.append(control('Toggle light and dark theme','theme',()=>document.querySelector('[data-tool=theme]')?.click(),true),close);
-  for(const [label,glyph] of [['Architecture','map'],['Business','Business'],['Portfolio','Enterprise']]){
+  for(const [label,glyph] of [['Architecture','map'],['Business','Business'],['Portfolio','Portfolio']]){
     const b=control(label,glyph,()=>mode(label));b.dataset.mode=label;
-    if(label==='Portfolio')b.append(make('small','Preview'));
     pages.append(b);
   }
   head.append(project,pages,tools);
@@ -116,23 +118,23 @@
   search.oninput=drawList;
   const hints={
     Organization:'Select a repository to see cross-repository code links and candidate event flows. Name matches need verification.',
-    Schema:'Foreign keys are declarations. Query joins show how SQL uses columns. Review migrations before assuming a relationship is deployed.',
-    Messaging:'Channels are grouped by literal name. Check broker, environment, routing rules and topic overrides before relying on a path.',
+    Schema:'Foreign keys are declarations, with one-to-one or many-to-one taken from primary keys, unique constraints and indexes. Query joins show how SQL uses columns. SQL migrations apply in file order; supply a database export to check what is deployed.',
+    Messaging:'Channels are grouped by literal name. Consumer groups, dead-letter and retry routes come from code and naming. Check broker, environment and topic overrides before relying on a path.',
     Contracts:'Definitions and candidate clients from source files. A matching name does not verify compatibility.',
     Infrastructure:'Resources declared in project files. These may differ from deployed infrastructure.',
     Locks:'Lock requests come from SQL. Only imported snapshots show observed waiting sessions. A wait alone does not prove a deadlock.',
     Code:'Source units with evidence in the architecture map.'
   };
   // A two-column projection keeps cycles and self-references visible without recursive layout.
+  const kinds={
+    Schema:['Foreign key','Query join'],
+    Organization:['Cross-repository'],
+    Infrastructure:['Builds from','Depends on','Runs role','Selects workloads','Resource reference'],
+    Messaging:['Consumed by','Publishes','Publishes changes','Captures changes','Binds queue','Dead-letters to','Retries through'],
+    Contracts:['Calls','Route match'],
+    Locks:['Blocked by','Waiting on','Lock request']
+  };
   function overview(key){
-    const kinds={
-      Schema:['Foreign key','Query join'],
-      Organization:['Cross-repository'],
-      Infrastructure:['Builds from','Depends on','Runs role','Selects workloads','Resource reference'],
-      Messaging:['Consumed by','Publishes','Publishes changes','Captures changes','Binds queue'],
-      Contracts:['Calls','Route match'],
-      Locks:['Blocked by','Waiting on','Lock request']
-    };
     const options=kinds[key]||[];
     const relevant=links.filter(e=>options.includes(e.kind));
     if(!relevant.length)return;
@@ -257,7 +259,9 @@
       caption.append(icon(imageType(node)),make('strong',node.name));
       focus.append(caption);
       if(node.file)focus.append(make('p',file(node)));
-      if(!node.declared)focus.append(make('small','Referenced only'));
+      if(node.dropped)focus.append(make('small','Dropped · '+node.dropped,'flag'));
+      else if(!node.declared&&!node.database&&node.repo)focus.append(make('small','Referenced only'));
+      if(node.database)focus.append(make('small',node.database,node.database.startsWith('Matches')?'ok':'flag'));
       const fields=Object.entries(node.fields);
       if(fields.length){
         const columns=make('section',null,'archFields');
@@ -268,6 +272,21 @@
           columns.append(col);
         }
         focus.append(columns);
+      }
+      if(node.indexes?.length){
+        const keys=make('section',null,'archFields archKeys');
+        keys.append(make('h4','Keys and indexes'));
+        for(const k of node.indexes){
+          const row=make('div');row.append(make('span',k.columns.join(', ')),make('small',k.kind));
+          if(k.name)row.title=k.name;
+          keys.append(row);
+        }
+        focus.append(keys);
+      }
+      for(const f of noted.get(node.id)||[]){
+        const note=make('p',null,'archNote');
+        note.append(make('strong',f.title),make('span',f.detail));note.title='Finding id for keel.json: '+f.id;
+        focus.append(note);
       }
       if(node.unit)focus.append(control('Open source','Code',()=>openUnit(node.unit,'code')));
       if(key==='Organization'){
@@ -294,7 +313,9 @@
         cap.append(make('span',grouped.size));lane.append(cap);
         if(!grouped.size)lane.append(make('small',edges.length?'No links in this direction':'No relationships mapped','archEmpty'));
         let limit=4;
-        const entries=[...grouped.values()];
+        // the open section's own relationships first, so Locks leads with lock links
+        const own=batch=>batch.some(x=>(kinds[key]||[]).includes(x.kind))?0:1;
+        const entries=[...grouped.values()].sort((a,b)=>own(a)-own(b));
         function more(start){
           for(const batch of entries.slice(start,limit)){
             const e=batch[0],n=other(e);
@@ -303,7 +324,8 @@
             const label=make('strong',n.name);
             const types=[...new Set(batch.map(x=>x.kind))].join(' · ');
             const kinds=make('small',types);
-            if(batch.some(x=>/Inferred|Unresolved|Shared channel/.test(x.evidence)))kinds.append(make('em','Verify'));
+            if(batch.some(x=>VERIFY.test(x.evidence)))kinds.append(make('em','Verify'));
+            else if(batch.every(x=>x.evidence==='Confirmed by team'))kinds.append(make('em','Confirmed','ok'));
             card.append(kinds,label);
             if(e.detail)card.append(make('span',e.detail));
             const proof=make('details');
@@ -349,7 +371,7 @@
   }
   let observer=new ResizeObserver(()=>{});
   function dashboard(){
-    const enterprise=page==='Portfolio';
+    const portfolio=page==='Portfolio';
     report.replaceChildren();
     const box=make('div',null,'archBoard');
     const endpoints=[...units.values()].filter(n=>n.kind==='endpoint'&&n.change!=='removed');
@@ -358,12 +380,12 @@
     const reach=n=>Number.isFinite(n?.tests);
     const gaps=endpoints.filter(n=>n.tests===0);
     const matched=watched.filter(w=>w.matches===1);
-    const ambiguous=links.filter(e=>['Inferred','Unresolved','Shared channel name'].includes(e.evidence));
+    const ambiguous=links.filter(e=>VERIFY.test(e.evidence));
     const repos=lists.Organization;
     const cross=links.filter(e=>e.kind==='Cross-repository');
-    box.append(make('small',enterprise?'ENTERPRISE PREVIEW   /   LOCAL SNAPSHOT':'COMMUNITY   /   BUSINESS VIEW','archEyebrow'),
-      make('h1',enterprise?'Repository portfolio':'Customer journeys'),
-      make('p',enterprise?'Explore relationships across the loaded repositories. This local preview has no accounts, permissions or hosted team data.':
+    box.append(make('small',portfolio?'COMMUNITY   /   PORTFOLIO':'COMMUNITY   /   BUSINESS VIEW','archEyebrow'),
+      make('h1',portfolio?'Repository portfolio':'Customer journeys'),
+      make('p',portfolio?'Repositories, the connections between them, and what needs attention. Everything comes from source files and the exports you supplied.':
         'See which actions have linked tests, what they may change and where evidence is missing.'));
     const stats=make('div',null,'archStats');
     function stat(title,value,note,warning=false){
@@ -372,11 +394,12 @@
       card.classList.toggle('flag',warning);
       stats.append(card);
     }
-    if(enterprise){
+    if(portfolio){
       stat('Repositories',repos.length,'Included in this map');
-      stat('Connections',cross.length,'Cross-repository groups');
+      stat('Findings',findings.length,findings.length?'Schema and messaging candidates':'None in this map',findings.length>0);
       stat('Needs verification',ambiguous.length,'Candidate or unresolved links',ambiguous.length>0);
-      stat('Parsing gaps',warnings.length,'Skipped or partial files',warnings.length>0);
+      stat('Team corrections',(corrections.confirmed||0)+(corrections.ignored||0)+(corrections.hidden||0),
+        corrections.unmatched?.length?corrections.unmatched.length+' rules matched nothing':'From keel.json',!!corrections.unmatched?.length);
     }else{
       stat('Journeys matched',watched.length?matched.length+' / '+watched.length:'—',watched.length?'Configured watch list':'No watch list configured');
       stat('APIs without tests',endpoints.some(reach)?gaps.length:'—',(k=>k+(k===1?' API':' APIs')+' with test evidence')(endpoints.filter(reach).length),gaps.length>0);
@@ -393,13 +416,28 @@
       const name=make('span');name.append(make('strong',title),make('small',sub));
       item.append(icon(glyph),name,make('em',badge,warning?'flag':''),icon('next'));group.append(item);
     };
-    if(enterprise){
-      const portfolio=section('Repository inventory','Counts are based on resources in the selected repositories.');
+    if(portfolio){
+      const found=section('Architecture findings','Candidates, not verdicts. Each comes from a declaration, a literal name or a supplied export. To hide one that is not a problem, add its id to architecture.ignore in keel.json.');
+      if(!findings.length)found.append(make('p','No findings. Supply --schema-catalog to compare with the deployed database.'));
+      const glyphs={'Foreign key without index':'Schema','Only in database':'Schema','Not in database export':'Schema'};
+      let shown=0;
+      function moreFindings(){
+        for(const f of findings.slice(shown,shown+12)){
+          const n=byId.get(f.resource);
+          row(found,glyphs[f.kind]||'Messaging',f.title+' · '+n.name,[f.detail,f.file?file(f):''].filter(Boolean).join(' · '),f.kind,()=>go(n),true);
+          found.lastChild.title='Finding id for keel.json: '+f.id;
+        }
+        shown+=12;
+        if(findings.length>shown){const next=button('Show more findings',()=>{next.remove();moreFindings()});found.append(next)}
+      }
+      moreFindings();
+      if(corrections.unmatched?.length)found.append(make('p','keel.json rules that matched nothing: '+corrections.unmatched.join(' · '),'flag'));
+      const inventory=section('Repository inventory','Counts are based on resources in the selected repositories.');
       for(const repo of repos){
         const local=resources.filter(n=>n.repo===repo.name);
         const apis=endpoints.filter(n=>(n.repo||g.meta.name)===repo.name);
         const linked=cross.filter(e=>e.source===repo.id||e.target===repo.id);
-        row(portfolio,'Organization',repo.name,
+        row(inventory,'Organization',repo.name,
           apis.length+' APIs · '+local.filter(n=>n.kind==='Table'&&n.declared).length+' tables · '+local.filter(n=>category(n)==='Infrastructure').length+' infrastructure resources',
           linked.length+' connections',()=>go(repo));
       }
@@ -446,7 +484,6 @@
   function mode(label){
     page=label;
     for(const b of pages.children)b.setAttribute('aria-pressed',String(b.dataset.mode===label));
-    edition.textContent=label==='Portfolio'?'Enterprise preview':'Community';
     nav.hidden=body.hidden=label!=='Architecture';report.hidden=!body.hidden;
     if(body.hidden)dashboard();
     else if(!tab)show('Organization');

@@ -1,4 +1,4 @@
-// Run against the generated two-repository sample in docs/architecture-intelligence.md.
+// Run against the generated two-repository sample in docs/architecture-intelligence.md (with --lock-snapshot and --schema-catalog).
 const {chromium}=require("playwright");
 const {pathToFileURL}=require("node:url");
 const path=require("node:path");
@@ -20,7 +20,8 @@ const assert=require("node:assert/strict");
     assert.equal(await page.locator(".archModes button").count(),3);
     assert.equal(await page.locator(".topoDiagram").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length),3);
     await page.getByText("View all relationships",{exact:true}).click();
-    assert.equal(await page.locator(".relBoard path").count(),3);
+    // four foreign keys (one of them one-to-one) and one query join
+    assert.equal(await page.locator(".relBoard path").count(),5);
     await page.getByText("View selected resource",{exact:true}).click();
     await select("Order changes");
     await select("shop.public.orders");
@@ -31,6 +32,22 @@ const assert=require("node:assert/strict");
     assert.match(await page.innerText(".topoDiagram"),/830 ms/);
     await section("Organization");
     assert.match(await page.innerText(".topoDiagram"),/Cross-repository/);
+    await page.locator(".topoBody>section:first-child button").filter({hasText:"dispatch"}).click();
+    assert.equal(await page.locator(".archLink em.ok").innerText(),"Confirmed");
+    // a migration that drops a table, and a finding on the selected resource
+    await section("Schema");
+    await page.locator(".topoBody>section:first-child button").filter({hasText:"public.audit_log"}).click();
+    assert.match(await page.innerText(".topoDiagram article"),/Dropped · orders\/migrations\/V10__cleanup.sql:2/);
+    await page.locator(".topoBody>section:first-child button").filter({hasText:"public.payments"}).click();
+    assert.match(await page.innerText(".topoDiagram article"),/Foreign key with no index on order_id/);
+    await section("Messaging");
+    await page.locator(".topoBody>section:first-child button").filter({hasText:/^payments\.DLT/}).click();
+    assert.match(await page.innerText(".topoDiagram article"),/Dead-letter messages are never read/);
+    // everything is Community, and Portfolio lists the findings
+    await page.locator(".archModes [data-mode=Portfolio]").click();
+    assert.doesNotMatch(await page.innerText(".topology"),/Enterprise|Preview/);
+    assert.equal(await page.locator(".archReview").first().locator("button").count(),6);
+    await page.locator(".archModes [data-mode=Architecture]").click();
     for(const width of [1024,390]){
       await page.setViewportSize({width,height:800});
       assert(await page.locator(".topology").evaluate(el=>el.scrollWidth<=el.clientWidth+1));

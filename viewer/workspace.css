@@ -1144,8 +1144,16 @@ dialog.topology{width:min(1380px,96vw);height:min(900px,94dvh);max-height:94dvh;
 .archFields{margin-top:12px;border-top:1px solid var(--border)}
 .archFields div{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--border);font:var(--fs-sm)/1.45 ui-monospace,monospace;color:var(--text)}
 .archFields div:last-child{border-bottom:0}
-.archFields small{text-align:right;font-family:inherit}
+.archFields small{text-align:right;font-family:inherit;min-width:0}
+.archFields div>span{flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .archFields .primaryKey span{color:var(--accent);font-weight:650}
+.topoDiagram article>small.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}
+.topoDiagram article>small+small{margin-left:6px}
+.archKeys{margin-top:14px}
+.archKeys h4{margin:8px 0 2px;font-size:var(--fs-xs);font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)}
+.archKeys div{font-size:var(--fs-xs)}
+.topoDiagram article>p.archNote{display:grid;gap:2px;margin-top:10px;font-family:inherit;overflow-wrap:normal;padding:8px 10px;border-radius:var(--r-md);border:1px solid color-mix(in srgb,var(--warn) 45%,var(--border));background:color-mix(in srgb,var(--warn) 8%,transparent);font-size:var(--fs-xs);line-height:1.45;color:var(--text-2)}
+.archNote strong{color:var(--warn);font-size:var(--fs-sm)}
 .topoDiagram article>button{display:flex;align-items:center;gap:8px;width:100%;margin-top:8px}
 .topoDiagram article>button:first-of-type{margin-top:12px}
 .archLane{min-width:0}
@@ -1159,8 +1167,9 @@ dialog.topology{width:min(1380px,96vw);height:min(900px,94dvh);max-height:94dvh;
 .archLink>button:hover{border-color:var(--accent)}
 .archLink>button small{display:flex;align-items:center;gap:6px}
 .archLink>button em{font-style:normal;font-weight:650;padding:0 6px;border-radius:999px;color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent)}
+.archLink>button em.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}
 .archLink>button strong{color:var(--text);font-size:var(--fs-md);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.archLink>button>span{font:var(--fs-xs)/1.4 ui-monospace,monospace;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.archLink>button>span{font:var(--fs-xs)/1.4 ui-monospace,monospace;color:var(--text-2);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 .archLink details{padding:0 11px}
 .archLink summary{cursor:pointer;padding:3px 0;font-size:var(--fs-xs);color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .archLink summary:hover{color:var(--text-2)}
