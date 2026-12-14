@@ -1,5 +1,32 @@
 # Keel releases
 
+## v2.7.0
+
+**Architecture intelligence preview (opt-in).** `keel analyze <repo> [<repo>...] --architecture` reads source files, with no database, broker or cluster connection, and links what the code map alone cannot see:
+
+- **Schema:** tables, foreign keys, SQLAlchemy models, query joins and row locks.
+- **Messaging:** literal Kafka and RabbitMQ calls, exchange bindings, Debezium CDC and default topics.
+- **Contracts:** OpenAPI paths, GraphQL operations, proto services and common tRPC patterns.
+- **Infrastructure:** Dockerfile stages, Compose, Kubernetes selectors, Terraform references and Ansible roles.
+- **Locks:** static lock requests, plus an optional offline wait snapshot (`--lock-snapshot`).
+- **Organization:** cross-repository code links and shared channel names.
+
+Every link keeps its evidence and file; guessed or name-only matches are marked **Verify**.
+
+Open it from **Brief → Explore architecture** or the workspace menu. The selected resource sits in the middle, with incoming links on the left and outgoing on the right. **Business** lists configured journeys and test gaps; **Portfolio** (Enterprise preview) lists repositories and the links to verify.
+
+It needs three optional packages:
+
+```bash
+pip install 'sqlglot>=27,<30' 'graphql-core>=3.2,<3.3' 'python-hcl2>=7,<8'
+```
+
+See `docs/architecture-intelligence.md` for the sample, what is supported and the limits.
+
+```bash
+pipx install --force https://github.com/saheersk/keel/releases/download/v2.7.0/keel_code_map-2.7.0-py3-none-any.whl
+```
+
 ## v2.6.0
 
 - Explore, Review and Simulate workspaces with service grouping, flow highlighting, layout controls and architecture comparisons.
