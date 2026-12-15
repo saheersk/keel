@@ -141,6 +141,7 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
         "gateways": system.gateways(cur.get("proxies", []), nodes, cur.get("ports", {}), cfg),
         "infra": system.infra(cfg),
         "skippedFiles": cur.get("skippedFiles", []),
+        "notices": cur.get("notices", []),  # parts of the code keel could not read, shown at the top of the viewer
         "issues": structural_issues(nodes, edges),
         "merges": merges.recent(repo, head or "HEAD") if change is None else [],  # the PR map lists these
         "callers": reach.breakdown(nodes, edges, cur.get("unresolvedCalls")),

@@ -61,6 +61,8 @@ def build(g: dict) -> list:
 def _overview(g, by) -> dict:
     apps = sorted({n.get("app") for n in by["page"] if (n.get("app") or "").strip()})
     server = len(by["handler"]) + len(by["function"]) + len(by["service"])
+    if g.get("notices"):  # part of the code could not be read: "API only" or "a library" would be wrong
+        return _section("overview", "Partial map", "warn", "Part of this repository could not be read.", g["notices"])
     if by["endpoint"] and not by["page"]:
         return _section("overview", "API only", "info", "API only (no screens in this repo).", [f"{len(by['endpoint'])} endpoints and {len(by['table'])} tables or collections."])
     if by["page"] and not by["endpoint"]:

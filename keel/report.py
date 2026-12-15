@@ -23,6 +23,7 @@ def header(g: dict, by_id: dict) -> list:
         f"{k['page']} screens · {k['component']} components · {k['endpoint']} endpoints · "
         f"{k['handler'] + k['function'] + k['service']} backend functions · {k['table']} tables · {len(g['edges'])} links",
         "",
+        *[line for n in g.get("notices", []) for line in (f"> **Partial map:** {n}", "")],
     ]
 
 
