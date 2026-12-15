@@ -1532,3 +1532,13 @@ body.changeOpen #changeBtn{color:var(--cyan);background:color-mix(in srgb,var(--
  #top #views button[data-view]{font-size:0;gap:0;padding-inline:5px}
  #top #views button[data-view] svg{display:block;width:15px;height:15px}
 }
+/* Less frequent tools live in one menu beside search. */
+#toolMenu{position:fixed;z-index:60;display:grid;gap:2px;min-width:230px;padding:6px;background:var(--glass,var(--surface));border:1px solid var(--edge);border-radius:12px;box-shadow:0 14px 40px #0008;backdrop-filter:blur(14px)}
+#toolMenu[hidden]{display:none}
+#toolMenu button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:1px solid transparent;border-radius:8px;padding:8px 10px;color:var(--text);font:500 13px system-ui;cursor:pointer}
+#toolMenu button svg{flex:none;color:var(--dim)}
+#toolMenu button:hover,#toolMenu button:focus-visible{background:var(--surface);outline:none;border-color:var(--edge)}
+#toolMenu button[aria-pressed=true]{color:var(--cyan)}
+#toolMenu button[aria-pressed=true] svg{color:var(--cyan)}
+#toolMenu button[aria-pressed=true]::after{content:"On";margin-left:auto;font-size:11px;color:var(--cyan)}
+#moreTools[aria-expanded=true]{color:var(--cyan);background:var(--surface)}

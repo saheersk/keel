@@ -857,7 +857,7 @@
   $("#meta").textContent = [G.meta.name, G.meta.branch, nodes.length.toLocaleString()+" units"].filter(Boolean).join("  /  ");
   function renderViews() {
     $("#views").innerHTML = Object.entries(VIEWS).filter(([, v]) => !v.hidden).map(([k, v], i) => `<button data-view="${k}" class="${state.view === k ? "on" : ""}" title="${v.label} view (key ${i + 1})">${v.label}</button>`).join("") +
-      '<button data-view="city" title="Explore Keel Skyline">Skyline</button>';
+      '<button data-view="city" title="Open Keel Skyline full screen (key 4)" aria-haspopup="dialog">Skyline ↗</button>';
   }
   $("#meta").onclick = (e) => { if (e.target.closest("[data-unscope]")) { state.scope = null; refresh(); fit(); } };
   $("#views").onclick = (e) => { const b = e.target.closest("[data-view]"); if (b) window.keelChange?.close(); if (b && b.dataset.view !== state.view) applyView(b.dataset.view); };
@@ -883,7 +883,7 @@
     ...(G.actions ? [["work","Health",liveFindings.length]] : []),
 
     ["impact", "PR map", G.diff?.changed.length ?? ""],
-    ["explore", "Explore", nodes.length],
+    ["explore", "Units", nodes.length],
     ["tests", "Tests", cov ? `${fmtPct(headCov())}%` : "–", cov && fmtPct(headCov()) < 60],
     ["issues", "Issues", liveFindings.length, liveFindings.some((f) => f.severity === "high")],
     ["people", "People", authors.length],
@@ -2547,7 +2547,7 @@
     }
     if (state.tour && e.key === "ArrowRight") tourMove(1);
     if (state.tour && e.key === "ArrowLeft") tourMove(-1);
-    if (!state.tour && ["1", "2", "3"].includes(e.key) && !e.metaKey && !e.ctrlKey) applyView(["map", "3d", "system"][+e.key - 1]);
+    if (!state.tour && ["1", "2", "3", "4"].includes(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) applyView(["map", "3d", "system", "city"][+e.key - 1]);
   });
   addEventListener("resize", () => { if(state.tour) return sizeTourMap(); graph.width(innerWidth).height(innerHeight); bloom.setSize(innerWidth, innerHeight); });
 

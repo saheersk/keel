@@ -1,5 +1,15 @@
 # Keel releases
 
+## v2.21.0
+
+- Keep the toolbar short: search stays in the bar, and link, focus, theme, motion, presentation and shortcuts move into a **More** (⋯) menu.
+- Rename the side-rail tab that lists every unit from **Explore** to **Units**, so it no longer shares a name with the Explore workspace.
+- Hover a Skyline tower to see its file, unit count and issues before you click.
+- Open Skyline with key **4**. Its button is marked ↗ because it opens full screen.
+- Show "Building the skyline…" until the first frame is drawn.
+- Centre the Skyline overview on the whole city and fit it to the screen, so projects with few folders fill the view on phones and laptops.
+- Say once that Skyline's moving lights are sampled code links, not live traffic.
+
 ## v2.20.0
 
 - Explore folders and files in Keel Skyline with a guided flight, clickable towers, search, issues and a change overlay when a comparison is loaded.
