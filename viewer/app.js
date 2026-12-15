@@ -457,7 +457,7 @@
     .onNodeRightClick((n,event)=>{event.preventDefault();window.keelMenu?.(n.id,event)})
     .onNodeClick(n => state.tour ? tourMove(state.tour.steps.findIndex(s=>s.id===n.id)-state.tour.i) : inspect(n))
     .onBackgroundClick(() => { if (!state.tour) select(null); })
-    .onEngineTick(() => { batch.move = true; })
+    .onEngineTick(() => { batch.move = true; batch.project = true; })
     .onEngineStop(() => { if (state.fitPending) { state.fitPending = false; fit(); } })
     .cooldownTicks(large?65:110).warmupTicks(1);
   graph.d3Force("charge").strength(-60).distanceMax(520);
@@ -491,7 +491,7 @@
     colors.set(str, v = [c.r, c.g, c.b, a]);
     return v;
   }
-  function repaint() { batch.paint = true; }
+  function repaint() { batch.paint = true; batch.labels = null; }
   function paintUnits() {
     looks.clear();
     const groups = new Map();
@@ -601,6 +601,7 @@
     }
     graph.resumeAnimation();
     state.view = view;
+    scheduleLabels();
     // a chosen unit shows its whole request path, not just the Map folder it was picked in
     if(state.tab==="routes"||state.sel)state.scope=null;
     for (const [k, g] of Object.entries(scenery)) g.visible = k === view;
@@ -703,54 +704,73 @@
     $("#floors").innerHTML = LAYERS.map((l, i) => perFloor[i] && (counts[i] || state.hiddenFloors.has(i)) ? `<div class="fl ${!counts[i]?"empty":""} ${state.hiddenFloors.has(i) ? "off" : ""} ${state.focusFloor === i ? "focus" : ""}" data-floor="${i}" style="--c:${floorColor(i)}" title="click: highlight this floor">
         <span class="no">${i + 1}</span><div><span class="nm">${esc(l.name)}</span><span class="ct" title="Visible / total · ${counts[i]} / ${perFloor[i]}">${counts[i]}</span><span class="ab">${esc(l.about)}</span></div>
         <span class="eye" data-eye="${i}" title="${state.hiddenFloors.has(i) ? "show" : "hide"} this floor">${state.hiddenFloors.has(i) ? "◌" : "◉"}</span></div>` : "").join("");
+    batch.panels=Array.from($("#floors").children);
   }
   const tmp = new THREE.Vector3();
   // Project labels in CSS pixels so zoom never makes the text unreadable.
   const names=document.createElement("div");
   names.id="nodeNames";document.body.append(names);
-  let lastNames=0;
+  // Cache the ranking until visibility, focus or the graph changes. During
+  // motion update only transforms, keeping each button tied to its own node.
+  const labelPool=new Map();
+  const labelKinds=new Set(["endpoint","page","table","external","job","missing_endpoint","handler","service","queue"]);
+  let labelFrame=0;
   function labelNodes(cam,left,right,top,bottom){
-    if(performance.now()-lastNames<60)return;
-    lastNames=performance.now();
-    if(state.labels==="none"){names.replaceChildren();return}
-    const used=[], placed=document.createDocumentFragment();
-    // Nothing picked: a calm overview, a few of the busiest units per floor. Picking one brings its labels.
-    const showChange=G.diff&&state.colorMode==="change";  // a comparison: name what changed first
+    if(state.labels==="none"){
+      if(labelPool.size){names.replaceChildren();labelPool.clear()}
+      return;
+    }
+    const used=[],onFloor=[];
+    const showChange=G.diff&&state.colorMode==="change";
     const overview=!state.sel&&!state.flow&&!state.focus&&state.labels!=="all"&&!showChange;
-    const cap=state.labels==="all"?60:overview?14:28, perFloorCap=overview?3:99, onFloor={}, gap=overview?44:33;
-    const priority=n=>n.id===state.focus?1e9:n.id===state.sel?1e8:((showChange&&n.change?1e6:0)+(n.degree||0)+(n.k==="endpoint"?50:0));
-    const candidates=graph.graphData().nodes.filter(n=>visible(n)&&inScope(n)&&Number.isFinite(n.x)
-      &&(state.labels==="all"||state.flow||(showChange&&n.change)||["endpoint","page","table","external","job","missing_endpoint","handler","service","queue"].includes(n.k)));
-    for(const n of candidates.sort((a,b)=>priority(b)-priority(a))){
+    const cap=state.labels==="all"?60:overview?14:28, perFloorCap=overview?3:99, gap=overview?44:33;
+    const data=graph.graphData().nodes;
+    if(!batch.labels||batch.labels.source!==data){
+      const priority=n=>n.id===state.focus?1e9:n.id===state.sel?1e8:((showChange&&n.change?1e6:0)+(n.degree||0)+(n.k==="endpoint"?50:0));
+      const ranked=data.filter(n=>visible(n)&&inScope(n)&&
+        (state.labels==="all"||state.flow||n.id===state.sel||(showChange&&n.change)||labelKinds.has(n.k)));
+      ranked.sort((a,b)=>priority(b)-priority(a));
+      batch.labels={source:data,ranked};
+    }
+    labelFrame++;
+    for(const n of batch.labels.ranked){
+      if((onFloor[n.layer]||0)>=perFloorCap||!Number.isFinite(n.x))continue;
       tmp.set(n.x,n.y,n.z||0).project(cam);
       const x=Math.round((1+tmp.x)*innerWidth/2), y=Math.round((1-tmp.y)*innerHeight/2)-35;
       if(tmp.z>1||tmp.z< -1||x<left||x>right||y<top||y>bottom)continue;
       const text=shortName(n),width=Math.min(195,text.length*8+24);
-      const l=Math.max(left,Math.min(x-width/2,right-width));
-      if((onFloor[n.layer]||0)>=perFloorCap)continue;
+      const l=Math.round(Math.max(left,Math.min(x-width/2,right-width)));
       if(right-left<width||used.some(b=>l<b.r+8&&l+width>b.l-8&&Math.abs(y-b.y)<gap))continue;
       used.push({l,r:l+width,y});onFloor[n.layer]=(onFloor[n.layer]||0)+1;
-      const el=document.createElement("button");
-      el.style.cssText=`left:${l}px;top:${y}px;width:${width}px;--t:${floorColor(n.layer)}`;
-      if(n.id===state.focus)el.className="now";
-      el.textContent=text;el.title=n.name;el.dataset.unit=n.id;el.onclick=()=>select(n.id,{fly:true});placed.append(el);
+      let el=labelPool.get(n.id);
+      if(!el){
+        el=document.createElement("button");
+        el.style.cssText='left:0;top:0;width:'+width+'px;--t:'+floorColor(n.layer);
+        el.textContent=text;el.title=n.name;el.dataset.unit=n.id;
+        el.onclick=()=>select(n.id,{fly:true});
+        names.append(el);labelPool.set(n.id,el);
+      }
+      el.lastFrame=labelFrame;
+      if(el.px!==l||el.py!==y){
+        el.px=l;el.py=y;
+        el.style.transform='translate3d('+l+'px,'+y+'px,0)';
+      }
+      el.classList.toggle('now',n.id===state.focus);
       if(used.length>=cap)break;
     }
-    // Keep hovered labels in place across camera frames.
-    for(const item of placed.children){
-      const index=Array.prototype.indexOf.call(placed.children,item);
-      const existing=names.children[index];
-      if(!existing){names.append(item.cloneNode(true));names.lastChild.onclick=item.onclick;continue}
-      if(existing.title!==item.title){existing.textContent=item.textContent;existing.title=item.title}
-      existing.onclick=item.onclick;
-      if(existing.style.cssText!==item.style.cssText)existing.style.cssText=item.style.cssText;
-      if(existing.className!==item.className)existing.className=item.className;
-    }
-    while(names.childElementCount>placed.childElementCount)names.lastChild.remove();
+    for(const [id,el] of labelPool)if(el.lastFrame!==labelFrame){el.remove();labelPool.delete(id)}
+  }
+  let labelRequest=0;
+  const projectedCamera=new THREE.Matrix4();
+  let lastBounds=null;
+
+  function scheduleLabels(){
+    if(!labelRequest&&(state.view==="3d"||state.tour))labelRequest=requestAnimationFrame(placeFloorLabels);
   }
   function placeFloorLabels() {
-    if(state.tour){if(graph.camera().view?.enabled)graph.camera().clearViewOffset();pinTourLabels();requestAnimationFrame(placeFloorLabels);return;}
-    if(state.view!=="3d"){if(graph.camera().view?.enabled)graph.camera().clearViewOffset();requestAnimationFrame(placeFloorLabels);return}
+    labelRequest=0;
+    if(state.tour){if(graph.camera().view?.enabled)graph.camera().clearViewOffset();pinTourLabels();scheduleLabels();return;}
+    if(state.view!=="3d"){if(graph.camera().view?.enabled)graph.camera().clearViewOffset();return}
     const cam = graph.camera();
     const {left,right,top,bottom}=sceneBounds();
     const xOffset=Math.round((innerWidth-left-right)/2);
@@ -761,7 +781,14 @@
       cam.setViewOffset(innerWidth,innerHeight,xOffset,yOffset,innerWidth,innerHeight);
     // Project the floor centres, then pack labels into the visible height.
     // Even when a plane is outside the camera, its label remains reachable.
-    const panels=[...document.querySelectorAll("#floors .fl")];
+    if(batch.labels&&!batch.project&&lastBounds&&lastBounds.left===left&&lastBounds.right===right&&
+       lastBounds.top===top&&lastBounds.bottom===bottom&&projectedCamera.equals(cam.matrixWorld)&&view?.enabled&&
+       batch.zoom===cam.zoom&&batch.fov===cam.fov){
+      scheduleLabels();return;
+    }
+    batch.project=false;batch.zoom=cam.zoom;batch.fov=cam.fov;
+    lastBounds={left,right,top,bottom};projectedCamera.copy(cam.matrixWorld);
+    const panels=batch.panels||[];
     const space=right-left;
     const mobile=space<450;
     const gap=Math.min(40,(bottom-top-8)/Math.max(1,panels.length));
@@ -783,7 +810,7 @@
       const px=left+(mobile?(index%2)*space/2:0);
       el.style.transform='translate('+Math.round(px)+'px,'+Math.round(py)+'px)';
     });
-    requestAnimationFrame(placeFloorLabels);
+    scheduleLabels();
   }
   $("#floors").onclick = (e) => {
     const eye = e.target.closest("[data-eye]");
@@ -2230,14 +2257,16 @@
     const t=state.tour;
     if(!t?.cur || t.mode!=="3d") return;
     const area=$("#tour .map-window");
+    const w=area.clientWidth,h=area.clientHeight,placements=[];
     for(const el of area.querySelectorAll("[data-pin]")){
       const n=t.points.get(el.dataset.pin);
       const pos=graph.graph2ScreenCoords(n.x,n.y,n.z);
       const offset=el.classList.contains("current")?18:-el.offsetHeight-18;
-      const x=Math.max(4,Math.min(area.clientWidth-el.offsetWidth-4,pos.x-el.offsetWidth/2));
-      const y=Math.max(4,Math.min(area.clientHeight-el.offsetHeight-54,pos.y+offset));
-      el.style.transform=`translate(${x}px,${y}px)`;
+      const x=Math.max(4,Math.min(w-el.offsetWidth-4,pos.x-el.offsetWidth/2));
+      const y=Math.max(4,Math.min(h-el.offsetHeight-54,pos.y+offset));
+      placements.push([el,x,y]);
     }
+    for(const [el,x,y] of placements)el.style.transform=`translate3d(${x}px,${y}px,0)`;
   }
   function transferNotes(s,n,parent) {
     const index=s.line-(parent?.codeStart||parent?.line||1);
@@ -2534,7 +2563,7 @@
   renderTabs(); renderList(); syncControls();
   window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, repaint, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample, link: shareLink };
   applyView(LINK.has("simulate") ? "system" : VIEWS[LINK.get("view")] && !VIEWS[LINK.get("view")].hidden ? LINK.get("view") : state.view);
-  requestAnimationFrame(placeFloorLabels);
+  scheduleLabels();
   // loading screen: every step done, then fade out
   for (const [id, cls] of [["#boot-s1", "done"], ["#boot-s2", "done"], ["#boot-s3", "done"]]) { const el = $(id); if (el) el.className = cls; }
   window.loadStage?.(4,"Workspace ready");
