@@ -135,13 +135,13 @@
 
   <header class="bar hud">
     <a class="brand" href="#"><span class="reactor"></span><span><b>Keel</b><small>see how your code flows</small></span></a>
-    <nav class="views"><a class="on" href="#demo">Video</a><a href="#what">Features</a><a href="#live">Live map</a><a href="#why">Use cases</a><a href="#start">Quickstart</a></nav>
+    <nav class="views"><a class="on" href="#demo">Video</a><a href="#what">Features</a><a href="#skyline">Skyline</a><a href="#live">Live map</a><a href="#why">Use cases</a><a href="#start">Quickstart</a></nav>
     <a class="gh" href="https://github.com/saheersk/keel">GitHub ↗</a>
   </header>
 
   <div class="hero">
     <div>
-      <div class="eyebrow">● Open source · Local first · <a href="https://github.com/saheersk/keel/releases/tag/v2.15.0" style="color:inherit">v2.15.0</a></div>
+      <div class="eyebrow">● Open source · Local first · <a href="https://github.com/saheersk/keel/releases/tag/v2.27.1" style="color:inherit">v2.27.1</a></div>
       <h1>Know what changes<em>before you merge.</em></h1>
       <p class="lead">Trace a customer journey from screen to database. Review changes to APIs, tables and message queues before they reach production.</p>
       <div class="cta"><a class="btn solid" href="insights/?architecture&amp;insight=Executive#Insights">Explore Insights ↗</a><a class="btn" href="#start">Map my code</a></div>
@@ -279,8 +279,59 @@
     </div>
   </section>
 
+  <section id="skyline">
+    <div class="sh"><i>02</i><h2>Skyline: your code as a city</h2></div>
+    <p class="sub">Every file is a tower and every folder a district. Pick a question at the top and the city answers it. Shown here on cal.com, about 5,000 TypeScript files.</p>
+
+    <div class="feat">
+      <div class="txt">
+        <div class="tag">Customer journeys</div>
+        <h3>See where people get stuck</h3>
+        <p>Each screen is followed to the server and the data it uses. Red marks the stops where people may get stuck.</p>
+        <ul class="pts">
+          <li><b>Step through a journey</b>, screen to server to table</li>
+          <li><b>Red rings</b> over stops that fail, are slow, or have no server to answer</li>
+          <li><b>Add your traffic</b> and it says how many requests fail and how long they take</li>
+        </ul>
+        <a class="btn" href="demo/?view=city&amp;mode=journeys">Open the shop's journeys ↗</a>
+      </div>
+      <div class="frame hud"><img src="media/skyline-journeys.jpg" width="1280" height="800" alt="Skyline on cal.com: the booking journey lit up, with red rings where people may get stuck" loading="lazy"></div>
+    </div>
+
+    <div class="feat flip">
+      <div class="txt">
+        <div class="tag">Pull requests</div>
+        <h3>Walk a pull request one commit at a time</h3>
+        <p>Pick a pull request. The city lowers everything it did not touch, so the changes stand clear.</p>
+        <ul class="pts">
+          <li><b>Commits in order</b>, with the towers each one changed</li>
+          <li><b>Red rings and roofs</b> on towers with PR issues</li>
+          <li><b>Amber</b> for code that did not change but uses code that did</li>
+          <li><b>One box lists every issue</b>, with a fix prompt for your AI assistant</li>
+        </ul>
+      </div>
+      <div class="frame hud"><img src="media/skyline-pr.jpg" width="1280" height="800" alt="Skyline on cal.com: commit 2 of 4 of a pull request, with its changed towers raised" loading="lazy"></div>
+    </div>
+
+    <div class="feat">
+      <div class="txt">
+        <div class="tag">Packages</div>
+        <h3>Pipes under the city show who uses what</h3>
+        <p>Shared code runs like water mains under the streets, between your parts and the outside libraries they use.</p>
+        <ul class="pts">
+          <li><b>Click a pipe or tank</b> to see who uses what</li>
+          <li><b>Libraries with a known security problem</b> leak</li>
+          <li><b>A color key</b> on every view says what each color means</li>
+          <li><b>Fly through:</b> a short tour that drives itself</li>
+        </ul>
+        <a class="btn" href="demo/?view=city">Open the shop in Skyline ↗</a>
+      </div>
+      <div class="frame hud"><img src="media/skyline-packages.jpg" width="1280" height="800" alt="Skyline on cal.com: packages as pipes under the city, outside libraries as tanks" loading="lazy"></div>
+    </div>
+  </section>
+
   <section id="live">
-    <div class="sh"><i>02</i><h2>Open a live map</h2></div>
+    <div class="sh"><i>03</i><h2>Open a live map</h2></div>
     <p class="sub">The real viewer, running in your browser. Drag to turn it, click a unit to drill in, press 1 for Map, 2 for 3D or 3 for System.</p>
     <div class="demos">
       <a class="demo hud" href="demo/"><img src="media/3d.jpg?v=map3" alt="Example shop mapped by keel" loading="lazy">
@@ -291,7 +342,7 @@
   </section>
 
   <section id="why">
-    <div class="sh"><i>03</i><h2>Why teams use it</h2></div>
+    <div class="sh"><i>04</i><h2>Why teams use it</h2></div>
     <div class="briefs">
       <div class="brief"><h4>Orient a new teammate</h4><p>Start with the project brief, then follow a request through the code that handles it.</p></div>
       <div class="brief"><h4>Review with context</h4><p>Every PR gets a short report: blast radius, risky changes, tests to run.</p></div>
@@ -317,10 +368,10 @@
   </section>
 
   <section id="start">
-    <div class="sh"><i>04</i><h2>Get started</h2></div>
+    <div class="sh"><i>05</i><h2>Get started</h2></div>
     <p class="sub">Install with Python 3.10+ and pipx. The release wheel includes the viewer and installs Node. Git enables comparisons.</p>
 <pre class="code hud">brew install pipx && pipx ensurepath                  <i># once; or python3 -m pip install --user pipx</i>
-pipx install https://github.com/saheersk/keel/releases/download/v2.15.0/keel_code_map-2.15.0-py3-none-any.whl
+pipx install https://github.com/saheersk/keel/releases/download/v2.27.1/keel_code_map-2.27.1-py3-none-any.whl
 
 keel analyze /path/to/your/repo --serve        <i># open the map in your browser</i>
 pipx inject keel-code-map 'sqlglot&gt;=27,&lt;30' 'graphql-core&gt;=3.2,&lt;3.3' 'python-hcl2&gt;=7,&lt;8'  <i># optional architecture tools</i>
