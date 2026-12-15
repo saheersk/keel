@@ -1,4 +1,4 @@
-"""Bounded, source-free GitHub PR summary."""
+"""Bounded, source-free PR summary."""
 
 import re
 import sys
@@ -74,11 +74,13 @@ def main(argv):
     except RuntimeError:
         if opts.get("--fail-on"):
             raise  # the gate needs the architecture packages
-    print(render(g))
+    report = render(g)
+    print(report)
     if opts.get("--gate"):
         from . import changes
         failing = changes.gate(g, opts["--fail-on"]) if opts.get("--fail-on") in {"breaking", "risky"} else []
         Path(opts["--gate"]).write_text(str(len(failing)))
+    return report
 
 
 if __name__ == "__main__":
