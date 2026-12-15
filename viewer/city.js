@@ -272,6 +272,10 @@
       }
     }
     const lines=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.64}));
+    // Journeys: a red ring pulses over each place people get stuck.
+    const rings=new T.InstancedMesh(new T.TorusGeometry(1,.09,8,32),new T.MeshBasicMaterial({color:0xff4f5e}),40);
+    rings.frustumCulled=false;rings.count=0;rings.instanceMatrix.setUsage(T.DynamicDrawUsage);scene.add(rings);
+    let ringAt=[];
     const dots=new T.InstancedMesh(new T.OctahedronGeometry(.118,1),basic,160);
     dots.frustumCulled=false;
     dots.instanceMatrix.setUsage(T.DynamicDrawUsage);
@@ -380,7 +384,7 @@
       if(holes.instanceColor)holes.instanceColor.needsUpdate=true;
       return flows;
     }
-    function paint(mode,pick,trace,focus){
+    function paint(mode,pick,trace,focus,journey){
       lit=-1;
       const visible=trace?.towers||blocks;
       buildings.count=visible.length;
@@ -399,12 +403,15 @@
         b.shown=piping?Math.max(.35,b.h*.22):b.h;
         // Stepping through a PR lowers every tower the step did not touch, so the changed ones stand clear.
         if(!trace&&!piping&&mode==="changes"&&focus&&!pick&&!focus.has(b))b.shown=Math.max(.3,b.h*.2);
+        // A journey lowers the towers it does not pass through.
+        if(!trace&&journey&&!pick&&!journey.towers.has(b))b.shown=Math.max(.3,b.h*.2);
         buildings.setMatrixAt(b.index,new T.Matrix4().makeScale(b.w,b.shown,b.w).setPosition(b.x,b.shown/2,b.z));
         const color=trace ? b.district.color : mode==="issues" ? (b.issues.length?0xff626e:0x4a667e)
           : mode==="changes" ? (b.changed?0x68ffae:b.impact?0xffbd65:0x49617a) : b.district.color;
         const c=new T.Color(trace ? (pick===b?0x7dffcf:b.district.color) :color);
         if(piping)c.multiplyScalar(pick&&pick.packages&&b.district!==pick?.18:.5);
         else if(!trace&&mode==="changes"&&focus&&!pick)c.set(focus.has(b)?0x68ffae:b.changed||b.impact?0x2a4a40:0x26323f);
+        else if(!trace&&journey&&!pick)c.set(journey.stuck.has(b)?0xff5a67:journey.towers.has(b)?0x5fffd7:0x26323f);
         else if(!trace && pick && b!==pick && !pick.links.has(b) && !b.links.has(pick))c.multiplyScalar(.24);
         buildings.setColorAt(b.index,c);
       }
@@ -416,10 +423,13 @@
         outline.position.set(pick.x,pick.h*.5,pick.z);
         outline.scale.set(pick.w+.08,pick.h+.25,pick.w+.08);
       }
-      const shown=trace ? trace.links : pick ? roads.filter(r=>r.a===pick||r.b===pick) : roads.filter(r=>r.a.district!==r.b.district);
+      const shown=trace ? trace.links : pick ? roads.filter(r=>r.a===pick||r.b===pick)
+        : journey ? journey.arcs : roads.filter(r=>r.a.district!==r.b.district);
+      ringAt=journey&&!pick&&!trace?[...journey.stuck].slice(0,40):[];
+      rings.count=ringAt.length;
       const positions=[],colors=[];
-      paths=(shown.length||pick?shown:roads).slice(0,32).map(({a,b,http},i)=>{
-        const col=new T.Color(trace||http?0x62ffdf:0x83baff);
+      paths=(shown.length||pick||journey?shown:roads).slice(0,journey?80:32).map(({a,b,http,bad},i)=>{
+        const col=new T.Color(bad?0xff6b78:trace||http?0x62ffdf:0x83baff);
         const top=Math.max(a.h,b.h)+Math.min(11,Math.hypot(a.x-b.x,a.z-b.z)*.46);
         const curve=new T.QuadraticBezierCurve3(vec(a.x,a.h+.22,a.z),vec((a.x+b.x)/2,top,(a.z+b.z)/2),vec(b.x,b.h+.22,b.z));
         const points=curve.getSpacedPoints(40);
@@ -447,7 +457,7 @@
         return;
       }
       // Street lights follow the routes between linked districts.
-      if(!trace)for(const {a,b} of roads){
+      if(!trace&&!journey)for(const {a,b} of roads){
         if(paths.length>=160)break;
         if(a.district===b.district || (pick && a!==pick && b!==pick))continue;
         const start=a.district,end=b.district;
@@ -467,6 +477,11 @@
         drops.setMatrixAt(i,m.makeTranslation(src.x+(i%3-1)*.05,src.y-.12-f*f*1.1,src.z));
       }
       if(drops.count)drops.instanceMatrix.needsUpdate=true;
+      ringAt.forEach((b,i)=>{
+        const k=1+.22*Math.sin(t*.006+i);
+        rings.setMatrixAt(i,m.makeRotationX(Math.PI/2).scale(tmp.set(b.w*.9*k,b.w*.9*k,b.w*.9*k)).setPosition(b.x,(b.shown||b.h)+.7,b.z));
+      });
+      if(rings.count)rings.instanceMatrix.needsUpdate=true;
       paths.forEach((path,i)=>{
         const f=((t*(.00019+i%4*.00003)+i*.618)%1)*40,k=Math.floor(f);
         tmp.copy(path[k]).lerp(path[k+1],f-k);
@@ -493,7 +508,7 @@
         <button data-exit>Exit skyline</button>
       </header>
       <nav><button data-mode="districts">Districts</button><button data-mode="issues">Issues</button>
-        <button data-mode="changes">PR impact</button></nav>
+        <button data-mode="changes">PR impact</button><button data-mode="journeys">Journeys</button></nav>
       <section class="city-drawer" hidden></section>
       <section class="city-pr" hidden aria-label="What this pull request changed"></section>
       <div class="city-guide"></div>
@@ -608,7 +623,7 @@
       wake();
     }
     function paint(){
-      world.paint(mode,pick,trace,prStep?.blocks);dirty=true;wake();
+      world.paint(mode,pick,trace,prStep?.blocks,mode==="journeys"&&!trace?journeyFocus():null);dirty=true;wake();
       if(hovered)world.hover(hovered!==pick?hovered:null);
       for(const b of dialog.querySelectorAll("[data-mode]"))b.setAttribute("aria-pressed",String(b.dataset.mode===mode));
       $("footer strong").textContent=number(blocks.length)+" buildings · "+number(G.nodes.length)+" units";
@@ -630,7 +645,154 @@
           :prStep?(prSteps().byCommit?"Commit ":"Part ")+(prSteps().indexOf(prStep)+1)+" of "+prSteps().length+" · "+plural(prStep.blocks.size,"tower")+" changed"
           :G.diff.base+" → "+G.diff.head+" · "+G.diff.changed.length+" changed · "+G.diff.impacted.length+" affected";
         $("footer small").textContent=G.diff?"":"Open PR map to compare branches";
+      } else if(mode==="journeys"&&!pick){
+        const list=journeyList(),stuck=list.reduce((n,j)=>n+j.stuck.length,0);
+        $(".city-guide").textContent=!list.length?"No customer journeys found in this map."
+          :jStep?jStep.name+" · "+plural(jStep.keyStops.length,"stop")+" · "+(jStep.stuck.length?plural(jStep.stuck.length,"place")+(list.traffic?" people get stuck":" people may get stuck"):"no stuck points found")
+          :plural(list.length,"journey")+" · "+(stuck?plural(stuck,"place")+(list.traffic?" people get stuck":" people may get stuck"):"no stuck points found")+". Pick one to follow it.";
       }
+    }
+    // Customer journeys: what a customer does, followed through the towers it passes, with the places people get
+    // stuck. Journeys come from the watch list in keel.json, or else from the screens: each screen is followed through
+    // the code it renders and calls to the server, its code, the data it saves and outside services.
+    // Stuck points: real failures or slow responses when traffic is loaded; otherwise requests nothing answers and
+    // known problems on the way.
+    let journeys=null,jStep=null;
+    const DOWN=new Set(["renders","calls","http","handles","reads","writes","depends","external","enqueues"]);
+    const STOPS=new Set(["endpoint","missing_endpoint","table","external","job"]);
+    const STAGE={page:"Screen",component:"Screen part",hook:"Screen logic",endpoint:"Server address",missing_endpoint:"Missing server address",
+      handler:"Server code",service:"Server code",function:"Code",table:"Saved data",external:"Outside service",job:"Background job"};
+    const RANK=["missing_endpoint","endpoint","table","external","job","page","handler","service","hook","component","function"];
+    const rankOf=n=>{const i=RANK.indexOf(n.kind);return i<0?RANK.length:i};
+    function journeyList(){
+      if(journeys)return journeys;
+      const out=new Map(),up=new Map(),byId=K.byId;
+      for(const e of G.edges){
+        if(!DOWN.has(e.kind)||e.change==="removed")continue;
+        if(!out.has(e.source))out.set(e.source,[]);out.get(e.source).push(e.target);
+        if(!up.has(e.target))up.set(e.target,[]);up.get(e.target).push(e.source);
+      }
+      const traffic=new Map((G.runtime?.routes||[]).map(r=>[r.id,r]));
+      const problems=new Map();
+      // Only problems that slow customers down or make a step fail count; security issues have their own view.
+      for(const f of G.findings||[])if((f.severity==="high"||f.severity==="medium")&&(f.category==="reliability"||f.category==="performance")&&f.scope!=="dev"&&!problems.has(f.node))problems.set(f.node,f);
+      function stuck(n){
+        const r=traffic.get(n.id);
+        if(r?.count&&r.failed/r.count>=.02)return `${Math.max(1,Math.round(100*r.failed/r.count))} in 100 requests fail here`;
+        if(r?.count&&r.p95>=1000)return `Slow: some requests take ${(r.p95/1000).toFixed(1)} seconds`;
+        if(n.kind==="missing_endpoint")return "Nothing answers this request, so the screen waits or shows an error";
+        const f=problems.get(n.id);
+        return f?(f.category==="performance"?"May be slow: ":"May fail: ")+f.title.replace(/`/g,""):"";
+      }
+      function follow(start){
+        const parent=new Map([[start,null]]),depth=new Map([[start,0]]),queue=[start],keys=[];
+        for(let i=0;i<queue.length&&parent.size<2500;i++){
+          const id=queue[i],n=byId.get(id);
+          if(!n)continue;
+          if(STOPS.has(n.kind)&&id!==start)keys.push(id);
+          if(n.kind==="table"||n.kind==="external"||depth.get(id)>=12)continue;
+          for(const t of out.get(id)||[]){
+            if(parent.has(t)||!byId.has(t)||byId.get(t).kind==="test")continue;
+            parent.set(t,id);depth.set(t,depth.get(id)+1);queue.push(t);
+          }
+        }
+        // Keep only the paths that lead somewhere: to the server, saved data or an outside service.
+        const keep=new Set([start]);
+        for(const k of keys.slice(0,40))for(let x=k;x!=null&&!keep.has(x);x=parent.get(x))keep.add(x);
+        return {parent,depth,keep,keys};
+      }
+      function journey(name,start,lead=[]){
+        const f=follow(start);
+        lead.forEach((id,i)=>{f.keep.add(id);f.depth.set(id,i-lead.length);f.parent.set(id,i?lead[i-1]:null)});
+        if(lead.length)f.parent.set(start,lead.at(-1));
+        const towers=new Map(),arcs=new Map();
+        for(const id of f.keep){
+          const b=owner.get(id),n=byId.get(id);
+          if(!b||!n)continue;
+          if(!towers.has(b))towers.set(b,{block:b,depth:Infinity,nodes:[]});
+          const t=towers.get(b);t.depth=Math.min(t.depth,f.depth.get(id));t.nodes.push(n);
+          const a=owner.get(f.parent.get(id));
+          if(a&&a!==b&&!arcs.has(a.index+">"+b.index))arcs.set(a.index+">"+b.index,{a,b,http:true});
+        }
+        const stops=[...towers.values()].sort((x,y)=>x.depth-y.depth).map(t=>{
+          const nodes=t.nodes.sort((x,y)=>rankOf(x)-rankOf(y)),main=nodes[0];
+          const hit=nodes.map(n=>[n,stuck(n)]).find(([,why])=>why);
+          return {block:t.block,main:hit?.[0]||main,stage:STAGE[(hit?.[0]||main).kind]||"Code",why:hit?.[1]||""};
+        });
+        for(const x of stops)x.key=!!x.why||x.main.kind==="page"||STOPS.has(x.main.kind);
+        const stuckTowers=new Set(stops.filter(x=>x.why).map(x=>x.block));
+        for(const a of arcs.values())a.bad=stuckTowers.has(a.b);
+        return {name,stops,keyStops:stops.filter(x=>x.key),stuck:stops.filter(x=>x.why),arcs:[...arcs.values()],reaches:f.keys.length};
+      }
+      const watched=(G.config?.watch||[]).filter(w=>w&&w.endpoint);
+      const list=[];
+      if(watched.length){
+        for(const w of watched){
+          const ep=G.nodes.find(n=>n.kind==="endpoint"&&[n.id,n.name,n.path,(n.method||"")+" "+(n.path||"")].includes(w.endpoint));
+          if(!ep)continue;
+          // Lead in from the screen that sends this request, if the map has one.
+          const seen=new Map([[ep.id,null]]),queue=[ep.id];let screen=null;
+          for(let i=0;i<queue.length&&!screen&&seen.size<3000;i++)for(const s2 of up.get(queue[i])||[]){
+            if(seen.has(s2))continue;seen.set(s2,queue[i]);queue.push(s2);
+            if(byId.get(s2)?.kind==="page"){screen=s2;break}
+          }
+          const lead=[];for(let x=screen;x&&x!==ep.id;x=seen.get(x))lead.push(x);
+          list.push(journey(w.name||w.endpoint,ep.id,lead));
+        }
+        list.source="watch";
+      }else{
+        const seen=new Set();
+        for(const n of G.nodes){
+          if(n.kind!=="page"||/layout$/i.test(n.route||n.name))continue;
+          const name="Opens "+(n.route||n.name);
+          if(seen.has(name))continue;
+          const j=journey(name,n.id);
+          const key=j.stops.map(x=>x.block.index).join(",");
+          if(!j.reaches||seen.has(key))continue;
+          seen.add(key);seen.add(name);list.push(j);
+        }
+        list.sort((a,b)=>b.reaches-a.reaches);
+        list.splice(8);
+        list.source="screens";
+      }
+      list.sort((a,b)=>b.stuck.length-a.stuck.length);
+      list.traffic=traffic.size>0;
+      return journeys=list;
+    }
+    function journeyFocus(){
+      const list=journeyList();
+      if(jStep)return {towers:new Set(jStep.stops.map(x=>x.block)),stuck:new Set(jStep.stuck.map(x=>x.block)),arcs:jStep.arcs};
+      return {towers:new Set(list.flatMap(j=>j.stops.map(x=>x.block))),stuck:new Set(list.flatMap(j=>j.stuck.map(x=>x.block))),arcs:list.flatMap(j=>j.arcs).slice(0,80)};
+    }
+    function journeyPanel(){
+      const panel=$(".city-pr"),list=journeyList();
+      panel.hidden=!!pick||!!trace||!!tour||!drawer.hidden;
+      if(panel.hidden)return;
+      const at=jStep?list.indexOf(jStep):-1,stuck=list.reduce((n,j)=>n+j.stuck.length,0);
+      const verb=list.traffic?" people get stuck":" people may get stuck";
+      const stuckText=j=>j.stuck.length?plural(j.stuck.length,"place")+verb:"no stuck points found";
+      panel.innerHTML=`<h2>Customer journeys</h2>
+        <p>${list.source==="watch"?"From the watch list in keel.json.":"Each screen, followed to the server and the data it uses."}
+          ${list.traffic?"Red marks where people get stuck: failures and slow steps in real traffic, and likely problems in the code.":"Red marks where people may get stuck, from the code."}</p>
+        ${list.length?`<div class="city-pr-nav"><button data-j="${at-1}" ${at<0?"disabled":""} aria-label="Previous">‹</button>
+          <span>${at<0?"All journeys":(at+1)+" of "+list.length}</span>
+          <button data-j="${at+1}" ${at+1>=list.length?"disabled":""} aria-label="Next">›</button></div>
+        <ol><li><button data-j="-1" ${at<0?'aria-current="true"':""}><b>All journeys</b><small>${plural(list.length,"journey")} · ${stuck?plural(stuck,"place")+verb:"no stuck points found"}</small></button></li>
+        ${list.map((j,i)=>`<li><button data-j="${i}" ${i===at?'aria-current="true"':""} class="${j.stuck.length?"stuck":""}"><span class="city-pr-n">${i+1}</span><b>${esc(j.name)}</b>
+          <small>${plural(j.keyStops.length,"stop")} · ${stuckText(j)}</small></button>
+          ${i===at?`<div class="city-pr-towers">${j.keyStops.slice(0,24).map(x=>`<button data-pr-tower="${x.block.index}" class="${x.why?"stuck":""}"><i>${esc(x.stage)}</i> ${esc(x.main.name)}<small>${esc(x.why||x.block.district.label)}</small></button>`).join("")}${j.keyStops.length>24?`<small>and ${j.keyStops.length-24} more stops</small>`:""}</div>`:""}</li>`).join("")}</ol>`
+        :`<p>Add a watch list to keel.json to name the journeys that matter, then map again.</p>`}
+        ${list.traffic?"":`<details class="city-pr-more"><summary>See real stuck points</summary><p>Map with a traffic sample to mark real failures and slow steps:</p><pre>keel analyze . --telemetry traffic.jsonl</pre></details>`}`;
+      panel.querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest"});
+    }
+    function journeyGo(i){
+      const list=journeyList();
+      jStep=i>=0&&i<list.length?list[i]:null;
+      paint();
+      if(!jStep){home();return}
+      const towers=jStep.stops.map(x=>x.block),x=towers.reduce((s,b)=>s+b.x,0)/towers.length,z=towers.reduce((s,b)=>s+b.z,0)/towers.length;
+      const spread=Math.max(10,...towers.map(b=>Math.hypot(b.x-x,b.z-z)*2+6));
+      fly({x,y:1,z,zoom:clamp(span/spread/1.4,1,2),tilt:.68},700);
     }
     // The PR side panel: step through the pull request one commit at a time, like reading it in order.
     // Without commit history in the map, it steps through the changed parts instead.
@@ -646,6 +808,7 @@
       return prList;
     }
     function prPanel(){
+      if(mode==="journeys")return journeyPanel();
       const panel=$(".city-pr"),steps=prSteps();
       panel.hidden=mode!=="changes"||!G.diff||!!pick||!!trace||!!tour||!drawer.hidden||!steps.length;
       if(panel.hidden)return;
@@ -683,6 +846,7 @@
           swatch("#ffbd65","Not changed, but uses changed code. Check it."),
           swatch("#49617a","Not touched")]:[])
         :mode==="issues"?[swatch("#ff626e","Has a problem to fix"),swatch("#4a667e","No problem found")]
+        :mode==="journeys"?[swatch("#5fffd7","On the journey"),swatch("#ff5a67",journeyList().traffic?"People get stuck here":"People may get stuck here"),swatch("#62ffdf","Moving light: people on their way","dot"),swatch("#26323f","Not on this journey")]
         :mode==="packages"&&pm?[
           swatch("#7d93ab","Pipe: one part uses another's code","pipe"),
           swatch("#ff8f6b","JavaScript library","tank"),
@@ -757,6 +921,12 @@
         else if(pm.tanks.length)stops.push({mood:"happy",title:"Outside libraries",tank:pm.tanks[0],mode:"packages",
           say:`These tanks are libraries from outside your code. Taller tanks are used by more files. ${pm.tanks[0].lib.name} is used the most.`});
       }
+      const blocked=journeyList().find(j=>j.stuck.length);
+      if(blocked){
+        const at=blocked.stuck[0];
+        stops.push({mood:"worried",title:"Where people get stuck",at:at.block,mode:"journeys",
+          say:`People on "${blocked.name}" ${journeyList().traffic?"get":"may get"} stuck at ${at.main.name}. ${at.why}.`});
+      }
       stops.push({mood:"proud",title:"That's the tour",mode:G.diff?"changes":"districts",say:"Click any tower to look inside, or press Fly through to watch again."});
       return stops;
     }
@@ -786,7 +956,7 @@
     }
     function startTour(){
       resetPick();
-      tour={stops:tourStops(),i:0,held:false};flight=1;prStep=null;
+      tour={stops:tourStops(),i:0,held:false};flight=1;prStep=null;jStep=null;
       $("[data-flight]").textContent="Stop tour";
       showStop(0);
     }
@@ -795,6 +965,7 @@
       stopFlight();resetPick();
       // Closing a tower while stepping through the PR goes back to that commit, not the whole city.
       if(prStep&&mode==="changes"){prGo(prSteps().indexOf(prStep));return}
+      if(jStep&&mode==="journeys"){journeyGo(journeys.indexOf(jStep));return}
       // Packages mode looks further down, into the streets where the pipes run.
       fly({angle:.54+Math.round((cam.angle-.54)/(2*Math.PI))*2*Math.PI,tilt:mode==="packages"?.98:.66,x:cx,y:mode==="packages"?-.6:1.8,z:cz,zoom:1});
     }
@@ -1099,11 +1270,13 @@
     $(".city-pr").onclick=e=>{
       const tower=e.target.closest("[data-pr-tower]");
       if(tower){inspect(blocks.find(b=>b.index===Number(tower.dataset.prTower)));return}
+      const j=e.target.closest("[data-j]");
+      if(j&&!j.disabled){journeyGo(Number(j.dataset.j));return}
       const step=e.target.closest("[data-pr-step]");
       if(step&&!step.disabled)prGo(Number(step.dataset.prStep));
     };
     for(const btn of dialog.querySelectorAll("[data-mode]"))btn.onclick=()=>{
-      mode=btn.dataset.mode;prStep=null;if(w)fit();home();
+      mode=btn.dataset.mode;prStep=null;jStep=null;if(w)fit();home();
       if(mode==="changes"&&!G.diff){
         drawer.hidden=false;
         drawer.innerHTML='<button data-back aria-label="Close">×</button><h2>Compare branches</h2><p>This map has no base revision. Choose a comparison in PR map or generate one locally.</p><pre>keel analyze . --base main --serve</pre><button data-review>Open PR map</button>';
