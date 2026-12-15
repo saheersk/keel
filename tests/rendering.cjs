@@ -57,10 +57,14 @@ const path = require("node:path");
         const rect=s=>document.querySelector(s).getBoundingClientRect();
         const views=rect("#views"), tools=rect("#tools"), button=rect("#business");
         const bar=document.querySelector("#tools");
-        return rect(".spaces").right<=views.left && views.right<=innerWidth &&
-          (views.right<=button.left || tools.bottom<=views.top) && bar.scrollWidth<=bar.clientWidth+1;
+        const spaces=rect(".spaces");
+        if(spaces.right>views.left)return "workspaces overlap the views by "+Math.ceil(spaces.right-views.left)+"px";
+        if(views.right>innerWidth)return "views overflow the window";
+        if(!(views.right<=button.left || tools.bottom<=views.top))return "views overlap the Business button";
+        if(bar.scrollWidth>bar.clientWidth+1)return "tools overflow by "+(bar.scrollWidth-bar.clientWidth)+"px";
+        return "";
       });
-      assert(fits,"Toolbar at "+width+"px");
+      assert.equal(fits,"","Toolbar at "+width+"px");
     }
     await page.setViewportSize({width:1352,height:900});
     await page.locator('#views [data-view="city"]').click();

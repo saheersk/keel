@@ -1527,3 +1527,8 @@ body.changeOpen #changeBtn{color:var(--cyan);background:color-mix(in srgb,var(--
  #system .sys-legend{left:4px;bottom:4px;padding:5px 8px}
  #system .sys-legend span:has(.ln,.bar){display:none}
 }
+/* On phones the view switcher shows icons only; names stay as tooltips and accessible text. */
+@media(max-width:400px){
+ #top #views button[data-view]{font-size:0;gap:0;padding-inline:5px}
+ #top #views button[data-view] svg{display:block;width:15px;height:15px}
+}
