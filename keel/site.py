@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import functools
 import http.server
+import ipaddress
 import json
+import os
 import shutil
 import threading
 import time
@@ -201,13 +203,33 @@ def refs(repo: Path) -> dict:
             "tags": names("refs/tags")[:50]}
 
 
+def bind_host() -> str:
+    """The address keel's servers listen on: 127.0.0.1 unless KEEL_HOST says otherwise.
+
+    A container sets KEEL_HOST=0.0.0.0 so a published port can reach it. Publish that port on the
+    host's 127.0.0.1 only: the viewer shows your code, and its comparison endpoints run git.
+    """
+    host = os.environ.get("KEEL_HOST", "").strip() or "127.0.0.1"
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        raise SystemExit(f"keel: KEEL_HOST must be an IP address such as 127.0.0.1 or 0.0.0.0, not {host!r}") from None
+    return host
+
+
 def start(out: Path, port: int, open_browser: bool = True, repo: Path | None = None) -> http.server.ThreadingHTTPServer:
-    """Serve `out` on 127.0.0.1 in a background thread."""
+    """Serve `out` on 127.0.0.1 (or KEEL_HOST) in a background thread."""
     handler = type("_Served", (_Fresh,), {"repo": repo, "out": out})
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(handler, directory=str(out)))
+    host = bind_host()
+    server = http.server.ThreadingHTTPServer((host, port), functools.partial(handler, directory=str(out)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{port}/"
-    print(f"serving {url}  (ctrl-c to stop)")
+    if host == "127.0.0.1":
+        print(f"serving {url}  (ctrl-c to stop)")
+    else:
+        # Inside a container there is no browser to open; the host opens the published port.
+        print(f"serving on {host}:{port}; open {url} on the machine that publishes this port  (ctrl-c to stop)")
+        open_browser = False
     if open_browser:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     return server

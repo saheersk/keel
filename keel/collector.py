@@ -47,7 +47,9 @@ class Collector:
                 self.end_headers()
                 self.wfile.write(b"{}")
 
-        self.server = HTTPServer(("127.0.0.1", port), Handler)
+        from .site import bind_host  # a container receives spans from other containers on KEEL_HOST
+
+        self.server = HTTPServer((bind_host(), port), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
