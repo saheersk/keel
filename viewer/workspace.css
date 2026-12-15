@@ -1546,3 +1546,9 @@ body.changeOpen #changeBtn{color:var(--cyan);background:color-mix(in srgb,var(--
 #tabs .railGroup{flex:none;display:block;padding:6px 2px 0;font:650 9px/1.2 system-ui;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3);text-align:center;overflow:hidden;text-overflow:ellipsis}
 #tabs .railGroup+button{margin-top:-2px}
 #tabs button+.railGroup{margin-top:6px;padding-top:10px;border-top:1px solid var(--edge)}
+/* "Partial map" notice when keel could not read part of the code. */
+#keelNotice{position:fixed;z-index:40;bottom:18px;left:calc((100vw + var(--side, 0px)) / 2);transform:translateX(-50%);width:min(680px,calc(100vw - var(--side, 0px) - 24px));display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid #b7791f;border-radius:12px;background:#2a2112;color:#fde7b0;box-shadow:0 12px 32px #0007;font:13px/1.45 system-ui}
+#keelNotice p{margin:0;flex:1}
+#keelNotice button{flex:none;border:1px solid #b7791f;border-radius:8px;padding:5px 10px;background:transparent;color:inherit;font:600 12px system-ui;cursor:pointer}
+#keelNotice button:hover{background:#b7791f33}
+body.theme #keelNotice{background:#fff7e6;color:#5c3d07;border-color:#d69e2e}
