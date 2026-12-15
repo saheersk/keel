@@ -208,6 +208,30 @@ jobs:
       - uses: saheersk/keel@v2.16.0
 ```
 
+### Bitbucket Cloud pull requests
+
+Use a trusted build image with the Keel 2.19 wheel, Git and the architecture extras installed. A report-only example for `bitbucket-pipelines.yml` follows.
+
+```yaml
+clone:
+  depth: full
+pipelines:
+  pull-requests:
+    '**':
+      - step:
+          name: Keel impact
+          script:
+            - python -I -m keel.bitbucket --fail-on breaking
+```
+
+The report compares the merge base with the source commit, even when Pipelines checks out a temporary merge. Omit `--fail-on` for an advisory report or use `risky` for the stricter gate. No API token is needed to print the report.
+
+For **trusted same-repository builds only**, add `--comment` and configure a secured repository access token in `KEEL_BITBUCKET_TOKEN` with pull request read and write permissions. Set `KEEL_BITBUCKET_BOT_UUID` to the posting identity's exact UUID including braces. Keel checks both branch tips and updates the bot's marked comment. Never put a write token in a job whose pipeline or scripts can be edited by untrusted contributors. Fork reviews should remain report-only. Bitbucket Data Center is outside this integration.
+
+### Measuring viewer performance
+
+With Playwright and Chrome available, run `node bench/frames.cjs maps/shop` on a generated map. Pass additional map directories to compare projects. The benchmark samples browser animation callbacks for three seconds per view at 1440 × 900 and 2× pixel density. Review both mean FPS and the 95th-percentile frame interval. This does not measure GPU presentation or startup time.
+
 ## Activity, history and infrastructure costs
 
 ```bash

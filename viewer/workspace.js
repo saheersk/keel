@@ -617,7 +617,9 @@ const keelSearchKey = keelAppleKeys ? '⌘ K' : 'Ctrl + K';
   }
   function closeCoach(){clearInterval(coachTimer);coach?.remove();coach=null;localStorage.setItem('keel.introSeen','1')}
   window.keelGuide=guide;
-  if(!new URLSearchParams(location.search).has('architecture')&&!localStorage.getItem('keel.introSeen')&&!location.hash&&!data.diff&&data.nodes.some(n=>n.kind==='endpoint'))setTimeout(guide,900);
+  if(!new URLSearchParams(location.search).has('architecture')&&!localStorage.getItem('keel.introSeen')&&!location.hash&&!data.diff&&data.nodes.some(n=>n.kind==='endpoint'))setTimeout(()=>{
+    if (!document.body.classList.contains('changeOpen') && !location.search) guide();
+  },900);
 })();
 
 // Navigation, layout history and presentation tools. Nothing leaves the browser.

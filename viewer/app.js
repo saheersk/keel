@@ -588,6 +588,11 @@
   });
 
   function applyView(view) {
+    window.keelChange?.close();
+    if (state.view !== view && !document.body.classList.contains("motion")) {
+      const panel = $(view === "map" ? "#atlas" : view === "system" ? "#system" : "#graph");
+      panel?.animate([{opacity:.5},{opacity:1}], {duration:165, easing:"ease-out"});
+    }
     if (state.tour) { stopTour(); renderDetail(); }
     if (state.fly && view !== "3d") stopFly();
     clearTimeout(state.fitTimer);state.fitPending=false;
@@ -764,11 +769,18 @@
   const projectedCamera=new THREE.Matrix4();
   let lastBounds=null;
 
+  document.addEventListener("keel:uncover", () => {
+    if (state.view === "3d") {
+      graph.resumeAnimation();
+      scheduleLabels();
+    }
+  });
   function scheduleLabels(){
     if(!labelRequest&&(state.view==="3d"||state.tour))labelRequest=requestAnimationFrame(placeFloorLabels);
   }
   function placeFloorLabels() {
     labelRequest=0;
+    if(document.body.classList.contains("changeOpen"))return;
     if(state.tour){if(graph.camera().view?.enabled)graph.camera().clearViewOffset();pinTourLabels();scheduleLabels();return;}
     if(state.view!=="3d"){if(graph.camera().view?.enabled)graph.camera().clearViewOffset();return}
     const cam = graph.camera();
@@ -846,7 +858,7 @@
     $("#views").innerHTML = Object.entries(VIEWS).filter(([, v]) => !v.hidden).map(([k, v], i) => `<button data-view="${k}" class="${state.view === k ? "on" : ""}" title="${v.label} view (key ${i + 1})">${v.label}</button>`).join("");
   }
   $("#meta").onclick = (e) => { if (e.target.closest("[data-unscope]")) { state.scope = null; refresh(); fit(); } };
-  $("#views").onclick = (e) => { const b = e.target.closest("[data-view]"); if (b && b.dataset.view !== state.view) applyView(b.dataset.view); };
+  $("#views").onclick = (e) => { const b = e.target.closest("[data-view]"); if (b) window.keelChange?.close(); if (b && b.dataset.view !== state.view) applyView(b.dataset.view); };
   const liveFindings = findings.filter((f) => f.scope !== "dev");
   const issueCount = (c, sev) => liveFindings.filter((f) => f.category === c && (!sev || f.severity === sev)).length;
   const sevColor = (c) => (issueCount(c, "high") ? SEV.high : issueCount(c, "medium") ? SEV.medium : STATE.ok);

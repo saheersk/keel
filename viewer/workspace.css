@@ -1448,3 +1448,47 @@ body.changeOpen #changeBtn{color:var(--cyan);background:color-mix(in srgb,var(--
 .ch-cmd small{color:var(--text-3);width:100%}.ch-cmd code{flex:1;font:14px var(--mono);color:var(--accent)}
 .ch-hint{color:var(--text-3);font-size:13px;margin:0}.ch-hint code{font-family:var(--mono)}
 @media(max-width:760px){.ch-grid{grid-template-columns:1fr}.ch-wrap{padding:26px 16px 110px}.ch-verdict{flex-direction:column;align-items:flex-start}}
+
+/* Project overview and quick routes into the workspace */
+.ch-start{max-width:1040px;padding-top:clamp(24px,7vh,84px)}
+.ch-overview,.ch-choices>section{border:1px solid var(--border);border-radius:18px;background:var(--surface-1);min-width:0}
+.ch-overview{display:grid;grid-template-columns:1.1fr 1fr;align-items:center;padding:28px 36px;gap:20px;background:radial-gradient(ellipse at right top,color-mix(in srgb,var(--accent) 10%,transparent),transparent 70%),var(--surface-1)}
+.ch-overview svg{width:100%;max-height:252px;font:550 15px system-ui;font-variant-numeric:tabular-nums}
+.ch-overview .ch-title{margin:14px 0 8px;font-size:clamp(26px,3vw,42px);letter-spacing:-.04em}
+.ch-overview .ch-actions{margin-top:24px}
+.ch-overview .ch-kicker{overflow-wrap:anywhere}
+.ch-choices{display:grid;grid-template-columns:1.45fr 1fr;gap:18px}
+.ch-choices>section{padding:24px}
+.ch-choices h2{font:620 18px/1.4 system-ui;margin:0;letter-spacing:-.025em}
+.ch-choices .ch-hint,.ch-shortcuts small,.ch-choices small{font:450 14px/1.5 system-ui;color:var(--text-3)}
+.ch-choices .ch-cmd{background:var(--bg);gap:10px}
+.ch-choices code{overflow-wrap:anywhere;min-width:160px;max-width:100%}
+.ch-shortcuts button{display:block;text-align:left;position:relative;background:transparent;color:inherit;border:0;border-top:1px solid var(--border);padding:12px 24px 12px 0;font:600 15px system-ui;width:100%;cursor:pointer}
+.ch-shortcuts button:first-of-type{margin-top:14px}
+.ch-shortcuts button:hover{color:var(--accent)}
+.ch-shortcuts small{display:block;margin-top:3px}
+.ch-shortcuts button:after{content:"";position:absolute;right:6px;top:45%;width:7px;height:7px;border-top:1.5px solid;border-right:1.5px solid;transform:rotate(45deg)}
+@media(max-width:760px){
+ .ch-overview,.ch-choices{grid-template-columns:minmax(0,1fr)}
+ .ch-overview,.ch-choices>section{padding:18px}
+ .ch-overview svg{max-height:175px}
+}
+
+/* Keep the traffic controls together without pushing the diagram below the fold. */
+#system .sys-head{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.sys-intro{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.sys-intro summary{font:500 13px/1.5 system-ui;color:var(--text-3);cursor:pointer}
+.sys-intro details[open]{flex-basis:100%}
+.sys-intro .sys-s{max-width:none}
+#system .sys-ctl{flex-flow:row wrap;align-items:center;gap:10px 16px;min-width:0}
+#system .sys-ctl .feat{flex:1 1 360px;min-width:0;flex-wrap:wrap}
+#system .feat select{flex:1;min-width:min(200px,100%);max-width:100%;font:500 13px system-ui}
+#system .sys-ctl .seg{max-width:100%;overflow:auto}
+#system .sys-ctl .seg button{white-space:nowrap;flex:none}
+#system .sys-ctl label{flex:1 1 270px;max-width:100%;font:500 13px system-ui}
+#system .sys-ctl input{flex:1;width:auto;min-width:60px}
+#system .sys-ctl b{font-variant-numeric:tabular-nums}
+#top #tools button{white-space:nowrap}
+@media(prefers-reduced-motion:no-preference){
+ body:not(.motion) :is(.ch-shortcuts button,.ch-actions button,.sys-ctl button,#top button){transition:background-color .15s,color .15s,border-color .15s}
+}

@@ -664,9 +664,11 @@
     $("#system").innerHTML = `
       <div class="sys-main">
         <div class="sys-head">
-          <div><div class="sys-t">System design</div><div class="sys-s">${S.feature && S.feature !== "all" ? `Only <b>${esc(S.feature.replace(/^(area|ep):/, "").replace("ep:", ""))}</b>: its traffic and the parts of the backend it uses. ` : ""}${S.profile === "@servers" ? "Each server runs at its own size (keel.json → capacity or --infra). " : h.isExample?.(S.profile) ? "<b>Example sizes, not your servers.</b> Add yours in keel.json → capacity.profiles or with --infra. " : `Every server at the <b>${esc(sizeLabel(S.profile))}</b> size${p.replicas ? ` (${esc(p.replicas)} replicas, ${esc(p.cores)} cores in all)` : ""}. `}Each server box has its own CPU and load. Dots are requests: green got an answer, red failed. Add an upgrade on the right to see what it changes.</div></div>
+          <div class="sys-intro"><div class="sys-t">System design</div>
+            <details><summary>${h.isExample?.(S.profile) ? 'Example sizes' : 'Simulation'} · How it works</summary>
+            <div class="sys-s">${S.feature && S.feature !== "all" ? `Only <b>${esc(S.feature.replace(/^(area|ep):/, "").replace("ep:", ""))}</b>: its traffic and the parts of the backend it uses. ` : ""}${S.profile === "@servers" ? "Each server runs at its own size (keel.json → capacity or --infra). " : h.isExample?.(S.profile) ? "<b>Example sizes, not your servers.</b> Add yours in keel.json → capacity.profiles or with --infra. " : `Every server at the <b>${esc(sizeLabel(S.profile))}</b> size${p.replicas ? ` (${esc(p.replicas)} replicas, ${esc(p.cores)} cores in all)` : ""}. `}Each server box has its own CPU and load. Dots are requests: green got an answer, red failed. Add an upgrade on the right to see what it changes.</div></details></div>
           <div class="sys-ctl">
-            <div class="feat"><select id="sysfeature" title="simulate one part of the product on its own">${(() => { const o = featureOptions(whole);
+            <div class="feat"><select id="sysfeature" aria-label="Feature to simulate" title="Simulate one feature">${(() => { const o = featureOptions(whole);
               const opt = (v, l) => `<option value="${esc(v)}" ${(S.feature || "all") === v ? "selected" : ""}>${esc(l)}</option>`;
               return opt("all", "Whole system · all traffic")
                 + `<optgroup label="Feature areas">${o.areas.map((g) => opt("area:" + g.name, `${g.name} · ${g.eps} endpoints · ${Math.round(g.share * 100)}% of traffic`)).join("")}</optgroup>`
@@ -776,7 +778,7 @@
   // No SVG mutations or layout reads per packet.
   function tick(time){
     S.raf=0;
-    if(document.body.dataset.view!=="system"||document.hidden)return;
+    if(document.body.dataset.view!=="system"||document.hidden||document.body.classList.contains("changeOpen"))return;
     const ctx=S.traffic;
     if(!ctx)return;
     const cv=ctx.canvas,port=S.port;
