@@ -145,6 +145,7 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
         "issues": structural_issues(nodes, edges),
         "merges": merges.recent(repo, head or "HEAD") if change is None else [],  # the PR map lists these
         "callers": reach.breakdown(nodes, edges, cur.get("unresolvedCalls")),
+        "packages": cur.get("packages") or {"local": [], "libraries": []},
         "parseErrors": cur.get("parseErrors", []),
         "config": {
             "file": config.FILENAME,

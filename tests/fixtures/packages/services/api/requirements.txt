@@ -1,0 +1,4 @@
+# the API service
+requests==2.19.0
+PyYAML>=5.1  # config files
+flask

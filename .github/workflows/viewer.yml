@@ -19,6 +19,10 @@ jobs:
       - run: python -m keel analyze examples/shop --out maps/shop --quiet
       - run: NODE_PATH="$RUNNER_TEMP/browser/node_modules" BROWSER_CHANNEL=chrome node tests/viewer.cjs maps/shop maps/screens
       - run: NODE_PATH="$RUNNER_TEMP/browser/node_modules" BROWSER_CHANNEL=chrome node tests/rendering.cjs maps/shop
+      - name: Skyline packages, a leaking library and the tour
+        run: |
+          python -m keel analyze tests/fixtures/packages --audit tests/fixtures/packages/audit.json --out maps/packages --quiet
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" BROWSER_CHANNEL=chrome node tests/packages.cjs maps/packages
       - name: architecture explorer and a comparison with breaking changes
         run: |
           f=tests/fixtures/topology

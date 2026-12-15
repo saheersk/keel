@@ -94,3 +94,52 @@
 #city .city-tip strong{display:block;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #city .city-tip small{margin-top:2px;font-size:12px}
 #city .city-loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font:500 14px system-ui;pointer-events:none;z-index:1}
+/* Packages mode: alert dot, plain notes and the leak card. */
+#city nav .city-alert{position:relative}
+#city nav .city-alert::after{content:"";position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:#ff5d6c;box-shadow:0 0 0 3px #ff5d6c33}
+#city .city-note{margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:11px;background:#0a1424}
+#city .city-note strong{display:block;font-size:14px}
+#city .city-note code{display:block;margin-top:8px;padding:8px 10px;border-radius:8px;background:#050c16;color:#cfe3f7;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#city .city-leak{border-left:3px solid #ff5d6c;padding-left:10px}
+#city .city-leak strong{color:#ff8d98}
+#city .city-leak h4{font:600 12px system-ui;margin:12px 0 3px;color:#e2eeff}
+#city .city-leak p{font-size:13px;line-height:1.45}
+#city .city-leak a{display:inline-block;margin-top:9px;color:var(--mint);font-size:13px}
+#city .city-list button:disabled{cursor:default;color:#c8d6e8}
+/* The tour guide: a glowing ring with a face, and what it says. */
+#city.touring .city-guide{display:none}
+#city .city-bot{--mood:#79f8d6;position:absolute;left:26px;bottom:92px;z-index:3;display:flex;align-items:flex-end;gap:12px;max-width:min(470px,calc(100% - 52px));pointer-events:none}
+#city .city-bot>*{pointer-events:auto}
+#city .city-bot.mood-curious{--mood:#8fc3ff}
+#city .city-bot.mood-worried{--mood:#ff6b78}
+#city .city-bot.mood-proud{--mood:#ffd27a}
+#city .city-bot-face{flex:none;width:86px;height:86px;animation:city-bob 3.2s ease-in-out infinite;filter:drop-shadow(0 0 14px color-mix(in srgb,var(--mood) 55%,transparent))}
+#city .city-bot-face svg{width:100%;height:100%;overflow:visible}
+#city .city-bot .halo{fill:none;stroke:var(--mood);stroke-width:2;opacity:.35;transform-origin:40px 40px;animation:city-pulse 2.4s ease-in-out infinite}
+#city .city-bot .ring{fill:#08131f;stroke:var(--mood);stroke-width:5;transition:stroke .4s}
+#city .city-bot .eye{fill:#eaf6ff;transform-origin:40px 37px;animation:city-blink 4.6s infinite}
+#city .city-bot .brow,#city .city-bot .mouth{fill:none;stroke:#eaf6ff;stroke-width:2.6;stroke-linecap:round;transition:d .35s}
+#city .city-bot.mood-proud .mouth{fill:#eaf6ff33}
+#city .city-bot.mood-worried .city-bot-face{animation:city-shiver 1.6s ease-in-out infinite}
+#city .city-bot-talk{position:relative;background:var(--panel);border:1px solid color-mix(in srgb,var(--mood) 55%,var(--line));border-radius:16px 16px 16px 4px;padding:14px 16px 12px;box-shadow:0 10px 34px #0009}
+#city .city-bot-talk small{margin:0;color:var(--mood);font-weight:600}
+#city .city-bot-talk strong{display:block;margin:3px 0 4px;font-size:17px}
+#city .city-bot-talk p{color:#dbe8f6;font-size:14px;line-height:1.5}
+#city .city-bot-row{display:flex;gap:6px;margin-top:11px}
+#city .city-bot-row button{padding:7px 12px}
+#city .city-bot-row [data-tour-next]{color:#072722;background:var(--mood);border-color:var(--mood)}
+#city .city-bot-row [data-tour-end]{margin-left:auto;border-color:transparent;background:transparent;color:var(--soft)}
+#city .city-bot-row button:disabled{opacity:.4;cursor:default}
+@keyframes city-bob{50%{transform:translateY(-7px)}}
+@keyframes city-pulse{50%{transform:scale(1.12);opacity:.12}}
+@keyframes city-blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
+@keyframes city-shiver{0%,100%{transform:translateX(0)}20%{transform:translateX(-2px)}40%{transform:translateX(2px)}60%{transform:translateX(-1px)}}
+@media(prefers-reduced-motion:reduce){#city .city-bot *{animation:none!important}}
+body.motion #city .city-bot *{animation:none!important}
+@media(max-width:720px){
+ #city .city-bot{left:8px;right:8px;bottom:118px;max-width:none}
+ #city .city-bot-face{width:58px;height:58px}
+ #city .city-bot-talk p{font-size:13px}
+}
+/* Filled buttons keep dark text on hover and focus. */
+#city button[aria-pressed=true]:hover,#city button[aria-pressed=true]:focus-visible,#city [data-flight]:hover,#city [data-flight]:focus-visible,#city .city-bot-row [data-tour-next]:hover,#city .city-bot-row [data-tour-next]:focus-visible{color:#072722;filter:brightness(1.1)}

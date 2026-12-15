@@ -1,0 +1,1 @@
+{"name": "shop-mono", "private": true, "workspaces": ["apps/*", "packages/*"], "devDependencies": {"typescript": "^5.4.0", "vitest": "^1.6.0"}}
