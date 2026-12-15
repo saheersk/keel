@@ -15,6 +15,15 @@ from .workspace import inventory
 
 SCRIPT = Path(__file__).with_name("typescript.mjs")
 EMPTY = {"nodes": [], "edges": [], "httpCalls": []}
+# Analyses that came back empty because Node was missing or failed, not because there is no TypeScript.
+# The pipeline does not cache a run that raised this, so fixing Node brings the screens back.
+INCOMPLETE = 0
+
+
+def _incomplete() -> dict:
+    global INCOMPLETE
+    INCOMPLETE += 1
+    return dict(EMPTY)
 
 
 def node_binary() -> str | None:
@@ -53,7 +62,7 @@ class _Server:
         out = json.loads(line)
         if "error" in out:
             print(f"keel: TypeScript analysis failed:\n{out['error']}", file=sys.stderr)
-            return dict(EMPTY)
+            return _incomplete()
         return out
 
     def close(self) -> None:
@@ -80,7 +89,7 @@ def analyze(repo: Path) -> dict:
     node = node_binary()
     if not node:
         print("keel: Node.js not found, skipping TypeScript/JavaScript (set KEEL_NODE)", file=sys.stderr)
-        return dict(EMPTY)
+        return _incomplete()
     if _server is not None:
         out = _server.ask({"repo": str(repo), "files": inventory(repo), "config": config.load(repo)})
         if out is not None:
@@ -89,5 +98,5 @@ def analyze(repo: Path) -> dict:
     out = subprocess.run([node, str(SCRIPT), str(repo)], input=json.dumps({"files": inventory(repo), "config": config.load(repo)}), capture_output=True, text=True)
     if out.returncode != 0:
         print(f"keel: TypeScript analysis failed:\n{out.stderr.strip()}", file=sys.stderr)
-        return dict(EMPTY)
+        return _incomplete()
     return json.loads(out.stdout)

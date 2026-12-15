@@ -1542,3 +1542,7 @@ body.changeOpen #changeBtn{color:var(--cyan);background:color-mix(in srgb,var(--
 #toolMenu button[aria-pressed=true] svg{color:var(--cyan)}
 #toolMenu button[aria-pressed=true]::after{content:"On";margin-left:auto;font-size:11px;color:var(--cyan)}
 #moreTools[aria-expanded=true]{color:var(--cyan);background:var(--surface)}
+/* Rail sections that match the Explore and Review workspaces. */
+#tabs .railGroup{flex:none;display:block;padding:6px 2px 0;font:650 9px/1.2 system-ui;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3);text-align:center;overflow:hidden;text-overflow:ellipsis}
+#tabs .railGroup+button{margin-top:-2px}
+#tabs button+.railGroup{margin-top:6px;padding-top:10px;border-top:1px solid var(--edge)}

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import brief, cache, config, coverage, diff, findings, git, graph, identity, impact, merges, progress, reach, system, team
-from .analyzers import analyze_tree, combine
+from .analyzers import analyze_tree, combine, typescript
 
 # keel watch keeps parsed files in memory and re-analyzes on every save: writing each working-tree
 # analysis to the disk cache would only slow it down (git refs are still cached).
@@ -26,12 +26,17 @@ def analyze_ref(repo: Path, ref: str | None, defer=False) -> dict:
     if raw is not None:
         raw["_cacheKey"] = key
         return raw
+    failed = typescript.INCOMPLETE
     if not ref:
         result = analyze_tree(repo, defer=defer)
     else:
         with tempfile.TemporaryDirectory(prefix="keel-") as tmp:
             git.extract_ref(repo, ref, Path(tmp))
             result = analyze_tree(Path(tmp), defer=defer)
+    if typescript.INCOMPLETE != failed:
+        # Node was missing or failed: caching this would show "no screens" until the code changed.
+        result["_cacheKey"] = None
+        return result
     # later steps (corrections, diff, findings) change the analysis in place: store a clean copy
     cache.put(key, copy.deepcopy(result))
     result["_cacheKey"] = key

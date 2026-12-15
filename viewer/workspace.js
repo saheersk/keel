@@ -64,6 +64,23 @@
     $('#q').placeholder=state.tab==='routes'?'Find an endpoint…':'Search this map…';
 
     if(state.tab==='routes' && state.view==='map') requestAnimationFrame(()=>wire(pane.links||[]));
+    groupRail();
+  }
+  // The rail follows the workspaces: what the code is (Explore) above what needs attention (Review).
+  const RAIL_REVIEW=['impact','issues','tests','work','compare','evidence'];
+  function groupRail(){
+    const tabs=$('#tabs');
+    if(!tabs||window.KEEL.config?.ui?.tabOrder)return;  // a team's own order wins
+    const buttons=[...tabs.querySelectorAll(':scope>button')];
+    const review=buttons.filter(b=>RAIL_REVIEW.includes(b.dataset.tab)),explore=buttons.filter(b=>!RAIL_REVIEW.includes(b.dataset.tab));
+    if(!review.length||!explore.length)return;
+    const label=text=>{const el=document.createElement('small');el.className='railGroup';el.setAttribute('aria-hidden','true');el.textContent=text;return el};
+    const want=[label('Explore'),...explore,label('Review'),...review];
+    const now=[...tabs.children];
+    if(now.length===want.length&&now.every((el,i)=>el.className==='railGroup'?el.textContent===want[i].textContent:el===want[i]))return;
+    observer.disconnect();
+    tabs.replaceChildren(...want);
+    for(const id of ['#views','#tabs'])observer.observe($(id),{childList:true});
   }
   const observer=new MutationObserver(decorate);
   for(const id of ['#views','#tabs']) observer.observe($(id),{childList:true});
