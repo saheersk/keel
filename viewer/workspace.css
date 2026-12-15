@@ -1492,3 +1492,38 @@ body.changeOpen #changeBtn{color:var(--cyan);background:color-mix(in srgb,var(--
 @media(prefers-reduced-motion:no-preference){
  body:not(.motion) :is(.ch-shortcuts button,.ch-actions button,.sys-ctl button,#top button){transition:background-color .15s,color .15s,border-color .15s}
 }
+
+/* Give the tool group its intrinsic width before allocating space for metadata. */
+@media(min-width:901px){
+ #top{grid-template-columns:minmax(0,1fr) max-content max-content max-content}
+ #top .brand,#top .brand>div:last-child{min-width:0}
+ #top .brand #meta{max-width:100%}
+ #top #views,#top #tools{width:max-content}
+}
+@media(min-width:901px) and (max-width:1110px){
+ #top .brand #meta,#top #tools kbd,#top #views svg{display:none}
+ #top #tools button,#top #views button,#top .spaces button{padding-inline:6px}
+ #top .spaces{gap:1px}
+}
+@media(max-width:900px){
+ #top{display:grid;grid-template-columns:minmax(0,1fr) max-content;grid-template-rows:1fr 1fr;gap:2px 6px}
+ #top .brand{grid-area:1/1;min-width:0}
+ #top #tools{grid-area:1/1/2/-1;justify-self:end}
+ #top .spaces{grid-area:2/1;justify-self:start;gap:0}
+ #top #views{grid-area:2/2;justify-self:end}
+ #top .brand #meta{display:none}
+ #top #tools button{flex:none}
+}
+@media(max-width:440px){
+ #top .brand .reactor,#top .brand b{display:none}
+ #top #tools{max-width:100%;overflow-x:auto;scrollbar-width:none}
+ #top #business{max-width:none}
+ #top #tools{width:100%;justify-content:space-between}
+ #top #tools button{min-width:26px;padding-inline:3px}
+ #top .spaces button{padding-inline:clamp(2px,1.5vw,7px);font-size:clamp(10px,3.05vw,12px)}
+ #top #views button{padding-inline:4px;min-width:0}
+}
+@media(max-width:600px){
+ #system .sys-legend{left:4px;bottom:4px;padding:5px 8px}
+ #system .sys-legend span:has(.ln,.bar){display:none}
+}

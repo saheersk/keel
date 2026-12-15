@@ -1,5 +1,11 @@
 # Keel releases
 
+## v2.20.0
+
+- Explore folders and files in Keel Skyline with a guided flight, clickable towers, search, issues and a change overlay when a comparison is loaded.
+- Select a building or unit to isolate a numbered path, choose an alternate caller or destination and review fixes with the Keel guide.
+- Keep 3D and Business view controls separate at split-window widths and use two toolbar rows on small screens.
+
 ## v2.19.0
 
 - Open a project overview and jump to its map, issues, coverage or simulation. Keep the feature picker, server size and traffic controls together above the diagram.

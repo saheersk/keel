@@ -47,6 +47,49 @@ const path = require("node:path");
     await page.evaluate(()=>keelChange.open());
     await page.locator("#changeHome [data-mode=issues]").click();
     assert.deepEqual(await page.evaluate(()=>[keel.state.view,keel.state.tab]),["map","issues"]);
+    await page.goto(url+"?lab");
+    await page.waitForFunction(()=>window.keel?.state.view==="3d");
+    assert.equal(new URL(page.url()).search,"?view=3d");
+    await page.evaluate(()=>keel.applyView("system"));
+    for(const width of [1440,1352,1280,1111,1024,901,850,720,490,390,360,320]){
+      await page.setViewportSize({width,height:850});
+      const fits=await page.evaluate(()=>{
+        const rect=s=>document.querySelector(s).getBoundingClientRect();
+        const views=rect("#views"), tools=rect("#tools"), button=rect("#business");
+        const bar=document.querySelector("#tools");
+        return rect(".spaces").right<=views.left && views.right<=innerWidth &&
+          (views.right<=button.left || tools.bottom<=views.top) && bar.scrollWidth<=bar.clientWidth+1;
+      });
+      assert(fits,"Toolbar at "+width+"px");
+    }
+    await page.setViewportSize({width:1352,height:900});
+    await page.locator('#views [data-view="city"]').click();
+    const city=page.locator("#city");
+    await city.locator("canvas").waitFor();
+    await city.locator("[data-flight]").click();
+    await city.locator("[data-mode=issues]").click();
+    await city.locator("input").fill("checkout");
+    await city.locator("input").press("Enter");
+    await city.locator(".city-drawer").waitFor();
+    const network=[];
+    page.on("request",r=>network.push(r.url()));
+    await city.locator("[data-trace]").click();
+    const steps=city.locator(".city-steps button");
+    assert(await steps.count()>1);
+    await steps.last().click();
+    assert.equal(await steps.last().getAttribute("aria-pressed"),"true");
+    await city.locator("[data-return]").click();
+    await city.locator(".city-unit button").nth(1).click();
+    await city.locator(".city-step-detail h2").waitFor();
+    assert.deepEqual(network,[]);
+    await city.locator("[data-back]").click();
+    await city.locator("[data-exit]").click();
+    await city.waitFor({state:"detached"});
+    await page.goto(url+"?view=city");
+    await city.locator("[data-pause]").click();
+    assert.equal(await city.locator("[data-pause]").innerText(),"Play");
+    await page.keyboard.press("Escape");
+    await city.waitFor({state:"detached"});
     assert.deepEqual(errors,[]);
     console.log("Navigation, mobile overview, frame coalescing and traffic checks passed");
   }finally{await browser.close()}

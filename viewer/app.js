@@ -588,6 +588,7 @@
   });
 
   function applyView(view) {
+    if(view==="city") return window.keelCity?.open();
     window.keelChange?.close();
     if (state.view !== view && !document.body.classList.contains("motion")) {
       const panel = $(view === "map" ? "#atlas" : view === "system" ? "#system" : "#graph");
@@ -855,7 +856,8 @@
   const fmtPct = (a) => (a && a.total ? Math.round((100 * a.covered) / a.total) : 0);
   $("#meta").textContent = [G.meta.name, G.meta.branch, nodes.length.toLocaleString()+" units"].filter(Boolean).join("  /  ");
   function renderViews() {
-    $("#views").innerHTML = Object.entries(VIEWS).filter(([, v]) => !v.hidden).map(([k, v], i) => `<button data-view="${k}" class="${state.view === k ? "on" : ""}" title="${v.label} view (key ${i + 1})">${v.label}</button>`).join("");
+    $("#views").innerHTML = Object.entries(VIEWS).filter(([, v]) => !v.hidden).map(([k, v], i) => `<button data-view="${k}" class="${state.view === k ? "on" : ""}" title="${v.label} view (key ${i + 1})">${v.label}</button>`).join("") +
+      '<button data-view="city" title="Explore Keel Skyline">Skyline</button>';
   }
   $("#meta").onclick = (e) => { if (e.target.closest("[data-unscope]")) { state.scope = null; refresh(); fit(); } };
   $("#views").onclick = (e) => { const b = e.target.closest("[data-view]"); if (b) window.keelChange?.close(); if (b && b.dataset.view !== state.view) applyView(b.dataset.view); };
@@ -2558,7 +2560,13 @@
     $("#tabs").after(jump);
   }
   // Share links: ?view=3d&tab=issues#unit, and ?walk&step=4#unit for one walkthrough step. A comparison is its own page.
+  // Preserve bookmarks from the retired local preview.
   const LINK = new URLSearchParams(location.search);
+  if (LINK.has("lab")) {
+    LINK.delete("lab");
+    if (!LINK.has("view")) LINK.set("view", "3d");
+    history.replaceState(history.state, "", "?" + LINK + location.hash);
+  }
   function shareLink() {
     const u = new URL(location.href), p = new URLSearchParams();
     p.set("view", state.view);
@@ -2569,6 +2577,8 @@
     u.hash = id ? encodeURIComponent(id) : "";
     return u.toString();
   }
+  // Do not request branch discovery behind a full-screen Skyline deep link.
+  if (LINK.get("view")==="city") state.tab="brief";
   const linkTab = LINK.get("tab");
   renderTabs();  // the tab bar first, so a shared link's tab can be found in it
   if (linkTab && document.querySelector(`#tabs [data-tab="${CSS.escape(linkTab)}"]`)) goTab(linkTab);
