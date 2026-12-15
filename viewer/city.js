@@ -4,6 +4,7 @@
   const palette = [0x60e8ce,0x76baff,0xb399ff,0x54d8f5,0xffc687,0x83b5ff,0x69dac9,0xaeabff,0x8ec3e7];
   const slots = [[0,0],[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]];
   const number = n => n.toLocaleString();
+  const plural=(n,one,many=one+"s")=>number(n)+" "+(n===1?one:many);
   const vec = (x=0,y=0,z=0) => new T.Vector3(x,y,z);
   const esc = s => String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
   const hex = col => "#"+col.toString(16).padStart(6,"0");
@@ -109,9 +110,33 @@
         for(const n of nodes)owner.set(n.id,b);
       }
     }
-    for(const f of G.findings||[])owner.get(f.node)?.issues.push(f);
-    const priority={high:3,medium:2,low:1};
-    for(const block of blocks)block.issues.sort((a,b)=>priority[b.severity]-priority[a.severity]);
+    // Index both ends of a finding, once per unit, building and district. An isolated
+    // path can then flag the exact step without inheriting the rest of its file's issues.
+    const byUnit=new Map(),priority={high:3,medium:2,low:1};
+    const signals=window.keelChange.review.filter(x=>!x.finding);
+    const allIssues=[...(G.findings||[]),...signals];
+    const byFile=new Map(blocks.flatMap(b=>b.files.map(([file])=>[file,b])));
+    let current;
+    function setIssues(rows=allIssues){
+      if(current===rows)return false;
+      current=rows;
+      byUnit.clear();
+      for(const b of blocks)b.issues=[];
+      const issues=[...rows].sort((a,b)=>priority[b.severity]-priority[a.severity]);
+      for(const d of districts)d.issues=new Set();
+      for(const f of issues){
+        const targets=new Set();
+        for(const id of new Set([f.node,f.cause])){
+          if(!owner.has(id))continue;
+          if(!byUnit.has(id))byUnit.set(id,[]);
+          byUnit.get(id).push(f);
+          targets.add(owner.get(id));
+        }
+        if(!targets.size&&byFile.has(f.file))targets.add(byFile.get(f.file));
+        for(const b of targets){b.issues.push(f);b.district.issues.add(f)}
+      }
+      return true;
+    }
     const roads=[];
     for(const e of G.edges){
       if(e.kind==="tests"||e.change==="removed")continue;
@@ -124,7 +149,7 @@
       const r=a.links.get(b);r.count++;if(e.kind==="http"){r.http++;r.edge=e}
     }
     roads.sort((a,b)=>b.http-a.http || b.count-a.count);
-    const data={blocks,districts,roads,owner};
+    const data={blocks,districts,roads,owner,byUnit,setIssues};
     data.packages=packageModel(data);
     return data;
   }
@@ -243,6 +268,7 @@
     }
     for(const b of blocks){
       tile(b.x,.035,b.z,b.w+.22,.09,b.w+.22,0x102033);
+      b.roof=parts.length;
       tile(b.x,b.h+.035,b.z,b.w+.045,.08,b.w+.045,0x44617c);
       tile(b.x,b.h+.12,b.z,b.w*.75,.12,b.w*.75,0x17273c);
       if(b.h>4.4 && b.index%3===0){
@@ -250,6 +276,7 @@
         tile(b.x,b.h+.72,b.z,.05,.88,.05,0x8da9ca);
         tile(b.x,b.h+1.16,b.z,.13,.13,.13,b.district.color);
       }
+      b.roofEnd=parts.length;
     }
     const staticMesh=new T.InstancedMesh(geometry,basic,parts.length);
     parts.forEach(([m,c],i)=>{staticMesh.setMatrixAt(i,m);staticMesh.setColorAt(i,c)});
@@ -405,14 +432,30 @@
         if(!trace&&!piping&&mode==="changes"&&focus&&!pick&&!focus.has(b))b.shown=Math.max(.3,b.h*.2);
         // A journey lowers the towers it does not pass through.
         if(!trace&&journey&&!pick&&!journey.towers.has(b))b.shown=Math.max(.3,b.h*.2);
+        if(!trace&&!piping&&b.alert!==!!b.issues.length){
+          b.alert=!!b.issues.length;
+          staticMesh.setColorAt(b.roof,b.alert?new T.Color(0xff4057):parts[b.roof][1]);
+          staticMesh.instanceColor.needsUpdate=true;
+        }
+        // Lower the roof and antenna along with towers outside a commit or journey.
+        if(!trace&&!piping&&b.roofHeight!==b.shown){
+          b.roofHeight=b.shown;
+          for(let i=b.roof;i<b.roofEnd;i++){
+            const m=parts[i][0].clone();
+            m.elements[13]+=b.shown-b.h;
+            staticMesh.setMatrixAt(i,m);
+          }
+          staticMesh.instanceMatrix.needsUpdate=true;
+        }
         buildings.setMatrixAt(b.index,new T.Matrix4().makeScale(b.w,b.shown,b.w).setPosition(b.x,b.shown/2,b.z));
-        const color=trace ? b.district.color : mode==="issues" ? (b.issues.length?0xff626e:0x4a667e)
+        const color=trace ? b.district.color : mode==="issues" ? 0x4a667e
           : mode==="changes" ? (b.changed?0x68ffae:b.impact?0xffbd65:0x49617a) : b.district.color;
         const c=new T.Color(trace ? (pick===b?0x7dffcf:b.district.color) :color);
         if(piping)c.multiplyScalar(pick&&pick.packages&&b.district!==pick?.18:.5);
         else if(!trace&&mode==="changes"&&focus&&!pick)c.set(focus.has(b)?0x68ffae:b.changed||b.impact?0x2a4a40:0x26323f);
         else if(!trace&&journey&&!pick)c.set(journey.stuck.has(b)?0xff5a67:journey.towers.has(b)?0x5fffd7:0x26323f);
         else if(!trace && pick && b!==pick && !pick.links.has(b) && !b.links.has(pick))c.multiplyScalar(.24);
+        if(b.issues.length&&(trace||mode==="districts"||mode==="issues"))c.set(0xff455c);
         buildings.setColorAt(b.index,c);
       }
       buildings.instanceMatrix.needsUpdate=true;
@@ -425,7 +468,9 @@
       }
       const shown=trace ? trace.links : pick ? roads.filter(r=>r.a===pick||r.b===pick)
         : journey ? journey.arcs : roads.filter(r=>r.a.district!==r.b.district);
-      ringAt=journey&&!pick&&!trace?[...journey.stuck].slice(0,40):[];
+      // A red ring pulses over each place people get stuck, and in PR impact over each tower with a PR issue.
+      ringAt=pick||trace?[]:journey?[...journey.stuck].slice(0,40)
+        :mode==="changes"&&G.diff?visible.filter(b=>b.issues.length&&(!focus||focus.has(b))).slice(0,40):[];
       rings.count=ringAt.length;
       const positions=[],colors=[];
       paths=(shown.length||pick||journey?shown:roads).slice(0,journey?80:32).map(({a,b,http,bad},i)=>{
@@ -494,10 +539,10 @@
   }
 
   let active;
-  function open(){
+  function open(opts={}){
     if(active?.isConnected)return;
     window.keelChange?.close();
-    K.applyView("map"); // suspend the regular WebGL view while exploring the city
+    K.graph.pauseAnimation(); // Keep the underlying workspace and its filters intact.
     const dialog=active=document.createElement("dialog");
     dialog.id="city";dialog.setAttribute("aria-label","Keel Skyline");
     dialog.innerHTML=`<canvas aria-label="Drag to orbit, scroll to zoom, or find a building using search"></canvas>
@@ -508,7 +553,7 @@
         <button data-exit>Exit skyline</button>
       </header>
       <nav><button data-mode="districts">Districts</button><button data-mode="issues">Issues</button>
-        <button data-mode="changes">PR impact</button><button data-mode="journeys">Journeys</button></nav>
+        <button data-mode="changes">${G.diff?"PR impact":"PRs"}</button><button data-mode="journeys">Journeys</button></nav>
       <section class="city-drawer" hidden></section>
       <section class="city-pr" hidden aria-label="What this pull request changed"></section>
       <div class="city-guide"></div>
@@ -522,7 +567,7 @@
     document.body.append(dialog);dialog.showModal();
     const $=q=>dialog.querySelector(q),canvas=$("canvas"),drawer=$(".city-drawer"),search=$("input");
     $(".city-brand small").textContent=G.meta.name;
-    const data=model(),{districts,blocks,roads,owner}=data,pm=data.packages;
+    const data=model(),{districts,blocks,roads,owner,byUnit}=data,pm=data.packages;
     if(pm){
       const btn=document.createElement("button");btn.dataset.mode="packages";btn.textContent="Packages";
       if(pm.tanks.some(t=>t.vulnerable))btn.classList.add("city-alert");
@@ -531,9 +576,11 @@
     const link=new URL(location.href);
     const finish=()=>{
       dialog.remove();
+      document.dispatchEvent(new Event("keel:uncover"));
       if(link.searchParams.get("view")==="city"){
         const url=new URL(location.href);
-        url.searchParams.set("view","map");
+        url.searchParams.set("view",K.state.view);
+        url.searchParams.delete("from");
         history.replaceState(history.state,"",url);
       }
     };
@@ -562,7 +609,7 @@
     const labels=[...districts,...(pm?[pm.yard]:[])].map(d=>{
       const btn=document.createElement("button");
       btn.textContent=d.label;btn.hidden=true;btn.style.setProperty("--district",hex(d.color));
-      btn.title=d.yard?"Outside libraries your code uses":d.label+" · "+number(d.size)+" units";
+      if(d.yard)btn.title="Outside libraries your code uses";
       btn.onclick=()=>{stopFlight();if(d.yard)yardDrawer();else if(mode==="packages")packageDrawer(d);else visit(d)};
       $(".city-labels").append(btn);
       return {btn,d,highest:d.yard?Math.max(2,...pm.tanks.map(t=>t.h)):Math.max(...d.blocks.map(b=>b.h))};
@@ -622,13 +669,27 @@
       else move={from:{...cam},to,t:performance.now(),ms};
       wake();
     }
-    function paint(){
+    function paintScene(){
+      if(data.setIssues(mode==="changes"&&G.diff?window.keelChange.filtered:undefined)){
+        for(const {btn,d} of labels){
+          if(d.yard)continue;
+          if(d.issues.size)btn.dataset.issues=d.issues.size;
+          else delete btn.dataset.issues;
+          btn.title=d.label+" · "+number(d.size)+" units · "+plural(d.issues.size,"issue");
+          btn.setAttribute("aria-label",btn.title);
+        }
+      }
       world.paint(mode,pick,trace,prStep?.blocks,mode==="journeys"&&!trace?journeyFocus():null);dirty=true;wake();
       if(hovered)world.hover(hovered!==pick?hovered:null);
+      colorKey();
+    }
+    function paint(){
+      paintScene();
       for(const b of dialog.querySelectorAll("[data-mode]"))b.setAttribute("aria-pressed",String(b.dataset.mode===mode));
+      dialog.dataset.mode=mode;
       $("footer strong").textContent=number(blocks.length)+" buildings · "+number(G.nodes.length)+" units";
       $("footer small").textContent="";
-      colorKey();prPanel();
+      prPanel();
       $(".city-guide").textContent=pick?"": "Drag to orbit · Scroll to zoom · Select a tower";
       if(mode==="packages"&&pm&&!trace){
         const leaking=pm.tanks.filter(t=>t.vulnerable).length;
@@ -641,10 +702,9 @@
         $("footer strong").textContent=trace.ids.length+" units · Inferred path";
         $("footer small").textContent="Select a step to explore branches";
       } else if(mode==="changes"&&!pick){
-        $(".city-guide").textContent=!G.diff?"No comparison loaded. Compare branches in PR map."
+        $(".city-guide").textContent=!G.diff?"Choose a pull request to inspect its impact."
           :prStep?(prSteps().byCommit?"Commit ":"Part ")+(prSteps().indexOf(prStep)+1)+" of "+prSteps().length+" · "+plural(prStep.blocks.size,"tower")+" changed"
           :G.diff.base+" → "+G.diff.head+" · "+G.diff.changed.length+" changed · "+G.diff.impacted.length+" affected";
-        $("footer small").textContent=G.diff?"":"Open PR map to compare branches";
       } else if(mode==="journeys"&&!pick){
         const list=journeyList(),stuck=list.reduce((n,j)=>n+j.stuck.length,0);
         $(".city-guide").textContent=!list.length?"No customer journeys found in this map."
@@ -783,7 +843,8 @@
           ${i===at?`<div class="city-pr-towers">${j.keyStops.slice(0,24).map(x=>`<button data-pr-tower="${x.block.index}" class="${x.why?"stuck":""}"><i>${esc(x.stage)}</i> ${esc(x.main.name)}<small>${esc(x.why||x.block.district.label)}</small></button>`).join("")}${j.keyStops.length>24?`<small>and ${j.keyStops.length-24} more stops</small>`:""}</div>`:""}</li>`).join("")}</ol>`
         :`<p>Add a watch list to keel.json to name the journeys that matter, then map again.</p>`}
         ${list.traffic?"":`<details class="city-pr-more"><summary>See real stuck points</summary><p>Map with a traffic sample to mark real failures and slow steps:</p><pre>keel analyze . --telemetry traffic.jsonl</pre></details>`}`;
-      panel.querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest"});
+      if(at>=0)panel.querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest"});
+      else panel.scrollTop=0;
     }
     function journeyGo(i){
       const list=journeyList();
@@ -810,11 +871,20 @@
     function prPanel(){
       if(mode==="journeys")return journeyPanel();
       const panel=$(".city-pr"),steps=prSteps();
-      panel.hidden=mode!=="changes"||!G.diff||!!pick||!!trace||!!tour||!drawer.hidden||!steps.length;
+      panel.hidden=mode!=="changes"||!!pick||!!trace||!!tour||!drawer.hidden;
       if(panel.hidden)return;
+      if(!G.diff){
+        panel.innerHTML="<h2>Pull requests</h2>"+window.keelReviews.comparisonPicker();
+        return;
+      }
+      const m=G.diff.merge;
+      const label=m?(m.pr?"#"+m.pr+" · ":"")+(m.title||m.branch||"Merge"):G.diff.base+" → "+(G.diff.head||"working tree");
+      const summary=`${G.diff.key?`<a class="reviewBack" href="${window.keelReviews.reviewUrl(null,true)}">← All pull requests</a>`:""}
+        <div class="city-pr-title">${esc(label)}</div><keel-pr-issues></keel-pr-issues>`;
+      if(!steps.length){panel.innerHTML=summary+"<p>No mapped units changed.</p>";return}
       const at=prStep?steps.indexOf(prStep):-1;
       const changedTowers=blocks.filter(b=>b.changed).length;
-      panel.innerHTML=`<h2>${steps.byCommit?"Commits in this PR":"Changes by part"}</h2>
+      panel.innerHTML=`${summary}<h2>${steps.byCommit?"Commits in this PR":"Changes by part"}</h2>
         <p>${steps.byCommit?"Go through the pull request one commit at a time.":"Go through the changed parts one at a time."}</p>
         <div class="city-pr-nav"><button data-pr-step="${at-1}" ${at<0?"disabled":""} aria-label="Previous">‹</button>
           <span>${at<0?"All changes":(at+1)+" of "+steps.length}</span>
@@ -825,8 +895,9 @@
           ${i===at?`<div class="city-pr-towers">${[...x.blocks].slice(0,12).map(b=>{
             // Name the files this step changed in the tower, not the whole tower.
             const files=[...new Set(b.nodes.filter(n=>x.ids.has(n.id)).map(n=>(n.file||"").split("/").pop()).filter(Boolean))];
-            return `<button data-pr-tower="${b.index}">${esc(files[0]||title(b))}${files.length>1?` <em>+${files.length-1} more</em>`:""}<small>${esc(b.district.label)}</small></button>`}).join("")}${x.blocks.size>12?`<small>and ${x.blocks.size-12} more</small>`:""}</div>`:""}</li>`).join("")}</ol>`;
-      panel.querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest"});
+            return `<button data-pr-tower="${b.index}">${esc(files[0]||title(b))}${files.length>1?` <em>+${files.length-1} more</em>`:""}<small>${esc(b.district.label)}</small>${badge(b.issues)}</button>`}).join("")}${x.blocks.size>12?`<small>and ${x.blocks.size-12} more</small>`:""}</div>`:""}</li>`).join("")}</ol>`;
+      if(at>=0)panel.querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest"});
+      else panel.scrollTop=0;
     }
     function prGo(i){
       const steps=prSteps();
@@ -854,6 +925,8 @@
           swatch("#8a96a8","Testing tool","tank"),
           ...(pm.tanks.some(t=>t.vulnerable)?[swatch("#ff4f5e","Known security problem (leaking)","tank")]:[])]
         :[swatch("#76baff","Each color is one part of the code"),swatch("#83baff","Taller tower: more code","tall"),swatch("#62ffdf","Moving light: code that calls other code","dot")];
+      if((trace||mode!=="packages"&&mode!=="issues")&&(trace?.towers||blocks).some(b=>b.issues.length))
+        rows.unshift(swatch("#ff455c",trace||mode==="districts"?"Red tower · issue found":mode==="changes"&&G.diff?"Red ring and roof · PR issue":"Red roof · issue found"));
       const key=$(".city-key");
       key.hidden=!rows.length;
       key.innerHTML=rows.length?`<strong>What the colors mean</strong><ul>${rows.join("")}</ul>`:"";
@@ -862,7 +935,7 @@
     function visit(d,ms){
       if(pick||!drawer.hidden)resetPick();
       fly({x:d.x,y:2.4,z:d.z,zoom:Math.min(3.5,span/Math.max(18,16*w/h)),angle:cam.angle+.37,tilt:.57},ms);
-      $(".city-guide").textContent=d.label+" · "+number(d.size)+" units";
+      $(".city-guide").textContent=d.label+" · "+number(d.size)+" units · "+plural(d.issues.size,"issue");
     }
     function stopFlight(){
       flight=0;move=null;$("[data-flight]").textContent="Fly through";
@@ -887,7 +960,6 @@
     };
     function count(d,kind){let n=0;for(const b of d.blocks)for(const x of b.nodes)if(x.kind===kind)n++;return n}
     function tourStops(){
-      const plural=(n,one,many=one+"s")=>number(n)+" "+(n===1?one:many);
       const list=xs=>xs.length<2?xs.join(""):xs.slice(0,-1).join(", ")+" and "+xs.at(-1);
       const stops=[{mood:"happy",title:"Hi, I'm Keel",mode:"districts",
         say:`This is ${G.meta.name}, drawn as a city. Each tower is a group of files. Taller towers hold more code.`}];
@@ -900,7 +972,7 @@
       const doors=districts.map(d=>({d,screens:count(d,"page"),apis:count(d,"endpoint")})).sort((a,b)=>b.screens+b.apis-a.screens-a.apis)[0];
       if(doors&&doors.screens+doors.apis)stops.push({mood:"happy",title:"Where people come in",at:doors.d,mode:"districts",
         say:`People start here, in ${doors.d.label}: ${[doors.screens&&plural(doors.screens,"screen"),doors.apis&&plural(doors.apis,"API address","API addresses")].filter(Boolean).join(" and ")}.`});
-      const worst=districts.map(d=>({d,all:d.blocks.reduce((n,b)=>n+b.issues.length,0),high:d.blocks.reduce((n,b)=>n+b.issues.filter(f=>f.severity==="high").length,0)}))
+      const worst=districts.map(d=>({d,all:d.issues.size,high:[...d.issues].filter(f=>f.severity==="high").length}))
         .sort((a,b)=>b.high-a.high||b.all-a.all)[0];
       if(worst?.all)stops.push({mood:worst.high?"worried":"curious",title:"Problems to fix",at:worst.d,mode:"issues",
         say:`${worst.d.label} has ${plural(worst.all,"problem")}${worst.high?", and "+number(worst.high)+(worst.high===1?" is":" are")+" serious":""}. Red towers show where. Click one to see how to fix it.`});
@@ -909,7 +981,7 @@
         const level=G.diff.impact?.risk?.level;
         const most=[...districts].sort((a,b)=>b.blocks.filter(x=>x.changed).length-a.blocks.filter(x=>x.changed).length)[0];
         stops.push({mood:level==="high"?"worried":level==="medium"?"curious":"happy",title:"This change",at:most,mode:"changes",
-          say:`This change edits ${plural(G.diff.changed.length,"piece")} of code and reaches ${plural(G.diff.impacted.length,"more piece")}. Green towers changed. Orange towers use the changed code.${level?" Risk: "+level+".":""}`});
+          say:`This change edits ${plural(G.diff.changed.length,"piece")} of code and reaches ${plural(G.diff.impacted.length,"more piece")}. Green towers changed. Orange towers use the changed code. Red rings mark its issues.${level?" Risk: "+level+".":""}`});
       }
       if(pm){
         const p=pm.pipes.find(x=>x.from.label!=="Other modules"&&x.to.label!=="Other modules")||pm.pipes[0];
@@ -955,7 +1027,7 @@
       wake();
     }
     function startTour(){
-      resetPick();
+      mode="districts";resetPick();
       tour={stops:tourStops(),i:0,held:false};flight=1;prStep=null;jStep=null;
       $("[data-flight]").textContent="Stop tour";
       showStop(0);
@@ -994,7 +1066,7 @@
       const towers=path.ids.map((id,i)=>{
         const original=owner.get(id);
         return {x:(i-(path.ids.length-1)/2)*4.3,z:i%2?.65:-.65,h:2.8,w:1.75,index:i,
-          district:original.district,label:K.byId.get(id).name};
+          district:original.district,label:K.byId.get(id).name,issues:byUnit.get(id)||[]};
       });
       const links=path.edges.map((e,i)=>({a:towers[i],b:towers[i+1],http:e.kind==="http"}));
       trace={...path,towers,links,origin};
@@ -1003,7 +1075,11 @@
       for(const [i,tower] of towers.entries()){
         const btn=document.createElement("button");
         btn.innerHTML=`<b>${i+1}</b><span>${esc(tower.label)}</span>`;
-        btn.title=tower.label;btn.onclick=()=>selectStep(i);
+        if(tower.issues.length){
+          btn.className="has-issue";
+          btn.setAttribute("aria-label",tower.label+" · "+plural(tower.issues.length,"issue"));
+        }
+        btn.title=btn.getAttribute("aria-label")||tower.label;btn.onclick=()=>selectStep(i);
         tower.btn=btn;markers.append(btn);
       }
       drawer.innerHTML=`<button data-back aria-label="Show whole city">×</button>
@@ -1016,7 +1092,7 @@
       for(const [i,id] of path.ids.entries()){
         const n=K.byId.get(id);
         const row=document.createElement("button");
-        row.innerHTML=`<small>${i+1} · ${i?esc(path.edges[i-1].kind):"Start"}</small>${esc(n.name)}`;
+        row.innerHTML=`<small>${i+1} · ${i?esc(path.edges[i-1].kind):"Start"}</small>${esc(n.name)}${badge(towers[i].issues)}`;
         row.onclick=()=>selectStep(i);list.append(row);
       }
       selectStep(Math.max(0,path.ids.indexOf(focus)));
@@ -1039,7 +1115,7 @@
         status.textContent=n.change==="removed"?"Removed in this comparison. Current links unavailable.":n.change?"Change · "+n.change:n.impacted?"Affected by this change":"Unchanged";
         detail.prepend(status);
       }
-      const finding=owner.get(n.id).issues.find(f=>f.node===n.id);
+      const finding=pick.issues[0];
       if(finding)guide(detail,finding);
       $("[data-open-unit]").onclick=()=>{dialog.close();K.select(n.id,{fly:true})};
       for(const back of [true,false]){
@@ -1067,18 +1143,31 @@
       showPath(index.route(n,edge),n.id,n);
     }
 
+    function badge(issues){
+      return issues?.length?`<span class="city-issue">! ${plural(issues.length,"issue")} · ${esc(issues[0].severity)}</span>`:"";
+    }
+    function reviewIssue(f){
+      if(f.resource){dialog.close();window.keelArchitecture?.(f.resource);return}
+      if(!f.id){if(K.byId.has(f.node))isolate(K.byId.get(f.node));return}
+      dialog.close();K.showIssue(f.finding||f);
+    }
     function guide(el,f){
       const aside=document.createElement("section");
       aside.className="city-help";
       aside.innerHTML=`<strong><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3v6M3 16H1m30 0h-2" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="3" r="2" fill="currentColor"/><rect x="3" y="8" width="26" height="20" rx="8" fill="currentColor"/><rect x="7" y="12" width="18" height="11" rx="5" fill="#092631"/><path d="M12 16v3m8-3v3" stroke="currentColor" stroke-width="2"/></svg>Keel guide · ${esc(f.severity)}</strong>
         <p>${esc(f.title)}</p><details><summary>How to fix</summary>${esc(f.fix||f.plain||"Open the issue to inspect the code.")}</details>
         <button>Review issue</button>`;
-      aside.querySelector("button").onclick=()=>{dialog.close();K.showIssue(f)};
+      const button=aside.querySelector("button");
+      if(!f.id)button.textContent="Show path";
+      button.onclick=()=>reviewIssue(f);
       el.append(aside);
     }
     function primary(b){
       const found=b.issues[0];
-      if(mode==="issues"&&found)return K.byId.get(found.node);
+      if(found){
+        const flagged=b.nodes.find(n=>byUnit.get(n.id)?.includes(found));
+        if(flagged)return flagged;
+      }
       if(mode==="changes"){
         const changed=b.nodes.find(n=>n.change)||b.nodes.find(n=>n.impacted);
         if(changed)return changed;
@@ -1091,7 +1180,7 @@
       const linked=roads.filter(r=>r.a===b||r.b===b);
       drawer.innerHTML=`<button data-back aria-label="Back to skyline">×</button>
         <small>${esc(b.district.label)}</small><h2>${esc(title(b))}</h2>
-        <p>${number(b.nodes.length)} units · ${b.issues.length} issues</p>
+        <p>${plural(b.nodes.length,"unit")} · ${plural(b.issues.length,"issue")}${mode==="changes"&&G.diff?" in this PR selection":""}</p>
         <div class="city-list"></div>`;
       $("[data-back]").onclick=home;
       const list=$(".city-list");
@@ -1108,20 +1197,21 @@
       const pathBtn=document.createElement("button");pathBtn.dataset.trace="";
       pathBtn.textContent="Show path · "+start.name;pathBtn.onclick=()=>isolate(start);
       list.append(pathBtn);
-      if(b.issues.length)guide(list,b.issues[0]);
+      if(b.issues.length)guide(list,byUnit.get(start.id)?.[0]||b.issues[0]);
       const show=n=>{dialog.close();K.select(n.id,{fly:true})};
       if(chosen)row("Open "+chosen.name,chosen.file||chosen.kind,()=>show(chosen));
       if(b.issues.length){
         section("Issues");
-        for(const f of b.issues)row(f.title,f.severity+" · "+f.category,()=>{dialog.close();K.showIssue(f)});
+        for(const f of b.issues)row(f.title,f.severity+" · "+f.category,()=>reviewIssue(f)).className="has-issue";
       }
       section("Units");
-      const nodes=[...b.nodes].sort((a,b)=>Number(matches(b,query))-Number(matches(a,query)));
+      const nodes=[...b.nodes].sort((a,b)=>Number(matches(b,query))-Number(matches(a,query))||Number(byUnit.has(b.id))-Number(byUnit.has(a.id)));
       let offset=0;
       function more(){
         for(const n of nodes.slice(offset,offset+24)){
           const wrap=document.createElement("div");wrap.className="city-unit";
           const item=row(n.name,n.kind+" · "+(n.file||n.name),()=>show(n));
+          item.insertAdjacentHTML("beforeend",badge(byUnit.get(n.id)));
           const path=document.createElement("button");path.textContent="Path";path.title="Show only this path";
           path.onclick=()=>isolate(n);wrap.append(item,path);list.append(wrap);
         }
@@ -1135,7 +1225,7 @@
         section("Connections");
         for(const r of linked){
           const other=r.a===b?r.b:r.a;
-          row((r.a===b?"To ":"From ")+title(other),r.count+" links · Trace one path",()=>isolate(K.byId.get(r.edge.source),r.edge));
+          row((r.a===b?"To ":"From ")+title(other),r.count+" links · Trace one path",()=>isolate(K.byId.get(r.edge.source),r.edge)).insertAdjacentHTML("beforeend",badge(other.issues));
         }
       }
       drawer.scrollTop=0;
@@ -1160,7 +1250,6 @@
       drawer.scrollTop=0;
       return {section,row,note};
     }
-    const plural=(n,one,many=one+"s")=>number(n)+" "+(n===1?one:many);
     const attr=s=>esc(s).replaceAll('"',"&quot;");
     const SEVERITY={critical:"Critical",high:"High",medium:"Medium",low:"Low",unknown:"Unrated"};
     const focusOn=(x,z)=>fly({x,z,y:1,zoom:clamp(Math.max(cam.zoom,1.5),1.5,2.4),tilt:Math.max(.72,cam.tilt)});
@@ -1253,6 +1342,7 @@
         if(!matches(n,q))continue;
         const b=document.createElement("button");b.textContent=n.name;b.title=n.file||n.name;
         const sub=document.createElement("small");sub.textContent=n.file||n.kind;b.append(sub);
+        b.insertAdjacentHTML("beforeend",badge(byUnit.get(n.id)));
         b.onclick=()=>{results.hidden=true;search.value="";inspect(owner.get(n.id),q,n)};
         results.append(b);
         if(results.childElementCount>=8)break;
@@ -1267,7 +1357,14 @@
         e.preventDefault();if(!results.hidden)results.hidden=true;else home();
       }
     });
-    $(".city-pr").onclick=e=>{
+    dialog.addEventListener("keel:issue-filter",paintScene);
+    const panel=$(".city-pr");
+    panel.addEventListener("click",window.keelReviews.pickerClick);
+    panel.addEventListener("change",window.keelReviews.pickerChange);
+    dialog.addEventListener("keel:reviews",()=>{if(mode==="changes"&&!G.diff)prPanel()});
+    panel.onclick=e=>{
+      const target=e.target.closest("[data-locate-issue]")?.dataset.locateIssue;
+      if(target&&owner.has(target))return inspect(owner.get(target),"",K.byId.get(target));
       const tower=e.target.closest("[data-pr-tower]");
       if(tower){inspect(blocks.find(b=>b.index===Number(tower.dataset.prTower)));return}
       const j=e.target.closest("[data-j]");
@@ -1277,12 +1374,6 @@
     };
     for(const btn of dialog.querySelectorAll("[data-mode]"))btn.onclick=()=>{
       mode=btn.dataset.mode;prStep=null;jStep=null;if(w)fit();home();
-      if(mode==="changes"&&!G.diff){
-        drawer.hidden=false;
-        drawer.innerHTML='<button data-back aria-label="Close">×</button><h2>Compare branches</h2><p>This map has no base revision. Choose a comparison in PR map or generate one locally.</p><pre>keel analyze . --base main --serve</pre><button data-review>Open PR map</button>';
-        $("[data-back]").onclick=()=>{mode="districts";home()};
-        $("[data-review]").onclick=()=>{dialog.close();K.goTab("impact")};
-      }
     };
     $("[data-home]").onclick=()=>trace?pathCamera():home();
     $("[data-plus]").onclick=()=>zoom(1.35);
@@ -1338,7 +1429,7 @@
       if(b!==hovered){hovered=b;world.hover(b&&b!==pick?b:null);dirty=true;wake()}
       tip.hidden=!b;
       if(!b)return;
-      const units=trace?"Step "+(b.index+1):number(b.nodes.length)+" units"+(b.issues.length?" · "+b.issues.length+" issues":"");
+      const units=(trace?"Step "+(b.index+1):number(b.nodes.length)+" units")+(b.issues.length?" · "+plural(b.issues.length,"issue"):"");
       tip.innerHTML="<strong>"+esc(trace?b.label:title(b))+"</strong><small>"+esc(units)+"</small>";
       const x=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8),y=Math.min(e.clientY+16,innerHeight-tip.offsetHeight-8);
       tip.style.transform="translate("+Math.round(x)+"px,"+Math.round(y)+"px)";
@@ -1422,7 +1513,9 @@
       renderer.dispose();renderer.forceContextLoss();finish();
     };
     document.addEventListener("visibilitychange",wake);
-    if(G.diff)mode="changes";
+    if(G.diff||K.state.tab==="impact")mode="changes";
+    // A page that reloaded itself (the branch moved) comes back to the same Skyline view.
+    if(dialog.querySelector(`[data-mode="${opts.mode}"]`))mode=opts.mode;
     paint();
     if(mode==="districts"&&!localStorage.getItem("keel.city.lights")){
       localStorage.setItem("keel.city.lights","1");

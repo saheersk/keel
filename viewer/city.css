@@ -198,3 +198,21 @@ body.motion #city .city-bot *{animation:none!important}
 #city .city-pr-more summary{cursor:pointer}
 #city .city-pr-more pre{margin:6px 0 0;font-size:11px;white-space:pre-wrap}
 #city .city-pr-towers small{white-space:normal;overflow:visible;text-overflow:clip}
+
+/* Keep issue markers readable against the dark city, including the selected path step. */
+#city .city-labels [data-issues]{padding-right:39px;border-left-color:#ff596e}
+#city .city-labels [data-issues]::after{content:attr(data-issues);position:absolute;right:5px;top:50%;transform:translateY(-50%);min-width:19px;padding:2px;border-radius:6px;color:white;background:#b8203b;font:700 11px system-ui}
+#city .city-issue{display:block;color:#ff969e;font:650 12px/1.4 system-ui;margin-top:4px}
+#city .city-list .has-issue,#city .city-list button:has(.city-issue),#city .city-steps button.has-issue{background:#3b1b2a;border-left:3px solid #ff5366;padding-left:8px;color:#ffced0}
+#city .city-list button:has(.city-issue)[aria-pressed=true],#city .city-steps button.has-issue[aria-pressed=true]{background:#732238;color:white;box-shadow:inset 0 0 0 1px #ff9ca7}
+#city.tracing .city-steps button.has-issue b,#city.tracing .city-steps.compact button.has-issue[aria-pressed=true] b{background:#d42140;color:#fff}
+#city .city-help{border-color:#803744}
+#city .city-help strong{color:#ff969e}
+#city .city-pr{--surface-1:#101e31;--surface-2:#14273b;--border:#31445f;--border-strong:#405672;--accent:var(--mint);--accent-soft:#17373b;--accent-ink:#072722;--text:#eff7ff;--text-2:#d5e5f7;--text-3:#adbed5;--bad:#ff919b;--ok:#79f8d6;--bg:#0a1626}
+#city .city-pr-title{font-weight:650;margin:4px 0 12px;overflow-wrap:anywhere}
+#city .city-pr .mergeRow{padding:10px;white-space:normal;min-width:0}
+#city .city-pr :is(.merges,.mergeRows,.mergeRow,.mr-top,.reviewPicker,.mergeRef,.mergeRef select){min-width:0;max-width:100%}
+#city .city-pr .note{font:13px/1.4 system-ui;color:var(--soft)}
+#city .city-pr .reviewBack{display:inline-block;color:var(--mint);margin-bottom:6px}
+#city .city-pr .mergeRow .mr-title{white-space:normal;overflow-wrap:anywhere}
+#city .city-pr .mergeRow .mr-meta{font-weight:400}

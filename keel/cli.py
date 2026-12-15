@@ -18,14 +18,8 @@ from pathlib import Path
 from . import __version__, baseline, branch_maps, compare, git, pipeline, report, runtime, sarif, site, skill, terminal, watch
 
 
-def cmd_analyze(args) -> None:
-    if args.no_cache:
-        os.environ["KEEL_NO_CACHE"] = "1"
-    levels = args.fail_on or []
-    severity = next((x for x in ("low", "medium", "high") if x in levels), None)
-    contract = "risky" if "risky" in levels else "breaking" if "breaking" in levels else None
-    if contract and not args.base:
-        raise RuntimeError(f"--fail-on {contract} compares two commits: add --base REF")
+def _analysis(args, contract=None) -> dict:
+    """The map `keel analyze` writes, with everything its options attach. Served maps call it again when git moves."""
     g = pipeline.build(args.repo, args.base, args.head, args.coverage, local_paths=not args.portable, repos=args.repos)
     from .deployments import environments
     profiles = environments(args.helm_chart, args.overlay, args.deployed, args.namespace)
@@ -48,7 +42,21 @@ def cmd_analyze(args) -> None:
     if args.history:
         g["history"] = [runtime.snapshot(pipeline.build(args.repo, head=ref, repos=args.repos), ref) for ref in args.history]
         g["history"].append(runtime.snapshot(g, args.head or "working tree"))
+    return g
+
+
+def cmd_analyze(args) -> None:
+    if args.no_cache:
+        os.environ["KEEL_NO_CACHE"] = "1"
+    levels = args.fail_on or []
+    severity = next((x for x in ("low", "medium", "high") if x in levels), None)
+    contract = "risky" if "risky" in levels else "breaking" if "breaking" in levels else None
+    if contract and not args.base:
+        raise RuntimeError(f"--fail-on {contract} compares two commits: add --base REF")
+    g = _analysis(args, contract)
     out = args.out or (args.repo / ".keel")
+    if args.serve:
+        site.stamp(g)  # the open page compares this stamp to know when the map was rebuilt
     site.write(g, out)
     md = report.render(g)
     if args.executive:
@@ -77,7 +85,11 @@ def cmd_analyze(args) -> None:
     if (failing or broken) and not args.serve:
         sys.exit(1)
     if args.serve:
-        site.serve(out, args.port, repo=args.repo)
+        follow = None
+        if git.is_repo(args.repo):
+            follow = site.Follow(args.repo, out, rebuild=lambda: _analysis(args, contract), watch=(args.base, args.head),
+                                 fetch=not args.no_fetch, build=g["meta"]["build"])
+        site.serve(out, args.port, repo=args.repo, follow=follow)
 
 
 def cmd_watch(args) -> None:
@@ -138,7 +150,7 @@ def cmd_branches(args) -> None:
         print(f"  {p['base']} → {p['head']}  ({p['before']} → {p['after']})")
     print(f"\n→ open {(out / 'index.html').resolve()}  (PR map: choose a comparison)")
     if args.serve:
-        site.serve(out, args.port, repo=args.repo)
+        site.serve(out, args.port, repo=args.repo, follow=site.Follow(args.repo, out, fetch=not args.no_fetch))
 
 
 def cmd_merges(args) -> None:
@@ -156,7 +168,7 @@ def cmd_merges(args) -> None:
             print(f"      {r['level']} risk" + (": " + "; ".join(r["why"]) if r["why"] else ""))
     print(f"\n→ open {(out / 'index.html').resolve()}  (PR map: pick a merge to see what it changed)")
     if args.serve:
-        site.serve(out, args.port, repo=args.repo)
+        site.serve(out, args.port, repo=args.repo, follow=site.Follow(args.repo, out, fetch=not args.no_fetch))
 
 
 def cmd_install_skill(args) -> None:
@@ -200,6 +212,7 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--quiet", "-q", action="store_true", help="do not print the report")
     a.add_argument("--serve", action="store_true", help="serve the viewer locally and open it")
     a.add_argument("--port", type=int, default=7357)
+    a.add_argument("--no-fetch", action="store_true", help="while serving, do not fetch from the remote (local commits and merges still update the map)")
     a.set_defaults(func=cmd_analyze)
 
     s = sub.add_parser("status", help="terminal view of what you are changing and its breaking points")
@@ -239,6 +252,7 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--out", type=Path, help="output folder (default: <repo>/.keel)")
     b.add_argument("--serve", action="store_true")
     b.add_argument("--port", type=int, default=7357)
+    b.add_argument("--no-fetch", action="store_true", help="while serving, do not fetch from the remote (local commits and merges still update the map)")
     b.set_defaults(func=cmd_branches)
 
     mg = sub.add_parser(
@@ -253,6 +267,7 @@ def parser() -> argparse.ArgumentParser:
     mg.add_argument("--out", type=Path, help="output folder (default: <repo>/.keel)")
     mg.add_argument("--serve", action="store_true")
     mg.add_argument("--port", type=int, default=7357)
+    mg.add_argument("--no-fetch", action="store_true", help="while serving, do not fetch from the remote (local commits and merges still update the map)")
     mg.set_defaults(func=cmd_merges)
 
     w = sub.add_parser("watch", help="serve the map and update it every time you save a file")

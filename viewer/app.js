@@ -598,6 +598,8 @@
     if (state.fly && view !== "3d") stopFly();
     clearTimeout(state.fitTimer);state.fitPending=false;
     localStorage.setItem("keel.view", view);
+    const back=$("#list [data-review-back]");
+    if(back)back.href=reviewUrl();
     document.body.dataset.view = view;
     if (view === "system") {  // the system-design board lives in system.js; the 3D scene pauses behind it
       state.view = view; graph.pauseAnimation(); renderViews(); window.keelSystem?.mount(); return;
@@ -909,7 +911,10 @@
     if (state.sel && state.tab !== tab) select(null);
     if (tab!==state.tab) {state.q=""; $("#q").value=""; $("#list").scrollTop=0;}
     state.tab = tab; state.catFilter = cat;
-    if ((tab !== "tests" || state.prOnly) && state.listFocus) { setListFocus(null); state.prOnly = false; }
+    if (state.listFocus && tab !== (state.prOnly ? "impact" : "tests")) {
+      setListFocus(null);
+      if(state.prOnly){state.prOnly=false;window.keelAtlas?.syncPR()}
+    }
     if (tab === "tests") { state.colorMode = "coverage"; state.hiddenFloors.delete(5); }
     else if (tab === "issues" || tab === "compare") state.colorMode = "issues";
     else if (tab === "impact" && G.diff) state.colorMode = "change";
@@ -959,15 +964,36 @@
   }
   // A map served by `keel analyze --serve`, `keel branches --serve` or `keel watch` can compare any two branches itself.
   const ROOT=G.diff?.key?"../../":"";
-  function loadRefs(){
-    if(state.refs!==undefined)return;
-    state.refs=false;
+  if(G.diff?.key)state.mergesRef=new URLSearchParams(location.search).get("into")||"";
+  // Comparisons are separate HTML pages. Carry the active workspace through every entry point.
+  function reviewUrl(key,city=false){
+    const view=state.view==="3d"?"3d":"map";
+    const query=new URLSearchParams({view:city?"city":view,tab:"impact"});
+    if(city)query.set("from",view);
+    if(state.mergesRef)query.set("into",state.mergesRef);
+    return ROOT+(key?"reviews/"+key+"/":"")+"index.html?"+query;
+  }
+  function openPair(key,city){
+    if(/^[a-f0-9]{16}$/.test(key))location.href=reviewUrl(key,city);
+  }
+  function refreshReviews(){
+    if(state.tab==="impact")renderList();
+    document.querySelector("#city")?.dispatchEvent(new Event("keel:reviews"));
+  }
+  // again=true: the branches moved while the page was open, so read them, the saved comparisons and the merges again.
+  function loadRefs(again=false){
+    if(state.refs!==undefined&&!again)return;
+    if(!again)state.refs=false;
     const saved=fetch(ROOT+"reviews.json",{cache:"no-store"}).then(r=>r.ok?r.json():[]).catch(()=>[]);
     const live=location.protocol.startsWith("http")?fetch("/__keel/refs",{cache:"no-store"}).then(r=>r.ok?r.json():null).catch(()=>null):Promise.resolve(null);
     Promise.all([saved,live]).then(([pairs,refs])=>{
       if(Array.isArray(pairs))for(const p of pairs)if(!(G.reviews||=[]).some(x=>x.key===p.key))G.reviews.push(p);
       state.refs=refs;
-      if(state.tab==="impact")renderList();
+      // A served map reads the merges from git now, not from when it was mapped: new pull requests show up.
+      const into=new URLSearchParams(location.search).get("into");
+      const mapped=G.meta.branch&&G.meta.branch!=="HEAD"?G.meta.branch:"";
+      if(!G.diff&&refs)return loadMerges(refs.branches.includes(into)?into:state.mergesRef||mapped||refs.current||"HEAD",again);
+      refreshReviews();
     });
   }
   function livePicker(){
@@ -980,29 +1006,29 @@
     const opts=v=>`<optgroup label="Branches">${r.branches.map(b=>`<option ${b===v?"selected":""}>${esc(b)}</option>`).join("")}</optgroup>`
       +(r.tags.length?`<optgroup label="Tags">${r.tags.map(b=>`<option ${b===v?"selected":""}>${esc(b)}</option>`).join("")}</optgroup>`:"");
     return `<section class="reviewPicker live"><small>Compare two branches</small>
-      <label>Before<select id="liveBase">${opts(base)}</select></label>
+      <label>Before<select data-live-base>${opts(base)}</select></label>
       <button class="swap" data-swap title="swap before and after" aria-label="Swap before and after">⇅</button>
-      <label>After<select id="liveHead">${opts(head)}</select></label>
+      <label>After<select data-live-head>${opts(head)}</select></label>
       <button class="btn" data-build ${state.building?"disabled":""}>${state.building?"Mapping both sides…":"Compare"}</button>
-      ${state.building?`<div class="buildBar"><i></i></div><div class="note" id="buildStage">Keel maps the code at both points. Large repositories take a minute.</div>`:""}
+      ${state.building?`<div class="buildBar"><i></i></div><div class="note" data-build-stage>Keel maps the code at both points. Large repositories take a minute.</div>`:""}
       ${state.buildError?`<div class="callout red">${esc(state.buildError)}</div>`:""}</section>`;
   }
-  async function buildComparison(){
-    const base=$("#liveBase").value, head=$("#liveHead").value;
+  async function buildComparison(root,city){
+    const base=root.querySelector("[data-live-base]").value, head=root.querySelector("[data-live-head]").value;
     state.liveBase=base;state.liveHead=head;state.buildError="";
-    if(base===head){state.buildError="Pick two different branches.";return renderList()}
-    state.building=true;renderList();
+    if(base===head){state.buildError="Pick two different branches.";return refreshReviews()}
+    state.building=true;refreshReviews();
     // Show what the server is doing: which side it is mapping and how far it got.
     const poll=setInterval(async()=>{
-      try{const s=await (await fetch("/__keel/compare/status")).json();const el=$("#buildStage");
-        if(s.busy&&el)el.textContent=`${s.text[0].toUpperCase()+s.text.slice(1)}${s.done!=null&&s.total?` · ${s.done} of ${s.total}`:""} · ${Math.round(Date.now()/1000-s.started)}s`;}catch{}
+      try{const s=await (await fetch("/__keel/compare/status")).json();
+        if(s.busy)for(const el of document.querySelectorAll("[data-build-stage]"))el.textContent=`${s.text[0].toUpperCase()+s.text.slice(1)}${s.done!=null&&s.total?` · ${s.done} of ${s.total}`:""} · ${Math.round(Date.now()/1000-s.started)}s`;}catch{}
     },700);
     try{
       const res=await fetch("/__keel/compare",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({base,head})});
       const pair=await res.json();
       if(!res.ok)throw new Error(pair.error||"The comparison failed.");
-      if(/^[a-f0-9]{16}$/.test(pair.key))location.href=ROOT+"reviews/"+pair.key+"/index.html";
-    }catch(e){state.buildError=e.message;state.building=false;renderList()}
+      openPair(pair.key,city);
+    }catch(e){state.buildError=e.message;state.building=false;refreshReviews()}
     finally{clearInterval(poll)}
   }
   // Before and after, side by side: what each side holds, then what moved.
@@ -1028,16 +1054,17 @@
   const ago=(iso)=>{const s=(Date.now()-Date.parse(iso))/1000;if(!(s>=0))return "";
     for(const [n,w] of [[31536e3,"year"],[2592e3,"month"],[604800,"week"],[86400,"day"],[3600,"hour"],[60,"minute"]])if(s>=n)return plural(Math.floor(s/n),w)+" ago";return "just now"};
   const mergeName=(m)=>m.branch||m.title||m.subject||m.sha.slice(0,10);
-  function loadMerges(ref){
-    state.mergesRef=ref;state.liveMerges=null;renderList();
+  function loadMerges(ref,quiet=false){
+    state.mergesRef=ref;
+    if(!quiet){state.liveMerges=null;refreshReviews()}
     fetch("/__keel/merges?ref="+encodeURIComponent(ref),{cache:"no-store"}).then(r=>r.ok?r.json():[]).catch(()=>[])
-      .then(list=>{if(state.mergesRef===ref){state.liveMerges=list;renderList()}});
+      .then(list=>{if(state.mergesRef===ref){state.liveMerges=list;refreshReviews()}});
   }
   function mergeList(){
     const live=!!state.refs, list=state.liveMerges??G.merges??[];
     const into=state.mergesRef||list[0]?.into||(G.meta.branch!=="HEAD"?G.meta.branch:"")||"this branch";
     const built=new Set((G.reviews||[]).map(p=>p.key)), pairOf=new Map((G.reviews||[]).map(p=>[p.key,p]));
-    const pick=live?`<label class="mergeRef">Merges into<select id="mergesRef">${[...new Set([into,...state.refs.branches])].map(b=>`<option ${b===into?"selected":""}>${esc(b)}</option>`).join("")}</select></label>`:"";
+    const pick=live?`<label class="mergeRef">Merges into<select data-merge-ref>${[...new Set([into,...state.refs.branches])].map(b=>`<option ${b===into?"selected":""}>${esc(b)}</option>`).join("")}</select></label>`:"";
     if(!list.length)return `<section class="merges">${pick||`<small>Recent merges</small>`}<div class="note">${state.liveMerges===null&&live?"Reading the history…":`No merges found on <b>${esc(into)}</b>. Merges show here once branches are merged into it.`}</div></section>`;
     const rows=list.map((m,i)=>{
       const has=built.has(m.key), busy=state.mergeBuilding===m.sha;
@@ -1052,24 +1079,24 @@
           Or serve the map with <code>keel analyze . --serve</code> to map a merge with one click.</div>`:"");
     }).join("");
     return `<section class="merges">${pick||`<small>Recent merges into <b>${esc(into)}</b></small>`}
-      <div class="note">Pick a merge to see what that branch changed, and what the change reaches, in plain words and in 3D.</div>
+      <div class="note">Select a pull request to review its changes and issues here.</div>
       ${state.mergeError?`<div class="callout red">${esc(state.mergeError)}</div>`:""}
-      ${state.mergeBuilding?`<div class="buildBar"><i></i></div><div class="note" id="buildStage">Mapping the branch before and after this merge…</div>`:""}
+      ${state.mergeBuilding?`<div class="buildBar"><i></i></div><div class="note" data-build-stage>Mapping the branch before and after this merge…</div>`:""}
       <div class="mergeRows">${rows}</div></section>`;
   }
-  async function openMerge(el){
+  async function openMerge(el,city){
     const sha=el.dataset.merge, key=el.dataset.mkey;
-    if((G.reviews||[]).some(p=>p.key===key))return void(location.href=ROOT+"reviews/"+key+"/index.html");
-    if(!state.refs){state.mergeHelp=state.mergeHelp===sha?null:sha;return renderList()}
-    state.mergeBuilding=sha;state.mergeError="";renderList();
-    const poll=setInterval(async()=>{try{const s=await (await fetch("/__keel/compare/status")).json();const el=$("#buildStage");
-      if(s.busy&&el)el.textContent=`${s.text[0].toUpperCase()+s.text.slice(1)}${s.done!=null&&s.total?` · ${s.done} of ${s.total}`:""} · ${Math.round(Date.now()/1000-s.started)}s`;}catch{}},700);
+    if((G.reviews||[]).some(p=>p.key===key))return openPair(key,city);
+    if(!state.refs){state.mergeHelp=state.mergeHelp===sha?null:sha;return refreshReviews()}
+    state.mergeBuilding=sha;state.mergeError="";refreshReviews();
+    const poll=setInterval(async()=>{try{const s=await (await fetch("/__keel/compare/status")).json();
+      if(s.busy)for(const el of document.querySelectorAll("[data-build-stage]"))el.textContent=`${s.text[0].toUpperCase()+s.text.slice(1)}${s.done!=null&&s.total?` · ${s.done} of ${s.total}`:""} · ${Math.round(Date.now()/1000-s.started)}s`;}catch{}},700);
     try{
       const res=await fetch("/__keel/compare",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({merge:sha,into:state.mergesRef||(state.liveMerges??G.merges??[])[0]?.into||""})});
       const pair=await res.json();
       if(!res.ok)throw new Error(pair.error||"The comparison failed.");
-      if(/^[a-f0-9]{16}$/.test(pair.key))location.href=ROOT+"reviews/"+pair.key+"/index.html";
-    }catch(e){state.mergeError=e.message;state.mergeBuilding=null;renderList()}
+      openPair(pair.key,city);
+    }catch(e){state.mergeError=e.message;state.mergeBuilding=null;refreshReviews()}
     finally{clearInterval(poll)}
   }
   // The comparison in plain words: what came in, what it changed, what that reaches, what to check.
@@ -1079,7 +1106,10 @@
       return Object.entries(c).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,n])=>plural(n,(KINDS[k]?.label||k).toLowerCase())).join(", ")};
     const by=(ch)=>changed.filter(n=>n.change===ch).length;
     const doors=[...new Set([...changed,...affected].filter(n=>n.k==="endpoint"||n.k==="page"))];
-    const sec=related.filter(f=>f.category==="security"), fresh=related.filter(f=>introduced.has(f.id));
+    // Count from the same PR review as the issue box above, so both say the same numbers.
+    const review=window.keelChange?.review;
+    const sec=review?review.filter(x=>x.category==="security"):related.filter(f=>f.category==="security");
+    const fresh=review?review.filter(x=>x.fresh):related.filter(f=>introduced.has(f.id));
     const head=m?`<div class="st-head">${m.pr?`<span class="mr-pr">#${m.pr}</span>`:""}<b>${esc(mergeName(m))}</b>${m.into?`<span class="st-into">into ${esc(m.into)}</span>`:""}</div>
         ${m.title&&m.title!==mergeName(m)?`<div class="st-title">${esc(m.title)}</div>`:""}
         <div class="st-meta">${esc(m.author||"")}${m.date?` · merged ${esc(ago(m.date))}`:""} · ${plural(m.files||0,"file")} <i class="plus">+${m.added||0}</i> <i class="minus">−${m.removed||0}</i></div>`
@@ -1091,11 +1121,11 @@
       `<p><span class="st-n">2</span><span>${affected.length?`It reaches <b>${plural(affected.length,"more part")}</b> that use the changed code (${kindList(affected)}). These can behave differently even though nobody edited them.`
         :changed.length?"Nothing else in the code calls the changed parts, so the effect stays inside them.":"Nothing else is affected."}</span></p>`,
       doors.length?`<p><span class="st-n">3</span><span>Screens and API requests that go through it: ${doors.slice(0,5).map(n=>`<button class="linkish" data-id="${esc(n.id)}">${esc(shortName(n))}</button>`).join(", ")}${doors.length>5?` and ${doors.length-5} more`:""}.</span></p>`:"",
-      `<p class="${tests.length?"":"warn"}"><span class="st-n">${doors.length?4:3}</span><span>${tests.length?`<b>${plural(tests.length,"test")}</b> go through this code: rerun them before shipping.`:"<b>No test</b> goes through this code: check it by hand, or add a test."}</span></p>`,
-      `<p class="${fresh.length||sec.length?"warn":""}"><span class="st-n">${doors.length?5:4}</span><span>${fresh.length?`<b>${plural(fresh.length,"new issue")}</b> came in with it`:"No new issues came in with it"}${sec.length?`; <b>${plural(sec.length,"security issue")}</b> sit in the code it touches`:""}.</span></p>`,
+      `<p class="${tests.length?"":"warn"}"><span class="st-n">${doors.length?4:3}</span><span>${tests.length?`<b>${plural(tests.length,"test")}</b> ${tests.length===1?"goes":"go"} through this code: rerun them before shipping.`:"<b>No test</b> goes through this code: check it by hand, or add a test."}</span></p>`,
+      `<p class="${fresh.length||sec.length?"warn":""}"><span class="st-n">${doors.length?5:4}</span><span>${fresh.length?`<b>${plural(fresh.length,"new issue")}</b> came in with it`:"No new issues came in with it"}${sec.length?`; <b>${plural(sec.length,"security issue")}</b> ${sec.length===1?"is":"are"} in the code it touches`:""}.</span></p>`,
     ].join("");
     return `<section class="story">${head}<div class="st-lines">${lines}</div>
-      ${changed.length?`<button class="btn primary st-3d" data-pronly>${state.prOnly?"Show the full map again":"See it in 3D: only this change"}</button>`:""}</section>`;
+      ${changed.length?`<button class="btn primary st-3d" data-pronly>${state.prOnly?"Show the full map again":"Show only this change"}</button>`:""}</section>`;
   }
   // The impact report: one card per area (security, speed, reliability, API, data, tests, code quality)
   const RISK={high:"High risk",medium:"Medium risk",low:"Low risk"};
@@ -1179,24 +1209,25 @@
     return Object.keys(floors).sort((a,b)=>a-b).map(l=>`<div class="grp" style="color:${floorColor(+l)}">${+l+1} · ${esc(LAYERS[l]?.name||"")} <span class="tag">${floors[l].length}</span></div>`
       +floors[l].map(n=>row(n)).join("")).join("");
   }
-  function reviewPanel(){
+  function comparisonPicker(){
     loadRefs();
-    const d=G.diff, pairs=G.reviews||[];
-    const base=state.baseChoice||d?.base||pairs[0]?.base;
-    const heads=pairs.filter(p=>p.base===base);
+    const pairs=(G.reviews||[]).filter(p=>!p.merge);
+    const base=state.baseChoice||pairs[0]?.base;
     const options=(items,value)=>[...new Set(items)].map(name=>
       `<option ${name===value?"selected":""}>${esc(name)}</option>`).join("");
-    const branchPairs=pairs.filter(p=>!p.merge), bp=branchPairs.filter(p=>p.base===base);
-    const saved=branchPairs.length?`<section class="reviewPicker">${state.refs?"<small>Comparisons already built</small>":""}
-      <label>Before<select id="reviewBase">${options(branchPairs.map(p=>p.base),base)}</select></label>
-      <label>After<select id="reviewHead">${options(bp.map(p=>p.head),d?.head)}</select></label>
+    const bp=pairs.filter(p=>p.base===base);
+    const saved=pairs.length?`<section class="reviewPicker">${state.refs?"<small>Comparisons already built</small>":""}
+      <label>Before<select data-review-base>${options(pairs.map(p=>p.base),base)}</select></label>
+      <label>After<select data-review-head>${options(bp.map(p=>p.head),state.headChoice)}</select></label>
       <button class="btn ${state.refs?"quiet":""}" data-review>Open comparison</button></section>`:"";
-    const two=livePicker()+saved+(state.refs||branchPairs.length?"":`<div class="note">Serve the map with <code>keel analyze . --serve</code> to compare any two branches here, or build comparisons in a terminal:</div>
+    const two=livePicker()+saved+(state.refs||pairs.length?"":`<div class="note">Serve the map with <code>keel analyze . --serve</code> to compare any two branches here, or build comparisons in a terminal:</div>
       <pre class="reviewCommand">keel branches . --base main --head feature-a</pre>`);
-    const back=d?.key?'<a class="reviewBack" href="../../index.html">← All merges and branches</a>':"";
-    const picker=d?back:mergeList()+`<details class="compareTwo" ${state.openTwo?"open":""}><summary>Compare any two branches</summary>${two}</details>`;
-    void heads;
-    if(!d)return picker;
+    return mergeList()+`<details class="compareTwo" ${state.openTwo?"open":""}><summary>Compare any two branches</summary>${two}</details>`;
+  }
+  function reviewPanel(){
+    const d=G.diff;
+    if(!d)return comparisonPicker();
+    const picker=d.key?`<a class="reviewBack" data-review-back href="${esc(reviewUrl())}">← All merges and branches</a>`:"";
     const changed=d.changed.map(id=>byId.get(id)).filter(Boolean);
     const affected=d.impacted.map(id=>byId.get(id)).filter(Boolean);
     const touched=new Set([...d.changed,...d.impacted]);
@@ -1210,18 +1241,38 @@
       `<button class="reviewFinding" data-fid="${esc(f.id)}"><small>${esc(f.category)} · ${esc(f.severity)}${introduced.has(f.id)?" · new":""}</small>${esc(f.title)}</button>`).join(""):filters[key].map(n=>row(n)).join("");
     const securityReported=findings.some(f=>f.category==="security");
     const hints={changed:"code edited in this change",affected:"code that uses the edited code",tests:"tests that go through it",issues:"issues in the code it touches",new:"issues that came in with it",security:"security issues in the code it touches"};
-    return picker+story(d,changed,affected,tests,related,introduced)+impactReport(d)+'<button class="btn" data-swipe>Compare architecture</button>'
+    return picker+"<keel-pr-issues></keel-pr-issues>"+story(d,changed,affected,tests,related,introduced)+impactReport(d)+'<button class="btn" data-swipe>Compare architecture</button>'
       +(key==="changed"&&!state.reviewFilter?`<div class="grp">What changed, floor by floor</div>${changeByFloor(changed)||'<div class="note">No mapped code changed.</div>'}`:"")
       +`<section class="reviewSummary"><small>Lists</small>
       <div class="reviewFilters">${Object.entries(labels).map(([k,label])=>`<button data-review-filter="${k}" aria-pressed="${k===key&&!!state.reviewFilter}" title="${hints[k]}">${label}<small>${hints[k]}</small><b>${k==="security"&&!securityReported?"—":filters[k].length}</b></button>`).join("")}</div>
       </section>`+beforeAfter(d)+(state.reviewFilter?`<div class="grp">${labels[key]}</div>`+(content||`<div class="note">${key==="security"&&!securityReported?"No security results supplied. Security status is unknown.":"No matching entries in this comparison."}</div>`):"");
   }
-  $("#list").addEventListener("change",e=>{
-    if(e.target.id==="reviewBase"){state.baseChoice=e.target.value;renderList()}
-    if(e.target.id==="liveBase")state.liveBase=e.target.value;
-    if(e.target.id==="liveHead")state.liveHead=e.target.value;
-    if(e.target.id==="mergesRef")loadMerges(e.target.value);
-  });
+  function pickerChange(e){
+    const el=e.target;
+    if(el.matches("[data-review-base]")){state.baseChoice=el.value;state.headChoice=null;refreshReviews()}
+    if(el.matches("[data-review-head]"))state.headChoice=el.value;
+    if(el.matches("[data-live-base]"))state.liveBase=el.value;
+    if(el.matches("[data-live-head]"))state.liveHead=el.value;
+    if(el.matches("[data-merge-ref]"))loadMerges(el.value);
+  }
+  function pickerClick(e){
+    const root=e.currentTarget, city=!!root.closest("#city");
+    const mr=e.target.closest("[data-merge]");
+    if(mr)return openMerge(mr,city);
+    if(e.target.closest("[data-build]"))return buildComparison(root,city);
+    if(e.target.closest(".compareTwo>summary"))state.openTwo=!e.target.closest(".compareTwo").open;
+    if(e.target.closest("[data-swap]")){
+      [state.liveBase,state.liveHead]=[root.querySelector("[data-live-head]").value,root.querySelector("[data-live-base]").value];
+      refreshReviews();
+    }
+    if(e.target.closest("[data-review]")){
+      const pair=G.reviews.find(p=>!p.merge&&p.base===root.querySelector("[data-review-base]").value&&p.head===root.querySelector("[data-review-head]").value);
+      if(pair)openPair(pair.key,city);
+    }
+  }
+  $("#list").addEventListener("change",pickerChange);
+  $("#list").addEventListener("click",pickerClick);
+  window.keelReviews={comparisonPicker,pickerClick,pickerChange,reviewUrl};
   const priorityRank={high:3,medium:2,low:1};
   const priorities=[...liveFindings].sort((a,b)=>priorityRank[b.severity]-priorityRank[a.severity]||
     (b.endpoints?.length||0)-(a.endpoints?.length||0));
@@ -1553,16 +1604,7 @@
     $("#list").innerHTML = html || `<div class="note">Nothing here.</div>`;
   }
   $("#list").onclick = (e) => {
-    if(e.target.closest("[data-build]"))return buildComparison();
-    const mr=e.target.closest("[data-merge]");if(mr)return openMerge(mr);
-    if(e.target.closest(".compareTwo>summary"))state.openTwo=!e.target.closest(".compareTwo").open;
     { const im=e.target.closest(".imCard>summary"); if(im){const k=im.parentElement.dataset.im;(state.openImpact||={})[k]=!im.parentElement.open} }
-    if(e.target.closest("[data-swap]")){[state.liveBase,state.liveHead]=[$("#liveHead").value,$("#liveBase").value];renderList();return}
-    if(e.target.closest("[data-review]")){
-      const pair=G.reviews.find(p=>!p.merge&&p.base===$("#reviewBase").value&&p.head===$("#reviewHead").value);
-      if(pair&&/^[a-f0-9]{16}$/.test(pair.key))location.href=(G.diff?.key?"../../":"")+"reviews/"+pair.key+"/index.html";
-      return;
-    }
     const filter=e.target.closest("[data-review-filter]");
     if(filter){state.reviewFilter=state.reviewFilter===filter.dataset.reviewFilter?null:filter.dataset.reviewFilter;renderList();return}
     const ex = e.target.closest("[data-explore]");
@@ -1572,9 +1614,10 @@
     if (e.target.closest("[data-pronly]")) {
       if(state.sel)select(null);
       state.scope=null;
-      if(state.view!=="3d")applyView("3d");
+      if(state.view==="system")applyView("map");
       state.hiddenFloors.delete(5);
       state.prOnly = !state.prOnly;
+      window.keelAtlas?.syncPR();
       setListFocus(state.prOnly ? [...G.diff.changed, ...G.diff.impacted].map((x) => byId.get(x)).filter(Boolean) : null, true);
       state.colorMode = "change"; syncControls(); refresh(); renderList();
       requestAnimationFrame(fit);
@@ -2578,7 +2621,10 @@
     return u.toString();
   }
   // Do not request branch discovery behind a full-screen Skyline deep link.
-  if (LINK.get("view")==="city") state.tab="brief";
+  if (LINK.get("view")==="city") {
+    state.tab="brief";
+    state.view=LINK.get("from")==="3d"?"3d":"map";
+  }
   const linkTab = LINK.get("tab");
   renderTabs();  // the tab bar first, so a shared link's tab can be found in it
   if (linkTab && document.querySelector(`#tabs [data-tab="${CSS.escape(linkTab)}"]`)) goTab(linkTab);
@@ -2599,6 +2645,45 @@
     } else state.deepLinkTimer = setTimeout(() => select(fromHash, { fly: true }), state.view==="3d"?420:0);
   }
   window.keel = { graph, select, state, byId, startTour, goTab, applyView, showIssue, fit, refresh, repaint, flowOf, costOf, PROFILES, DEFAULT_PROFILE, profileFor, profileLabel, isExample, link: shareLink };
+
+  // A served map follows git (keel analyze --serve): when the branch or its base moves, the server maps the code
+  // again in the background and this page reloads itself on the same tab, unit and view, Skyline included.
+  // Other branches moving only refresh the list of pull requests.
+  const kept = JSON.parse(sessionStorage.getItem("keel.liveState") || "null");
+  if (kept) {
+    sessionStorage.removeItem("keel.liveState");
+    if (kept.tab && kept.tab !== state.tab) goTab(kept.tab);
+    if (kept.sel && byId.has(kept.sel)) select(kept.sel);
+    // city.js loads after this file
+    const city = () => window.keelCity?.open({mode: kept.city});
+    if (kept.city) document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", city) : city();
+  }
+  function reloadKept() {
+    const city = document.querySelector("#city");
+    sessionStorage.setItem("keel.liveState", JSON.stringify({tab: state.tab, sel: state.sel || null, city: city ? city.dataset.mode || "districts" : null}));
+    location.reload();
+  }
+  // Never pull the page away from someone typing, choosing, building a comparison or on the guided tour.
+  const busy = () => state.building || state.mergeBuilding || document.querySelector("#city.touring") ||
+    document.activeElement?.tagName === "SELECT" || (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) && document.activeElement.value);
+  if (location.protocol.startsWith("http")) {
+    let refs = null, badge = null;
+    const follow = async () => {
+      let live = null;
+      try { const r = await fetch("/__keel/live", {cache: "no-store"}); if (r.ok) live = await r.json(); } catch {}
+      if (!live) { if (refs !== null) setTimeout(follow, 10000); return; } // this server does not follow git
+      if (!G.meta.live) {
+        if (!badge) { $("#meta").insertAdjacentHTML("afterend", `<span class="live" id="followBadge"></span>`); badge = $("#followBadge"); }
+        badge.textContent = live.building ? "● updating" : "● live";
+        badge.title = live.error ? "Could not map the latest commit: " + live.error : live.building ? "The branch moved. Updating the map…" : "Updates by itself when the branch or its base moves";
+      }
+      if (!ROOT && live.build && G.meta.build && live.build !== G.meta.build && !live.building && !busy()) return reloadKept();
+      if (refs !== null && live.refs !== refs && state.refs !== undefined) loadRefs(true);
+      refs = live.refs;
+      setTimeout(follow, 3000);
+    };
+    follow();
+  }
 
   // keel watch: the map reloads itself when the code changes, on the same tab and the same unit
   const liveTab = sessionStorage.getItem("keel.liveTab");

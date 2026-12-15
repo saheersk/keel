@@ -191,7 +191,7 @@
   }
   const cache = new Map();
   function level(view) {
-    const key = view.flow ? "f:" + view.flow : view.lens + ":" + view.g.gid + ":" + S.tests;
+    const key = view.flow ? "f:" + view.flow : view.lens + ":" + view.g.gid + ":" + S.tests + ":" + S.prOnly;
     if (cache.has(key)){
       const level=cache.get(key);
       return Object.assign(level,place(level.items,level.ghosts,view));
@@ -205,7 +205,12 @@
     } else {
       const g = view.g;
       items = [...g.kids.filter((k) => S.tests || k.kind !== "tests").map((k) => ({ g: k })), ...g.units.map((u) => ({ u }))];
-      items.forEach((it, i) => (it.g ? eachUnit(it.g, (u) => index.set(u.id, i)) : index.set(it.u.id, i)));
+      const included = id => !S.prOnly || changed.has(id) || impacted.has(id);
+      if (S.prOnly) items = items.filter(it => it.g ? it.g.changed || it.g.impacted : included(it.u.id));
+      items.forEach((it, i) => {
+        if (it.g) eachUnit(it.g, u => { if (included(u.id)) index.set(u.id, i); });
+        else index.set(it.u.id, i);
+      });
     }
     // links between boxes, and links that leave this level
     const pairs = new Map(), ghosts = new Map();
@@ -213,6 +218,7 @@
     if (!view.flow) for (let a = view.g; a; a = a.parent) anc.add(a);
     const { home } = lens(view.lens);
     const ghostOf = (id) => {
+      if (S.prOnly && !changed.has(id) && !impacted.has(id)) return null;
       let h = home.get(id);
       if (!h) return null;
       while (h.parent && !anc.has(h.parent)) h = h.parent;
@@ -533,7 +539,7 @@
       ctx.stroke();
       if (S.pr && (ch || im)) { rr(x, y, bw, bh, 11 * k); ctx.lineWidth = ch ? 2.5 : 1.5; ctx.strokeStyle = ch ? T.warn : T.warn + "80"; ctx.setLineDash(ch ? [] : [5, 4]); ctx.stroke(); ctx.setLineDash([]); }
       if (pulse) { rr(x - 6 * pulse * k, y - 6 * pulse * k, bw + 12 * pulse * k, bh + 12 * pulse * k, 13 * k); ctx.strokeStyle = `rgba(125,255,168,${pulse * .5})`; ctx.stroke(); }
-      if (sev >= 2) { ctx.fillStyle = SEV[sev]; rr(x + 1, y + 10 * k, 3 * k, bh - 20 * k, 2 * k); ctx.fill(); }
+      if (sev) { ctx.fillStyle = SEV[sev]; rr(x + 1, y + 10 * k, 3 * k, bh - 20 * k, 2 * k); ctx.fill(); }
       if (bw < 38) continue;
       // icon tile, then a coloured type label over the name; more appears as you zoom in
       const tile = 34 * k, tx = x + 12 * k, ty = it.g ? y + 14 * k : y + (bh - tile) / 2, big = k > .45;
@@ -569,7 +575,7 @@
         text(u.kind === "endpoint" ? u.path || u.name : u.name, lx, y + bh / 2 + 14 * k, Math.max(10, 14 * k), T.text, 560, lw);
         const n = issuesOf.get(u.id);
         if (k > 1.25 && u.file) text(u.file.split("/").pop() + (u.line ? ":" + u.line : ""), lx, y + bh / 2 + 30 * k, 10.5 * k, T.text3, 400, lw);
-        if (n && k > .7) text(`⚠ ${n}`, x + bw - 34 * k, y + 20 * k, 11 * k, SEV[sev] || T.text3, 600);
+        if (n && k > .7) text(`⚠ ${n}`, x + bw - 34 * k, y + (ch || im ? 39 : 20) * k, 11 * k, SEV[sev] || T.text3, 600);
         if (changed.has(u.id)) text(`Δ ${u.change || "changed"}`, x + bw - 92 * k, y + 20 * k, 10.5 * k, T.warn, 700);
         else if (S.pr && impacted.has(u.id)) text("affected", x + bw - 78 * k, y + 20 * k, 10.5 * k, T.warn, 600);
         if (S.view.flow && !changed.has(u.id) && !im && bw > 160 && !n) text(it.step > 0 ? `Downstream · ${it.step}` : it.step < 0 ? "Caller" : "Selected", x + bw - (it.step > 0 ? 95 : 64) * k, y + 18 * k, 10 * k, it.step > 0 ? T.accent : T.text3, 600);
@@ -914,6 +920,17 @@
     S.stack.push(S.view);
     open({ lens: S.lens, flow: id });
   }
-  window.keelAtlas = { home:()=>{if(!S.mounted)mount();S.stack=[];open({lens:S.lens,g:lens(S.lens).root})}, draw, mount, reveal, openPart, scopeIds, enterItem, showFlow, up: () => up(), state: S };
+  function syncPR() {
+    S.prOnly = !!window.keel.state.prOnly;
+    if (S.prOnly) {
+      S.pr = true;
+      S.previousTests = S.tests;
+      S.tests = true;
+    } else if (S.previousTests !== undefined) S.tests = S.previousTests;
+    if (!S.mounted) return;
+    S.stack = [];
+    open({lens:S.lens, g:lens(S.lens).root});
+  }
+  window.keelAtlas = { syncPR, home:()=>{if(!S.mounted)mount();S.stack=[];open({lens:S.lens,g:lens(S.lens).root})}, draw, mount, reveal, openPart, scopeIds, enterItem, showFlow, up: () => up(), state: S };
   if (document.body.dataset.view === "map") mount();
 })();

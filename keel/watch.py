@@ -60,7 +60,7 @@ def run(
 
     pipeline.CACHE_TREE = False
     typescript.keep_running(True)
-    server = None
+    server = follow = None
     try:
         seen = stamp()  # before the first build, so a save during it is not missed
         t = time.perf_counter()
@@ -69,7 +69,9 @@ def run(
         _write(g, out, version, time.perf_counter() - t)
         print(f"keel watch: mapped {len(g['nodes'])} units in {time.perf_counter() - t:.1f}s")
         if port:
-            server = site.start(out, port, open_browser, repo)
+            # Saves rebuild the map here; the follower only keeps the list of pull requests current.
+            follow = site.Follow(repo, out).start()
+            server = site.start(out, port, open_browser, repo, follow)
         done = 0
         while rounds is None or done < rounds:
             time.sleep(interval)
@@ -100,6 +102,8 @@ def run(
         pipeline.CACHE_TREE = True
         if receiver:
             receiver.close()
+        if follow:
+            follow.stop()
         if server:
             server.shutdown()
             server.server_close()
