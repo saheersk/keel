@@ -1,5 +1,12 @@
 # Keel releases
 
+## v2.26.0
+
+- **Customer journeys in Skyline:** a new Journeys button shows what customers do, the towers each journey passes through and where people get stuck. Pick a journey in the side panel to light its route, lower the rest of the city and list its stops in order: screen, server address, server code, saved data and outside services. Moving lights show people on their way; red rings pulse over the places they get stuck.
+- **Which journeys:** the actions named in the `watch` list of `keel.json`, each starting from the screen that sends it. Without a watch list, each screen is a journey, followed to the server and the data it uses.
+- **Where people get stuck, in plain words:** with a traffic sample (`--telemetry`), real failures ("25 in 100 requests fail here") and slow steps ("some requests take 2.4 seconds"). From the code: requests nothing answers, and reliability or performance problems on the route ("May be slow", "May fail").
+- **Tour:** Keel's tour stops at the worst place people get stuck.
+
 ## v2.25.0
 
 - **Packages in Skyline:** a new Packages button lowers the towers and shows the city's plumbing. Water mains run underground along the streets and rise through manholes into each district, showing which code uses which package. Outside libraries stand as tanks in a yard beside the city.

@@ -23,6 +23,11 @@ jobs:
         run: |
           python -m keel analyze tests/fixtures/packages --audit tests/fixtures/packages/audit.json --out maps/packages --quiet
           NODE_PATH="$RUNNER_TEMP/browser/node_modules" BROWSER_CHANNEL=chrome node tests/packages.cjs maps/packages
+      - name: Skyline customer journeys and where people get stuck
+        run: |
+          python -m keel analyze examples/shop --telemetry tests/fixtures/journeys/traffic.jsonl --out maps/shop-journeys --quiet
+          python -m keel analyze tests/fixtures/sample_app --out maps/sample --quiet
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" BROWSER_CHANNEL=chrome node tests/journeys.cjs maps/shop-journeys maps/sample
       - name: architecture explorer and a comparison with breaking changes
         run: |
           f=tests/fixtures/topology
