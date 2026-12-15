@@ -695,13 +695,14 @@
           ${lanes.map((ln) => `<g class="lane-band"><rect x="${ln.x}" y="10" width="${ln.r - ln.x}" height="${H - 20}" rx="14" fill="${C.f[ln.i % C.f.length]}" fill-opacity="${C.light ? 0.06 : 0.045}" stroke="${C.f[ln.i % C.f.length]}" stroke-opacity=".22" stroke-dasharray="3 5"/>
             <text x="${ln.x + 14}" y="34" class="lane-t" fill="${C.f[ln.i % C.f.length]}">${ln.name}</text><text x="${ln.x + 14}" y="50" class="lane-s">${ln.about}</text></g>`).join("")}
           ${links.map((l, i) => `<path id="sl${i}" d="${path(l)}" fill="none" stroke="${C.edge}" opacity="${connected(l) ? (links.length > 30 && !focusBox ? 0.35 : 1) : 0.09}" stroke-width="1.4" ${l[2] === "ext" || l[2] === "job" ? 'stroke-dasharray="4 4"' : ""}/>`).join("")}
-          <g id="syspk"></g>
+
           ${boxes.map((b) => { const u = boxLoad(b, r); const col = b.kind === "client" ? C.ok : tone(u);
             return `<g class="sbox ${active===b.id?S.repaired?"recovering":"outage":u>=1?"over":""} ${S.pick === b.id ? "picked" : ""}" role="button" tabindex="0" aria-label="${esc(b.title)}: show what it does" data-box="${esc(b.id)}" transform="translate(${b.x},${b.y})"><rect width="${b.w}" height="${b.h}" rx="11" fill="${C.card}" stroke="${active === b.id ? color : col}" stroke-width="${active === b.id ? 3 : 1}"/>
               <title>${esc(b.title)} · ${esc(b.sub)}</title>${serviceIcon(b)}<text x="38" y="23" class="sb-t">${esc(short(b.title,18))}</text><text x="12" y="39" class="sb-s">${active === b.id ? (S.repaired ? "Fix simulated" : "Simulated outage") : esc(short(b.sub,21))}</text>
               ${b.kind === "client" ? "" : `<rect x="12" y="52" width="${b.w - 64}" height="7" rx="2" fill="${C.track}"/><rect x="12" y="52" width="${Math.min(1, u) * (b.w - 64)}" height="7" rx="2" fill="${col}"/>
               <text x="${b.w - 12}" y="59" text-anchor="end" class="sb-v" fill="${col}">${b.kind === "ext" || b.kind === "int" ? fmt(r.load.ext) + "/s" : u >= 2 ? fmt(u) + "× over" : Math.round(u * 100) + "%"}</text>`}</g>`; }).join("")}
         </svg></div>
+        <canvas id="syspk" aria-hidden="true" style="position:absolute;pointer-events:none"></canvas>
         </div>
         <div class="sys-foot">
           <div><span>Load limit</span><b>${fmt(r.cap)} req/s</b>${S.added.size ? `<i style="color:${r.cap > base.cap ? C.ok : C.dim}">was ${fmt(base.cap)}</i>` : ""}</div>
@@ -727,7 +728,12 @@
     port.scrollTo(left, top);
     resizeBoard.observe(port);
     S.paths = links.map((_, i) => $(`#sl${i}`));
-    S.lengths=S.paths.map(path=>path.getTotalLength());
+    S.traffic = $("#syspk").getContext("2d");
+    S.port = port;
+    // Sample each curve once from the cubic used in the static SVG. Interpolate
+    // by cumulative length so a dot crosses a bend at the same speed.
+    S.curves = links.map(l=>sampleCurve(path(l)));
+    startTraffic();
     S.paths.forEach((path,i)=>{
       const [a,b,kind]=links[i];
       const title=document.createElementNS("http://www.w3.org/2000/svg","title");
@@ -751,33 +757,87 @@
     }
   }
 
-  // moving dots: one stream per link, the rate follows traffic, red share follows the failure rate
-  function tick() {
-    S.raf = requestAnimationFrame(tick);
-    const g = $("#syspk");
-    if(document.body.classList.contains("motion")){if(g?.firstChild)g.replaceChildren();return}
-    if (!g || !S.paths?.length || document.body.dataset.view !== "system") return;
-    const r = S.result;
-    const now=performance.now(), dt=Math.min(2.5,(now-(S.lastTick||now-16.67))/16.67);S.lastTick=now;
-    const spawn = dt*Math.min(1.5, 0.08 + Math.log10(1 + S.rps) * 0.12);
-    S.streams.forEach(({l, i}) => {
-      if (Math.random() < spawn * Math.min(1, 12 / S.streams.length) * (l[2] === "req" ? 1 : 0.5)) S.packets.push({ i, t: 0, bad: Math.random() < r.fail, speed: 0.006 + Math.random() * 0.006 });
-    });
-    if (S.packets.length > 400) S.packets.splice(0, S.packets.length - 400);
-    let drawn=0;
-    S.packets = S.packets.filter((pk) => {
-      pk.t += pk.speed*dt;
-      const el = S.paths[pk.i];
-      if (!el || pk.t >= 1) return false;
-      if (pk.bad && pk.t > 0.8) return false;  // failed requests die before they arrive
-      const pt=el.getPointAtLength(pk.t*S.lengths[pk.i]);
-      let dot=g.children[drawn++];
-      if(!dot){dot=document.createElementNS("http://www.w3.org/2000/svg","circle");dot.setAttribute("r","2.8");g.append(dot)}
-      dot.setAttribute("cx",pt.x);dot.setAttribute("cy",pt.y);dot.setAttribute("fill",pk.bad?C.bad:C.ok);
-      return true;
-    });
-    while(g.childElementCount>drawn)g.lastChild.remove();
+  const SEGMENTS=48;
+  function sampleCurve(path){
+    const [ax,ay,bx,by,cx,cy,dx,dy]=path.slice(1).split(/[, C]+/).map(Number);
+    const points=new Float32Array((SEGMENTS+1)*3);
+    let distance=0;
+    for(let i=0;i<=SEGMENTS;i++){
+      const t=i/SEGMENTS,u=1-t,j=i*3;
+      const x=u*u*u*ax+3*u*u*t*bx+3*u*t*t*cx+t*t*t*dx;
+      const y=u*u*u*ay+3*u*u*t*by+3*u*t*t*cy+t*t*t*dy;
+      if(i)distance+=Math.hypot(x-points[j-3],y-points[j-2]);
+      points[j]=x;points[j+1]=y;points[j+2]=distance;
+    }
+    return points;
   }
+
+  // The overlay is only as large as the visible viewport, even at maximum zoom.
+  // No SVG mutations or layout reads per packet.
+  function tick(time){
+    S.raf=0;
+    if(document.body.dataset.view!=="system"||document.hidden)return;
+    const ctx=S.traffic;
+    if(!ctx)return;
+    const cv=ctx.canvas,port=S.port;
+    ctx.clearRect(0,0,cv.width,cv.height);
+    if(document.body.classList.contains("motion")||!S.streams.length)return;
+    S.raf=requestAnimationFrame(tick);
+    const w=port.clientWidth,h=port.clientHeight;
+    if(!w||!h)return;
+    const svg=port.querySelector(".sys-svg");
+    const rect=svg.getBoundingClientRect(),bounds=port.getBoundingClientRect();
+    const scale=rect.width/svg.viewBox.baseVal.width;
+    const ratio=Math.min(devicePixelRatio||1,2);
+    const left=port.offsetLeft,top=port.offsetTop;
+    if(cv.width!==Math.round(w*ratio)||cv.height!==Math.round(h*ratio)){
+      cv.width=Math.round(w*ratio);cv.height=Math.round(h*ratio);
+    }
+    const layout=left+":"+top+":"+w+":"+h;
+    if(cv.dataset.layout!==layout){
+      cv.dataset.layout=layout;
+      Object.assign(cv.style,{left:left+"px",top:top+"px",width:w+"px",height:h+"px"});
+    }
+    const dt=Math.min(50,Math.max(0,time-(S.lastTick||time-16.67)))/16.67;
+    S.lastTick=time;
+    const spawn=dt*(.08+Math.log10(1+S.rps)*.12)*Math.min(1,12/S.streams.length);
+    for(const stream of S.streams){
+      if(S.packets.length>=400)break;
+      if(Math.random()<spawn*(stream.l[2]==="req"?1:.5))
+        S.packets.push({i:stream.i,t:0,segment:3,bad:Math.random()<S.result.fail,speed:.006+Math.random()*.006});
+    }
+    const radius=Math.max(1.6,2.8*scale)*ratio;
+    let keep=0;
+    for(const pk of S.packets){
+      pk.t+=pk.speed*dt;
+      if(pk.t>=(pk.bad ? .8 : 1))continue;
+      S.packets[keep++]=pk;
+      const p=S.curves[pk.i],dist=pk.t*p[SEGMENTS*3+2];
+      while(pk.segment<SEGMENTS*3&&p[pk.segment+2]<dist)pk.segment+=3;
+      const i=pk.segment,frac=(dist-p[i-1])/(p[i+2]-p[i-1]||1);
+      const x=(p[i-3]+(p[i]-p[i-3])*frac)*scale+rect.left-bounds.left;
+      const y=(p[i-2]+(p[i+1]-p[i-2])*frac)*scale+rect.top-bounds.top;
+      if(x<0||y<0||x>w||y>h)continue;
+      ctx.beginPath();ctx.arc(x*ratio,y*ratio,radius,0,Math.PI*2);
+      ctx.fillStyle=pk.bad?C.bad:C.ok;ctx.fill();
+    }
+    S.packets.length=keep;
+    // The transparent canvas overlays the SVG. Keep traffic behind service cards.
+    for(const box of S.boxes){
+      const x=box.x*scale+rect.left-bounds.left, y=box.y*scale+rect.top-bounds.top;
+      if(x>w||y>h||x+box.w*scale<0||y+box.h*scale<0)continue;
+      ctx.clearRect(x*ratio,y*ratio,box.w*scale*ratio,box.h*scale*ratio);
+    }
+  }
+
+  function startTraffic(){
+    if(!S.raf&&S.mounted&&document.body.dataset.view==="system"&&!document.hidden){
+      S.lastTick=0;
+      S.raf=requestAnimationFrame(tick);
+    }
+  }
+  document.addEventListener("visibilitychange",startTraffic);
+  new MutationObserver(startTraffic).observe(document.body,{attributes:true,attributeFilter:["class"]});
 
   function mount() {
     if (!S.mounted) {
@@ -885,10 +945,16 @@
           return;
         }
         if (e.target.id === "sysfeature") { S.repaired = false; S.feature = e.target.value; S.added = new Set(); S.servers = baseCfg().servers; S.replicas = baseCfg().replicas; S.packets = []; render(); return; } if (e.target.id === "sysauto") { S.auto = e.target.checked; if (!S.auto) { S.added = new Set(); S.servers = baseCfg().servers; S.replicas = baseCfg().replicas; } render(); } });
-      box.addEventListener("input", (e) => { if (e.target.id === "sysrps") { S.rps = Math.round(10 ** +e.target.value * 10) / 10; clearTimeout(S.t); S.t = setTimeout(render, 60); } });
-      tick();
+      box.addEventListener("input", (e) => { if (e.target.id === "sysrps") { S.rps = Math.round(10 ** +e.target.value * 10) / 10; e.target.nextElementSibling.textContent = fmt(S.rps) + " req/s";
+        clearTimeout(S.t);
+        S.t = setTimeout(() => {
+          const focused = document.activeElement === e.target;
+          render();
+          if (focused) $("#sysrps")?.focus({preventScroll:true});
+        }, 100); } });
     }
     render();
+    startTraffic();
   }
   const params = new URLSearchParams(location.search);
   if (params.has("simulate")) {
