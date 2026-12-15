@@ -1,5 +1,12 @@
 # Keel releases
 
+## v2.27.1
+
+- **Nothing hides behind the side panel:** with a panel or tower details open, Skyline aims at the middle of the space that is still open, so the commit, journey or tower you picked stays in view. On phones, where the panel sits at the bottom, the view moves up instead.
+- **One place to read:** while a side panel is open, the hint line moves to the top of the panel instead of floating under the city.
+- **Labels never overlap:** district labels are measured, and a label that would overlap a bigger district's label, the color key or a panel, or run off the screen, is hidden.
+- In Journeys, red means only "people get stuck here": issue roofs stay plain there.
+
 ## v2.27.0
 
 - **One review for the whole PR:** open a pull request in PR map, the Change screen or Skyline, and one box lists every issue in it, new and existing: rule findings, sign-in checks taken off, calls nothing answers, breaking contract changes and slower requests. Pick **All**, one kind (Security, Performance, Reliability …) or **New only**, and **Copy fix prompt** writes one prompt for all of them, grouped by kind. **Review individually** keeps a **Copy fix** button per issue. The PR summary now counts the same issues as the box.
