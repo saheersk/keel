@@ -199,11 +199,19 @@
     scene.add(staticMesh);
     const outline=new T.LineSegments(new T.EdgesGeometry(geometry),new T.LineBasicMaterial({color:0xffffff}));
     outline.visible=false;scene.add(outline);
-    const hoverLine=new T.LineSegments(new T.EdgesGeometry(geometry),new T.LineBasicMaterial({color:0x9ffbe0,transparent:true,opacity:.7}));
+    const hoverLine=new T.LineSegments(new T.EdgesGeometry(geometry),new T.LineBasicMaterial({color:0xffffff}));
     hoverLine.visible=false;scene.add(hoverLine);
+    // The hovered tower is outlined and lit up; paint() redraws every colour, so it forgets the old one.
+    let lit=-1;const litWas=new T.Color();
     function hover(b){
-      hoverLine.visible=!!b;
-      if(b){hoverLine.position.set(b.x,b.h*.5,b.z);hoverLine.scale.set(b.w+.16,b.h+.32,b.w+.16)}
+      if(lit>=0&&lit<buildings.count){buildings.setColorAt(lit,litWas);buildings.instanceColor.needsUpdate=true}
+      lit=-1;hoverLine.visible=!!b;
+      if(!b)return;
+      hoverLine.position.set(b.x,b.h*.5,b.z);hoverLine.scale.set(b.w+.16,b.h+.32,b.w+.16);
+      if(b.index<buildings.count){
+        lit=b.index;buildings.getColorAt(lit,litWas);
+        buildings.setColorAt(lit,litWas.clone().lerp(new T.Color(0xffffff),.45));buildings.instanceColor.needsUpdate=true;
+      }
     }
     const lines=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.64}));
     const dots=new T.InstancedMesh(new T.OctahedronGeometry(.118,1),basic,160);
@@ -212,6 +220,7 @@
     scene.add(lines,dots);
     let paths=[];
     function paint(mode,pick,trace){
+      lit=-1;
       const visible=trace?.towers||blocks;
       buildings.count=visible.length;
       staticMesh.visible=!trace;
@@ -348,7 +357,8 @@
       for(const {btn,d,highest} of labels){
         point.set(d.x,highest+.6,d.z).project(camera);
         const x=(point.x+1)*w/2,y=(1-point.y)*h/2;
-        const visible=!pick && y>115&&y<h-95&&x>66&&x<w-66&&!occupied.some(p=>Math.abs(x-p.x)<155&&Math.abs(y-p.y)<42);
+        const narrow=w<=520,edge=narrow?40:66;
+        const visible=!pick && y>115&&y<h-95&&x>edge&&x<w-edge&&!occupied.some(p=>Math.abs(x-p.x)<(narrow?96:155)&&Math.abs(y-p.y)<(narrow?34:42));
         btn.hidden=!visible;
         if(visible){
           occupied.push({x,y});
@@ -391,6 +401,7 @@
     }
     function paint(){
       world.paint(mode,pick,trace);dirty=true;wake();
+      if(hovered)world.hover(hovered!==pick?hovered:null);
       for(const b of dialog.querySelectorAll("[data-mode]"))b.setAttribute("aria-pressed",String(b.dataset.mode===mode));
       $("footer strong").textContent=number(blocks.length)+" buildings · "+number(G.nodes.length)+" units";
       $("footer small").textContent=mode==="issues"?"Red towers have reported issues":mode==="changes"?"Green changed · Amber impacted":"Height = units · Lights = sampled code links";
@@ -693,6 +704,10 @@
     const resize=new ResizeObserver(()=>{
       w=canvas.clientWidth;h=canvas.clientHeight;
       if(!w||!h)return;
+      // Phones name a district by its last folder and keep the search box short.
+      const narrow=w<=520;
+      for(const {btn,d} of labels)btn.textContent=narrow?d.label.split("/").filter(Boolean).pop()||d.label:d.label;
+      search.placeholder=narrow?"Search":"Find a file or function…";
       const scale=Math.min(devicePixelRatio,1.6,Math.sqrt(2400000/(w*h)));
       renderer.setPixelRatio(scale);renderer.setSize(w,h,false);
       // Fit the city's width: the widest district corner at the home angle, with a margin.
