@@ -1564,5 +1564,7 @@
     }
   }
   window.keelCity={open};
-  if(new URLSearchParams(location.search).get("view")==="city")open();
+  // ?view=city opens Skyline; &mode=journeys (or issues, changes, packages) opens it on that mode.
+  const query=new URLSearchParams(location.search);
+  if(query.get("view")==="city")open({mode:query.get("mode")||undefined});
 })();
