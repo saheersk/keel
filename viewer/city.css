@@ -94,3 +94,97 @@
 #city .city-tip strong{display:block;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #city .city-tip small{margin-top:2px;font-size:12px}
 #city .city-loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font:500 14px system-ui;pointer-events:none;z-index:1}
+/* Packages mode: alert dot, plain notes and the leak card. */
+#city nav .city-alert{position:relative}
+#city nav .city-alert::after{content:"";position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:#ff5d6c;box-shadow:0 0 0 3px #ff5d6c33}
+#city .city-note{margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:11px;background:#0a1424}
+#city .city-note strong{display:block;font-size:14px}
+#city .city-note code{display:block;margin-top:8px;padding:8px 10px;border-radius:8px;background:#050c16;color:#cfe3f7;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#city .city-leak{border-left:3px solid #ff5d6c;padding-left:10px}
+#city .city-leak strong{color:#ff8d98}
+#city .city-leak h4{font:600 12px system-ui;margin:12px 0 3px;color:#e2eeff}
+#city .city-leak p{font-size:13px;line-height:1.45}
+#city .city-leak a{display:inline-block;margin-top:9px;color:var(--mint);font-size:13px}
+#city .city-list button:disabled{cursor:default;color:#c8d6e8}
+/* The tour guide: a glowing ring with a face, and what it says. */
+#city.touring .city-guide{display:none}
+#city .city-bot{--mood:#79f8d6;position:absolute;left:26px;bottom:92px;z-index:3;display:flex;align-items:flex-end;gap:12px;max-width:min(470px,calc(100% - 52px));pointer-events:none}
+#city .city-bot>*{pointer-events:auto}
+#city .city-bot.mood-curious{--mood:#8fc3ff}
+#city .city-bot.mood-worried{--mood:#ff6b78}
+#city .city-bot.mood-proud{--mood:#ffd27a}
+#city .city-bot-face{flex:none;width:86px;height:86px;animation:city-bob 3.2s ease-in-out infinite;filter:drop-shadow(0 0 14px color-mix(in srgb,var(--mood) 55%,transparent))}
+#city .city-bot-face svg{width:100%;height:100%;overflow:visible}
+#city .city-bot .halo{fill:none;stroke:var(--mood);stroke-width:2;opacity:.35;transform-origin:40px 40px;animation:city-pulse 2.4s ease-in-out infinite}
+#city .city-bot .ring{fill:#08131f;stroke:var(--mood);stroke-width:5;transition:stroke .4s}
+#city .city-bot .eye{fill:#eaf6ff;transform-origin:40px 37px;animation:city-blink 4.6s infinite}
+#city .city-bot .brow,#city .city-bot .mouth{fill:none;stroke:#eaf6ff;stroke-width:2.6;stroke-linecap:round;transition:d .35s}
+#city .city-bot.mood-proud .mouth{fill:#eaf6ff33}
+#city .city-bot.mood-worried .city-bot-face{animation:city-shiver 1.6s ease-in-out infinite}
+#city .city-bot-talk{position:relative;background:var(--panel);border:1px solid color-mix(in srgb,var(--mood) 55%,var(--line));border-radius:16px 16px 16px 4px;padding:14px 16px 12px;box-shadow:0 10px 34px #0009}
+#city .city-bot-talk small{margin:0;color:var(--mood);font-weight:600}
+#city .city-bot-talk strong{display:block;margin:3px 0 4px;font-size:17px}
+#city .city-bot-talk p{color:#dbe8f6;font-size:14px;line-height:1.5}
+#city .city-bot-row{display:flex;gap:6px;margin-top:11px}
+#city .city-bot-row button{padding:7px 12px}
+#city .city-bot-row{align-items:center}
+#city .city-bot-bar{flex:1;height:3px;border-radius:2px;background:#ffffff1a;overflow:hidden}
+#city .city-bot-bar i{display:block;height:100%;width:100%;background:var(--mood);transform-origin:left;animation:city-progress 2s linear forwards}
+#city .city-bot.held .city-bot-bar i{animation-play-state:paused}
+#city .city-bot-row [data-tour-end]{border-color:transparent;background:transparent;color:var(--soft);padding:4px 6px}
+@keyframes city-progress{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes city-bob{50%{transform:translateY(-7px)}}
+@keyframes city-pulse{50%{transform:scale(1.12);opacity:.12}}
+@keyframes city-blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
+@keyframes city-shiver{0%,100%{transform:translateX(0)}20%{transform:translateX(-2px)}40%{transform:translateX(2px)}60%{transform:translateX(-1px)}}
+@media(prefers-reduced-motion:reduce){#city .city-bot *{animation:none!important}}
+body.motion #city .city-bot *{animation:none!important}
+@media(max-width:720px){
+ #city .city-bot{left:8px;right:8px;bottom:118px;max-width:none}
+ #city .city-bot-face{width:58px;height:58px}
+ #city .city-bot-talk p{font-size:13px}
+}
+/* Filled buttons keep dark text on hover and focus. */
+#city button[aria-pressed=true]:hover,#city button[aria-pressed=true]:focus-visible,#city [data-flight]:hover,#city [data-flight]:focus-visible{color:#072722;filter:brightness(1.1)}
+/* The color key: what each color means in the current mode. */
+#city .city-key{position:absolute;left:26px;bottom:84px;z-index:1;background:#07111de6;border:1px solid var(--line);border-radius:12px;padding:10px 14px 8px;max-width:300px;pointer-events:none}
+#city .city-key strong{display:block;font-size:12px;color:var(--soft);font-weight:600;margin-bottom:6px;letter-spacing:0}
+#city .city-key ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+#city .city-key li{display:flex;align-items:center;gap:9px;font:500 13px/1.3 system-ui;color:#e2eeff}
+#city .city-key i{flex:none;width:14px;height:14px;border-radius:3px;background:var(--c);box-shadow:0 0 8px color-mix(in srgb,var(--c) 45%,transparent)}
+#city .city-key i.tall{width:8px;height:18px;margin:0 3px}
+#city .city-key i.dot{width:10px;height:10px;border-radius:50%;margin:0 2px}
+#city .city-key i.pipe{width:18px;height:6px;border-radius:3px;margin:0 -2px}
+#city .city-key i.tank{width:12px;height:16px;border-radius:5px/3px;margin:0 1px}
+#city.touring .city-key,#city.tracing .city-key{display:none}
+@media(max-width:720px){
+ #city .city-key{left:8px;right:auto;bottom:auto;top:118px;max-width:62vw;padding:8px 10px 6px}
+ #city .city-key strong{display:none}
+ #city .city-key li{font-size:11px}
+}
+/* PR side panel: the pull request's commits, one at a time. */
+#city .city-pr{position:absolute;right:22px;top:108px;max-height:calc(100% - 210px);width:min(340px,34vw);overflow-x:hidden;background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:16px 14px 10px;overflow:auto;z-index:1;box-shadow:0 20px 60px #0005}
+#city .city-pr h2{font-size:16px;margin:0 0 4px}
+#city .city-pr>p{font-size:13px;color:var(--soft);margin:0 0 10px}
+#city .city-pr-nav{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+#city .city-pr-nav span{flex:1;text-align:center;font-size:13px;color:#e2eeff}
+#city .city-pr-nav button{width:38px;height:32px;padding:0;font-size:20px;line-height:1}
+#city .city-pr-nav button:disabled{opacity:.35;cursor:default}
+#city .city-pr ol{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+#city .city-pr ol>li>button{white-space:normal;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:9px;width:100%;text-align:left;background:transparent;border:1px solid transparent;border-radius:10px;padding:8px 9px;color:#e2eeff}
+#city .city-pr ol>li>button:hover{background:#ffffff0d}
+#city .city-pr ol>li>button[aria-current="true"]{background:#68ffae14;border-color:#68ffae66}
+#city .city-pr ol>li>button b{grid-column:2;font:600 13px/1.35 system-ui;overflow-wrap:anywhere}
+#city .city-pr ol>li>button small{grid-column:2;font-size:12px;color:var(--soft);margin-top:2px}
+#city .city-pr-n{grid-row:span 2;width:22px;height:22px;border-radius:50%;background:#68ffae22;color:#68ffae;font:700 12px/22px system-ui;text-align:center}
+#city .city-pr ol>li:first-child>button b,#city .city-pr ol>li:first-child>button small{grid-column:1/-1}
+#city .city-pr-towers{display:grid;gap:2px;margin:4px 0 6px 31px}
+#city .city-pr-towers button{white-space:normal;min-width:0;overflow-wrap:anywhere;text-align:left;background:transparent;border:0;border-left:2px solid #68ffae66;border-radius:0;padding:4px 8px;color:#cfe3f5;font-size:12px}
+#city .city-pr-towers button:hover{background:#ffffff0d}
+#city .city-pr-towers em{font-style:normal;color:var(--soft)}
+#city .city-pr-towers small{display:block;color:var(--soft);font-size:11px}
+@media(max-width:720px){
+ #city .city-pr{inset:auto 8px 64px;width:auto;max-height:34%;z-index:4;padding:12px}
+ #city .city-pr>p{display:none}
+ #city:has(.city-pr:not([hidden])) .city-guide{display:none}
+}

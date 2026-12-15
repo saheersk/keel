@@ -124,7 +124,64 @@
       const r=a.links.get(b);r.count++;if(e.kind==="http"){r.http++;r.edge=e}
     }
     roads.sort((a,b)=>b.http-a.http || b.count-a.count);
-    return {blocks,districts,roads,owner};
+    const data={blocks,districts,roads,owner};
+    data.packages=packageModel(data);
+    return data;
+  }
+
+  // Packages come from package.json, pyproject and requirements files. A pipe counts files that import the
+  // other package; a tank is an outside library, as tall as the number of files that import it.
+  function packageModel({districts,owner}){
+    const P=G.packages;
+    if(!P?.local?.length||districts.length<1)return null;
+    const dirs=new Map(P.local.map(p=>[p.dir,{...p,units:0,count:new Map(),district:null}]));
+    for(const n of G.nodes){
+      const b=owner.get(n.id);
+      if(!n.file||!b)continue;
+      let d=n.file,pkg=null;
+      for(;;){const i=d.lastIndexOf("/");d=i<0?"":d.slice(0,i);pkg=dirs.get(d);if(pkg||!d)break}
+      if(!pkg)continue;
+      pkg.units++;pkg.count.set(b.district,(pkg.count.get(b.district)||0)+1);
+    }
+    const local=[...dirs.values()],byName=new Map(local.map(p=>[p.name,p]));
+    for(const p of local){
+      let best=0;
+      for(const [d,c] of p.count)if(c>best){best=c;p.district=d}
+    }
+    for(const d of districts){d.packages=local.filter(p=>p.district===d).sort((a,b)=>b.units-a.units);d.inner=0}
+    const pipes=new Map();
+    for(const p of local)for(const [name,files] of Object.entries(p.uses||{})){
+      const q=byName.get(name);
+      if(!q?.district||!p.district)continue;
+      if(q.district===p.district){p.district.inner+=files;continue}
+      const key=q.district.label+"\u2192"+p.district.label;
+      if(!pipes.has(key))pipes.set(key,{from:q.district,to:p.district,files:0,pairs:[]});
+      const pipe=pipes.get(key);pipe.files+=files;pipe.pairs.push({from:q.name,to:p.name,files});
+    }
+    const xs=districts.map(d=>d.x),zs=districts.map(d=>d.z);
+    const yard={x:Math.min(...xs)-13,z:(Math.min(...zs)+Math.max(...zs))/2,label:"Outside libraries",color:0xffb86b,yard:true,blocks:[]};
+    // The most used libraries get a tank, and so does every library with a known vulnerability.
+    const all=P.libraries||[];
+    let shown=all.slice(0,18);
+    const risky=all.filter(l=>l.advisories?.length&&!shown.includes(l)).slice(0,12);
+    if(risky.length)shown=[...shown.slice(0,Math.max(6,18-risky.length)),...risky];
+    const tanks=shown.map((lib,i)=>{
+      const col=i%3,row=Math.floor(i/3);
+      const users=new Map();
+      for(const [name,files] of Object.entries(lib.usedBy||{})){
+        const d=byName.get(name)?.district;
+        if(d)users.set(d,(users.get(d)||0)+files);
+      }
+      const rows=Math.ceil(shown.length/3);
+      return {lib,index:i,x:yard.x+(col-1)*3.4,z:yard.z+(row-(rows-1)/2)*Math.min(1.85,10/rows),r:.42+.3*Math.min(1,Math.sqrt(lib.files/(all[0]?.files||1))),
+        h:.7+Math.log2(lib.files+1)*.62,vulnerable:!!lib.advisories?.length,
+        color:lib.advisories?.length?0xff4f5e:lib.role==="test"?0x8a96a8:lib.ecosystem==="pypi"?0x7cc4ff:0xff8f6b,
+        users:[...users].sort((a,b)=>b[1]-a[1])};
+    });
+    for(const p of pipes.values())p.pairs.sort((a,b)=>b.files-a.files);
+    return {local,byName,pipes:[...pipes.values()].sort((a,b)=>b.files-a.files),yard,tanks,
+      libraries:all,total:P.librariesTotal||all.length,unused:P.declaredUnused||0,
+      advisories:P.advisories||[],audited:P.audited||[]};
   }
 
   // The facade pattern is evaluated in the material. Every building shares one draw call.
@@ -160,13 +217,13 @@
   }
 
   function sceneFor(canvas,data){
-    const {blocks,districts,roads}=data;
+    const {blocks,districts,roads,packages:pm}=data;
     const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.1,230);
     const renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true});
     const geometry=new T.BoxGeometry(), basic=new T.MeshBasicMaterial();
     const buildings=towers(blocks);
     scene.add(buildings);
-    const parts=[];
+    const parts=[],edges=[];
     function tile(x,y,z,w,h,d,color){
       parts.push([new T.Matrix4().makeScale(w,h,d).setPosition(x,y,z),new T.Color(color)]);
     }
@@ -176,8 +233,8 @@
       tile(d.x,-.59,d.z,11.95,.56,11.95,0x101c2d);
       tile(d.x,-.16,d.z,10.8,.29,10.8,0x21354c);
       for(const sign of [-1,1]){
-        tile(d.x+sign*5.42,-.06,d.z,.04,.055,10.86,d.color);
-        tile(d.x,-.06,d.z+sign*5.42,10.86,.055,.04,d.color);
+        edges.push(parts.length);tile(d.x+sign*5.42,-.06,d.z,.04,.055,10.86,d.color);
+        edges.push(parts.length);tile(d.x,-.06,d.z+sign*5.42,10.86,.055,.04,d.color);
         for(let j=-5;j<=5;j++){
           tile(d.x+sign*5.82,-.28,d.z+j,.04,.04,.48,0x697c90);
           tile(d.x+j,-.28,d.z+sign*5.82,.48,.04,.04,0x697c90);
@@ -207,7 +264,8 @@
       if(lit>=0&&lit<buildings.count){buildings.setColorAt(lit,litWas);buildings.instanceColor.needsUpdate=true}
       lit=-1;hoverLine.visible=!!b;
       if(!b)return;
-      hoverLine.position.set(b.x,b.h*.5,b.z);hoverLine.scale.set(b.w+.16,b.h+.32,b.w+.16);
+      const bh=b.shown??b.h;
+      hoverLine.position.set(b.x,bh*.5,b.z);hoverLine.scale.set(b.w+.16,bh+.32,b.w+.16);
       if(b.index<buildings.count){
         lit=b.index;buildings.getColorAt(lit,litWas);
         buildings.setColorAt(lit,litWas.clone().lerp(new T.Color(0xffffff),.45));buildings.instanceColor.needsUpdate=true;
@@ -218,25 +276,143 @@
     dots.frustumCulled=false;
     dots.instanceMatrix.setUsage(T.DynamicDrawUsage);
     scene.add(lines,dots);
-    let paths=[];
-    function paint(mode,pick,trace){
+    // Packages mode: pipes between districts and a yard of library tanks beside the city.
+    const plumbing=new T.Group();plumbing.visible=false;scene.add(plumbing);
+    let tanks=null;
+    if(pm){
+      const yard=pm.yard,ground=[];
+      const slab=(x,y,z,w,h,d,c)=>ground.push([new T.Matrix4().makeScale(w,h,d).setPosition(x,y,z),new T.Color(c)]);
+      slab(yard.x,-.59,yard.z,11.95,.56,11.95,0x14182a);slab(yard.x,-.16,yard.z,10.8,.29,10.8,0x2a2c3f);
+      for(const sign of [-1,1]){slab(yard.x+sign*5.42,-.06,yard.z,.04,.055,10.86,yard.color);slab(yard.x,-.06,yard.z+sign*5.42,10.86,.055,.04,yard.color)}
+      const pads=new T.InstancedMesh(geometry,basic,ground.length);
+      ground.forEach(([m,c],i)=>{pads.setMatrixAt(i,m);pads.setColorAt(i,c)});
+      tanks=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,24),new T.MeshBasicMaterial(),Math.max(1,pm.tanks.length));
+      const caps=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,24),basic,Math.max(1,pm.tanks.length));
+      const bands=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,24),basic,Math.max(1,pm.tanks.length*2));
+      pm.tanks.forEach((t,i)=>{
+        const c=new T.Color(t.color);
+        tanks.setMatrixAt(i,new T.Matrix4().makeScale(t.r,t.h,t.r).setPosition(t.x,t.h/2,t.z));tanks.setColorAt(i,c.clone().multiplyScalar(.42));
+        caps.setMatrixAt(i,new T.Matrix4().makeScale(t.r*1.04,.1,t.r*1.04).setPosition(t.x,t.h+.05,t.z));caps.setColorAt(i,c);
+        for(const k of [0,1]){
+          bands.setMatrixAt(i*2+k,new T.Matrix4().makeScale(t.r*1.06,.07,t.r*1.06).setPosition(t.x,t.h*(.3+k*.38),t.z));
+          bands.setColorAt(i*2+k,c.clone().multiplyScalar(.75));
+        }
+      });
+      tanks.count=caps.count=pm.tanks.length;bands.count=pm.tanks.length*2;
+      plumbing.add(pads,tanks,caps,bands);
+    }
+    let paths=[],leaks=[];
+    const pipeMaterials=[];
+    // A library with a known vulnerability leaks: drops fall from its pipes and pool under its tank.
+    const drops=new T.InstancedMesh(new T.SphereGeometry(.1,8,6),new T.MeshBasicMaterial({color:0xff5d6c}),120);
+    drops.frustumCulled=false;drops.count=0;drops.instanceMatrix.setUsage(T.DynamicDrawUsage);plumbing.add(drops);
+    const puddles=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,24),new T.MeshBasicMaterial({color:0xff3b4f,transparent:true,opacity:.42,depthWrite:false}),40);
+    puddles.count=0;plumbing.add(puddles);
+    if(pm?.tanks.some(t=>t.vulnerable)){
+      const pools=pm.tanks.filter(t=>t.vulnerable);
+      const pool=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,28),new T.MeshBasicMaterial({color:0xff3b4f,transparent:true,opacity:.35}),pools.length);
+      pools.forEach((t,i)=>pool.setMatrixAt(i,new T.Matrix4().makeScale(t.r*1.9,.02,t.r*1.9).setPosition(t.x,.01,t.z)));
+      plumbing.add(pool);
+    }
+    // Pipes run underground like water mains: down a riser under a manhole, along the street grid with elbow
+    // joints, and up into the other district. Each pipe gets its own lane and depth so they do not overlap.
+    const STEEL=0x7d93ab,FITTING=0x2b3a4c,LEAK=0xd8414f;
+    const joints=new T.InstancedMesh(new T.SphereGeometry(1,12,8),basic,600);joints.count=0;
+    const holes=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,20),basic,200);holes.count=0;
+    joints.userData.fitting=holes.userData.fitting=true;
+    plumbing.add(joints,holes);
+    // A see-through layer of earth just under the streets: pipes below it read as underground.
+    const earth=new T.Mesh(new T.PlaneGeometry(220,220),new T.MeshBasicMaterial({color:0x06101c,transparent:true,opacity:.55,depthWrite:false}));
+    earth.rotation.x=-Math.PI/2;earth.position.y=-.75;earth.material.opacity=.32;plumbing.add(earth);
+    // Mains follow the streets between districts (every district sits on a 12-unit grid, so streets run on
+    // the half lines). A pipe rises through a manhole at the edge of each district.
+    function main(a,b,lane,depth,top=.05,topB=.05){
+      const y=-1.3-depth,edge=5.7;
+      // the street beside A that faces B, and the street beside B that faces A
+      const sx=a.x+(b.x<a.x-.5?-edge:edge)+lane,sz=b.z+(a.z<b.z-.5?-edge:edge)+lane;
+      const pts=[vec(sx,top,a.z+lane),vec(sx,y,a.z+lane),vec(sx,y,sz),vec(b.x+lane,y,sz),vec(b.x+lane,topB,sz)];
+      const path=new T.CurvePath();
+      const corners=[];
+      for(let k=1;k<pts.length;k++){
+        if(pts[k].distanceTo(pts[k-1])<1e-3)continue;
+        path.add(new T.LineCurve3(pts[k-1],pts[k]));
+        if(k<pts.length-1)corners.push(pts[k]);
+      }
+      return {path,corners,ends:[pts[0],pts.at(-1)]};
+    }
+    function place(m,x,y,z,r,h,color){m.setMatrixAt(m.count,new T.Matrix4().makeScale(r,h??r,r).setPosition(x,y,z));m.setColorAt(m.count,new T.Color(color));m.count++}
+    function lay(route,radius,color,opacity,data){
+      const material=new T.MeshBasicMaterial({color,transparent:opacity<1,opacity});
+      pipeMaterials.push(material);
+      const tube=new T.Mesh(new T.TubeGeometry(route.path,Math.max(24,route.path.curves.length*18),radius,8,false),material);
+      tube.userData={pipe:true,...data};plumbing.add(tube);
+      if(opacity<.3)return;
+      for(const c of route.corners)if(joints.count<joints.instanceMatrix.count)place(joints,c.x,c.y,c.z,radius*1.55,null,FITTING);
+      for(const e of route.ends)if(e.y<.5&&holes.count<holes.instanceMatrix.count){
+        place(holes,e.x,.03,e.z,Math.max(.22,radius*2.2),.05,0x0b1522);
+        place(holes,e.x,.06,e.z,Math.max(.14,radius*1.5),.04,color);
+      }
+    }
+    function drawPlumbing(pick){
+      for(const o of [...plumbing.children])if(o.userData.pipe){plumbing.remove(o);o.geometry.dispose()}
+      for(const m of pipeMaterials)m.dispose();pipeMaterials.length=0;
+      joints.count=holes.count=0;
+      const flows=[];
+      if(!pm)return flows;
+      const near=d=>!pick||pick===d;
+      const most=pm.pipes[0]?.files||1;
+      pm.pipes.slice(0,48).forEach((p,i)=>{
+        const on=near(p.from)||near(p.to);
+        const route=main(p.from,p.to,((i%7)-3)*.42,(i%4)*.38);
+        lay(route,.06+.2*Math.sqrt(p.files/most),on?STEEL:0x34465a,on?.95:.18,{link:p});
+        if(on)flows.push({curve:route.path,color:p.from.color});
+      });
+      const top=pm.tanks[0]?.lib.files||1;
+      let k=0;
+      for(const t of pm.tanks)for(const [d,files] of t.users.slice(0,t.vulnerable?6:3)){
+        if(t.index>=12&&!t.vulnerable||pick&&pick!==d)continue;
+        const route=main(t,d,((k%5)-2)*.3,1.6+(k%3)*.3,.05);k++;
+        lay(route,(t.vulnerable?.07:.04)+.08*Math.sqrt(files/top),t.vulnerable?LEAK:0x8e7a63,t.vulnerable?1:.7,{tank:t,district:d,files});
+        flows.push({curve:route.path,color:t.vulnerable?0xff6b78:t.color,leak:t.vulnerable});
+      }
+      joints.instanceMatrix.needsUpdate=holes.instanceMatrix.needsUpdate=true;
+      if(joints.instanceColor)joints.instanceColor.needsUpdate=true;
+      if(holes.instanceColor)holes.instanceColor.needsUpdate=true;
+      return flows;
+    }
+    function paint(mode,pick,trace,focus){
       lit=-1;
       const visible=trace?.towers||blocks;
       buildings.count=visible.length;
-      staticMesh.visible=!trace;
+      staticMesh.visible=!trace&&mode!=="packages";
+      // District edge colors would read as green or amber in Issues and PR impact: keep them plain there.
+      const plain=mode==="issues"||mode==="changes";
+      if(staticMesh.userData.plain!==plain){
+        staticMesh.userData.plain=plain;
+        for(const i of edges)staticMesh.setColorAt(i,plain?new T.Color(0x3a4d63):parts[i][1]);
+        staticMesh.instanceColor.needsUpdate=true;
+      }
+      const piping=!trace&&mode==="packages"&&!!pm;
+      plumbing.visible=piping;lines.visible=!piping;
       for(const b of visible){
-        buildings.setMatrixAt(b.index,new T.Matrix4().makeScale(b.w,b.h,b.w).setPosition(b.x,b.h/2,b.z));
+        // Packages mode lowers the towers so the pipes between districts stay in view.
+        b.shown=piping?Math.max(.35,b.h*.22):b.h;
+        // Stepping through a PR lowers every tower the step did not touch, so the changed ones stand clear.
+        if(!trace&&!piping&&mode==="changes"&&focus&&!pick&&!focus.has(b))b.shown=Math.max(.3,b.h*.2);
+        buildings.setMatrixAt(b.index,new T.Matrix4().makeScale(b.w,b.shown,b.w).setPosition(b.x,b.shown/2,b.z));
         const color=trace ? b.district.color : mode==="issues" ? (b.issues.length?0xff626e:0x4a667e)
           : mode==="changes" ? (b.changed?0x68ffae:b.impact?0xffbd65:0x49617a) : b.district.color;
         const c=new T.Color(trace ? (pick===b?0x7dffcf:b.district.color) :color);
-        if(!trace && pick && b!==pick && !pick.links.has(b) && !b.links.has(pick))c.multiplyScalar(.24);
+        if(piping)c.multiplyScalar(pick&&pick.packages&&b.district!==pick?.18:.5);
+        else if(!trace&&mode==="changes"&&focus&&!pick)c.set(focus.has(b)?0x68ffae:b.changed||b.impact?0x2a4a40:0x26323f);
+        else if(!trace && pick && b!==pick && !pick.links.has(b) && !b.links.has(pick))c.multiplyScalar(.24);
         buildings.setColorAt(b.index,c);
       }
       buildings.instanceMatrix.needsUpdate=true;
       buildings.computeBoundingSphere();
       buildings.instanceColor.needsUpdate=true;
-      outline.visible=!!pick;
-      if(pick){
+      outline.visible=!!pick&&!piping;
+      if(pick&&!piping){
         outline.position.set(pick.x,pick.h*.5,pick.z);
         outline.scale.set(pick.w+.08,pick.h+.25,pick.w+.08);
       }
@@ -258,6 +434,18 @@
       lines.geometry=new T.BufferGeometry();
       lines.geometry.setAttribute("position",new T.Float32BufferAttribute(positions,3));
       lines.geometry.setAttribute("color",new T.Float32BufferAttribute(colors,3));
+      if(piping){
+        // Lights run from the package that is imported to the package that imports it.
+        const flows=drawPlumbing(pick?.packages?pick:null);
+        paths=flows.slice(0,160).map(({curve,color},i)=>{dots.setColorAt(i,new T.Color(color));return curve.getSpacedPoints(40)});
+        leaks=flows.filter(f=>f.leak).flatMap(f=>[.3,.45,.6,.75].map(u=>f.curve.getPointAt(u))).filter(p=>p.y<-1).slice(0,40);
+        puddles.count=leaks.length;
+        leaks.forEach((p,i)=>puddles.setMatrixAt(i,new T.Matrix4().makeScale(.55,.02,.55).setPosition(p.x,p.y-1.25,p.z)));
+        puddles.instanceMatrix.needsUpdate=true;
+        dots.count=paths.length;
+        if(dots.instanceColor)dots.instanceColor.needsUpdate=true;
+        return;
+      }
       // Street lights follow the routes between linked districts.
       if(!trace)for(const {a,b} of roads){
         if(paths.length>=160)break;
@@ -268,11 +456,17 @@
         dots.setColorAt(paths.length,new T.Color(paths.length%3?0x5fffd7:0xffcd87));
         paths.push(new T.CatmullRomCurve3(route,false,"catmullrom",0).getSpacedPoints(40));
       }
-      dots.count=paths.length;
+      dots.count=paths.length;leaks=[];
       if(dots.instanceColor)dots.instanceColor.needsUpdate=true;
     }
     const m=new T.Matrix4(),tmp=vec();
     function render(t){
+      drops.count=plumbing.visible?Math.min(120,leaks.length*3):0;
+      for(let i=0;i<drops.count;i++){
+        const src=leaks[i%leaks.length],f=(t*.00042+i*.37)%1;
+        drops.setMatrixAt(i,m.makeTranslation(src.x+(i%3-1)*.05,src.y-.12-f*f*1.1,src.z));
+      }
+      if(drops.count)drops.instanceMatrix.needsUpdate=true;
       paths.forEach((path,i)=>{
         const f=((t*(.00019+i%4*.00003)+i*.618)%1)*40,k=Math.floor(f);
         tmp.copy(path[k]).lerp(path[k+1],f-k);
@@ -281,7 +475,7 @@
       dots.instanceMatrix.needsUpdate=true;
       renderer.render(scene,camera);
     }
-    return {scene,camera,renderer,buildings,paint,render,hover};
+    return {scene,camera,renderer,buildings,paint,render,hover,tanks,plumbing};
   }
 
   let active;
@@ -301,7 +495,9 @@
       <nav><button data-mode="districts">Districts</button><button data-mode="issues">Issues</button>
         <button data-mode="changes">PR impact</button></nav>
       <section class="city-drawer" hidden></section>
+      <section class="city-pr" hidden aria-label="What this pull request changed"></section>
       <div class="city-guide"></div>
+      <aside class="city-key" aria-label="What the colors mean"></aside>
       <div class="city-tip" hidden></div>
       <div class="city-loading" role="status">Building the skyline…</div>
       <footer><div><strong></strong><small></small></div>
@@ -311,7 +507,12 @@
     document.body.append(dialog);dialog.showModal();
     const $=q=>dialog.querySelector(q),canvas=$("canvas"),drawer=$(".city-drawer"),search=$("input");
     $(".city-brand small").textContent=G.meta.name;
-    const data=model(),{districts,blocks,roads,owner}=data;
+    const data=model(),{districts,blocks,roads,owner}=data,pm=data.packages;
+    if(pm){
+      const btn=document.createElement("button");btn.dataset.mode="packages";btn.textContent="Packages";
+      if(pm.tanks.some(t=>t.vulnerable))btn.classList.add("city-alert");
+      $("nav").append(btn);
+    }
     const link=new URL(location.href);
     const finish=()=>{
       dialog.remove();
@@ -332,19 +533,24 @@
     let paused=reduced,mode="districts",pick=null,frame=0,prev=0,time=0,drag,flight=0,flightAt=0;
     let w,h,span,dirty=true,move=null;
     // Aim at the middle of the occupied districts; a project with few folders is not centred on the first one.
-    const xs=districts.map(d=>d.x),zs=districts.map(d=>d.z);
-    const cx=(Math.min(...xs)+Math.max(...xs))/2,cz=(Math.min(...zs)+Math.max(...zs))/2;
+    let cx,cz;
+    const plots=()=>mode==="packages"&&pm?[...districts,pm.yard]:districts;
+    function center(){
+      const ps=plots(),xs=ps.map(d=>d.x),zs=ps.map(d=>d.z);
+      cx=(Math.min(...xs)+Math.max(...xs))/2;cz=(Math.min(...zs)+Math.max(...zs))/2;
+    }
+    center();
     const cam={angle:.54,tilt:.66,x:cx,y:1.8,z:cz,zoom:1};
     let hovered=null,hoverEvent=null;
     const tip=$(".city-tip");
     const point=vec(),ray=new T.Raycaster();
-    const labels=districts.map(d=>{
+    const labels=[...districts,...(pm?[pm.yard]:[])].map(d=>{
       const btn=document.createElement("button");
       btn.textContent=d.label;btn.hidden=true;btn.style.setProperty("--district",hex(d.color));
-      btn.title=d.label+" · "+number(d.size)+" units";
-      btn.onclick=()=>{stopFlight();visit(d)};
+      btn.title=d.yard?"Outside libraries your code uses":d.label+" · "+number(d.size)+" units";
+      btn.onclick=()=>{stopFlight();if(d.yard)yardDrawer();else if(mode==="packages")packageDrawer(d);else visit(d)};
       $(".city-labels").append(btn);
-      return {btn,d,highest:Math.max(...d.blocks.map(b=>b.h))};
+      return {btn,d,highest:d.yard?Math.max(2,...pm.tanks.map(t=>t.h)):Math.max(...d.blocks.map(b=>b.h))};
     });
     function position(){
       const {angle,tilt,x,y,z,zoom}=cam;
@@ -355,10 +561,14 @@
       camera.zoom=zoom;camera.updateProjectionMatrix();camera.updateMatrixWorld();
       const occupied=[];
       for(const {btn,d,highest} of labels){
-        point.set(d.x,highest+.6,d.z).project(camera);
+        const piping=mode==="packages"&&pm;
+        if(d.yard&&!piping){btn.hidden=true;continue}
+        // District colors only mean something in Districts and Packages; elsewhere they would read as green or amber.
+        btn.style.setProperty("--district",mode==="issues"||mode==="changes"?"#5d7189":hex(d.color));
+        point.set(d.x,(piping&&!d.yard?Math.max(.35,highest*.22):highest)+.6,d.z).project(camera);
         const x=(point.x+1)*w/2,y=(1-point.y)*h/2;
         const narrow=w<=520,edge=narrow?40:66;
-        const visible=!pick && y>115&&y<h-95&&x>edge&&x<w-edge&&!occupied.some(p=>Math.abs(x-p.x)<(narrow?96:155)&&Math.abs(y-p.y)<(narrow?34:42));
+        const visible=(!pick||piping&&pick.packages) && y>115&&y<h-95&&x>edge&&x<w-edge&&!occupied.some(p=>Math.abs(x-p.x)<(narrow?96:155)&&Math.abs(y-p.y)<(narrow?34:42));
         btn.hidden=!visible;
         if(visible){
           occupied.push({x,y});
@@ -378,10 +588,8 @@
       const dt=Math.max(0,Math.min(50,t-(prev||t)));prev=t;
       if(!w||!h)return;
       if(!paused)time+=dt;
-      if(flight && t>=flightAt){
-        const d=districts[(flight-1)%districts.length];
-        flight++;flightAt=t+4100;
-        visit(d,1900);
+      if(tour && !tour.held && t>=flightAt){
+        if(tour.i+1<tour.stops.length)showStop(tour.i+1);else stopFlight();
       }
       if(move){
         const u=clamp((t-move.t)/move.ms,0,1),v=u*u*(3-2*u);
@@ -400,19 +608,91 @@
       wake();
     }
     function paint(){
-      world.paint(mode,pick,trace);dirty=true;wake();
+      world.paint(mode,pick,trace,prStep?.blocks);dirty=true;wake();
       if(hovered)world.hover(hovered!==pick?hovered:null);
       for(const b of dialog.querySelectorAll("[data-mode]"))b.setAttribute("aria-pressed",String(b.dataset.mode===mode));
       $("footer strong").textContent=number(blocks.length)+" buildings · "+number(G.nodes.length)+" units";
-      $("footer small").textContent=mode==="issues"?"Red towers have reported issues":mode==="changes"?"Green changed · Amber impacted":"Height = units · Lights = sampled code links";
+      $("footer small").textContent="";
+      colorKey();prPanel();
       $(".city-guide").textContent=pick?"": "Drag to orbit · Scroll to zoom · Select a tower";
+      if(mode==="packages"&&pm&&!trace){
+        const leaking=pm.tanks.filter(t=>t.vulnerable).length;
+        $("footer strong").textContent=number(pm.local.length)+" packages · "+number(pm.total)+" outside libraries";
+        $("footer small").textContent="";
+        if(!pick)$(".city-guide").textContent=leaking?leaking+(leaking===1?" library has":" libraries have")+" a known security problem. Click a red pipe or tank."
+          :pm.advisories.length||pm.audited.length?"No known security problems in the audit report. Click a pipe or tank.":"Click a pipe or tank to see who uses what.";
+      }
       if(trace){
         $("footer strong").textContent=trace.ids.length+" units · Inferred path";
         $("footer small").textContent="Select a step to explore branches";
       } else if(mode==="changes"&&!pick){
-        $(".city-guide").textContent=G.diff ? G.diff.base+" → "+G.diff.head+" · "+G.diff.changed.length+" changed · "+G.diff.impacted.length+" affected" : "No comparison loaded. Compare branches in PR map.";
-        $("footer small").textContent=G.diff?"Green changed · Amber impacted":"Open PR map to compare branches";
+        $(".city-guide").textContent=!G.diff?"No comparison loaded. Compare branches in PR map."
+          :prStep?(prSteps().byCommit?"Commit ":"Part ")+(prSteps().indexOf(prStep)+1)+" of "+prSteps().length+" · "+plural(prStep.blocks.size,"tower")+" changed"
+          :G.diff.base+" → "+G.diff.head+" · "+G.diff.changed.length+" changed · "+G.diff.impacted.length+" affected";
+        $("footer small").textContent=G.diff?"":"Open PR map to compare branches";
       }
+    }
+    // The PR side panel: step through the pull request one commit at a time, like reading it in order.
+    // Without commit history in the map, it steps through the changed parts instead.
+    let prStep=null,prList=null;
+    function prSteps(){
+      if(prList||!G.diff)return prList||[];
+      const towerOf=new Map();
+      for(const b of blocks)for(const n of b.nodes)towerOf.set(n.id,b);
+      const towers=ids=>new Set(ids.map(id=>towerOf.get(id)).filter(Boolean));
+      const commits=(G.diff.commits||[]).map(c=>({title:c.title,sub:[c.sha,c.author,c.date].filter(Boolean).join(" · "),ids:new Set(c.changed||[]),blocks:towers(c.changed||[])})).filter(x=>x.blocks.size);
+      prList=commits.length?commits:districts.map(d=>({title:d.label,sub:"",ids:new Set(G.diff.changed),blocks:new Set(d.blocks.filter(b=>b.changed))})).filter(x=>x.blocks.size).sort((a,b)=>b.blocks.size-a.blocks.size);
+      prList.byCommit=commits.length>0;
+      return prList;
+    }
+    function prPanel(){
+      const panel=$(".city-pr"),steps=prSteps();
+      panel.hidden=mode!=="changes"||!G.diff||!!pick||!!trace||!!tour||!drawer.hidden||!steps.length;
+      if(panel.hidden)return;
+      const at=prStep?steps.indexOf(prStep):-1;
+      const changedTowers=blocks.filter(b=>b.changed).length;
+      panel.innerHTML=`<h2>${steps.byCommit?"Commits in this PR":"Changes by part"}</h2>
+        <p>${steps.byCommit?"Go through the pull request one commit at a time.":"Go through the changed parts one at a time."}</p>
+        <div class="city-pr-nav"><button data-pr-step="${at-1}" ${at<0?"disabled":""} aria-label="Previous">‹</button>
+          <span>${at<0?"All changes":(at+1)+" of "+steps.length}</span>
+          <button data-pr-step="${at+1}" ${at+1>=steps.length?"disabled":""} aria-label="Next">›</button></div>
+        <ol><li><button data-pr-step="-1" ${at<0?'aria-current="true"':""}><b>All changes</b><small>${plural(changedTowers,"tower")} changed · ${plural(blocks.filter(b=>b.impact&&!b.changed).length,"tower")} affected</small></button></li>
+        ${steps.map((x,i)=>`<li><button data-pr-step="${i}" ${i===at?'aria-current="true"':""}><span class="city-pr-n">${i+1}</span><b>${esc(x.title)}</b>
+          <small>${plural(x.blocks.size,"tower")} changed${x.sub?" · "+esc(x.sub):""}</small></button>
+          ${i===at?`<div class="city-pr-towers">${[...x.blocks].slice(0,12).map(b=>{
+            // Name the files this step changed in the tower, not the whole tower.
+            const files=[...new Set(b.nodes.filter(n=>x.ids.has(n.id)).map(n=>(n.file||"").split("/").pop()).filter(Boolean))];
+            return `<button data-pr-tower="${b.index}">${esc(files[0]||title(b))}${files.length>1?` <em>+${files.length-1} more</em>`:""}<small>${esc(b.district.label)}</small></button>`}).join("")}${x.blocks.size>12?`<small>and ${x.blocks.size-12} more</small>`:""}</div>`:""}</li>`).join("")}</ol>`;
+      panel.querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest"});
+    }
+    function prGo(i){
+      const steps=prSteps();
+      prStep=i>=0&&i<steps.length?steps[i]:null;
+      paint();
+      if(!prStep){home();return}
+      const list=[...prStep.blocks],x=list.reduce((s,b)=>s+b.x,0)/list.length,z=list.reduce((s,b)=>s+b.z,0)/list.length;
+      const spread=Math.max(8,...list.map(b=>Math.hypot(b.x-x,b.z-z)*2+6));
+      const y=list.reduce((s,b)=>s+(b.shown||b.h),0)/list.length*.55;
+      fly({x,y,z,zoom:clamp(span/spread/1.6,1,2),tilt:.66},700);
+    }
+    // What the colors mean, in plain words, for the mode on screen.
+    function colorKey(){
+      const swatch=(color,text,shape="")=>`<li><i class="${shape}" style="--c:${color}"></i>${esc(text)}</li>`;
+      const rows=trace?[]:mode==="changes"?(G.diff?[
+          swatch("#68ffae","Changed in this pull request"),
+          swatch("#ffbd65","Not changed, but uses changed code. Check it."),
+          swatch("#49617a","Not touched")]:[])
+        :mode==="issues"?[swatch("#ff626e","Has a problem to fix"),swatch("#4a667e","No problem found")]
+        :mode==="packages"&&pm?[
+          swatch("#7d93ab","Pipe: one part uses another's code","pipe"),
+          swatch("#ff8f6b","JavaScript library","tank"),
+          swatch("#7cc4ff","Python library","tank"),
+          swatch("#8a96a8","Testing tool","tank"),
+          ...(pm.tanks.some(t=>t.vulnerable)?[swatch("#ff4f5e","Known security problem (leaking)","tank")]:[])]
+        :[swatch("#76baff","Each color is one part of the code"),swatch("#83baff","Taller tower: more code","tall"),swatch("#62ffdf","Moving light: code that calls other code","dot")];
+      const key=$(".city-key");
+      key.hidden=!rows.length;
+      key.innerHTML=rows.length?`<strong>What the colors mean</strong><ul>${rows.join("")}</ul>`:"";
     }
     function resetPick(){clearTrace();pick=null;drawer.hidden=true;paint()}
     function visit(d,ms){
@@ -420,10 +700,103 @@
       fly({x:d.x,y:2.4,z:d.z,zoom:Math.min(3.5,span/Math.max(18,16*w/h)),angle:cam.angle+.37,tilt:.57},ms);
       $(".city-guide").textContent=d.label+" · "+number(d.size)+" units";
     }
-    function stopFlight(){flight=0;move=null;$("[data-flight]").textContent="Fly through"}
+    function stopFlight(){
+      flight=0;move=null;$("[data-flight]").textContent="Fly through";
+      if(tour){tour=null;bot.hidden=true;dialog.classList.remove("touring")}
+    }
+    // The tour: Keel, a ring-shaped guide, flies through the city and says in plain words what each stop means.
+    // Its face follows the news: happy, curious, worried or proud.
+    let tour=null;
+    const STOP=2000;
+    const bot=document.createElement("div");bot.className="city-bot";bot.hidden=true;
+    bot.innerHTML=`<div class="city-bot-face" aria-hidden="true"><svg viewBox="0 0 80 80"><circle class="halo" cx="40" cy="40" r="30"/><circle class="ring" cx="40" cy="40" r="25"/>
+      <ellipse class="eye" cx="32" cy="37" rx="3.3" ry="4.4"/><ellipse class="eye" cx="48" cy="37" rx="3.3" ry="4.4"/>
+      <path class="brow"/><path class="brow"/><path class="mouth"/></svg></div>
+      <div class="city-bot-talk" role="status" aria-live="polite"><small></small><strong></strong><p></p>
+      <div class="city-bot-row"><span class="city-bot-bar"><i></i></span><button data-tour-end>End tour</button></div></div>`;
+    dialog.append(bot);
+    const FACES={
+      happy:{mouth:"M29 47 Q40 57 51 47",brows:["M27 29 Q32 26 36 29","M44 29 Q48 26 53 29"]},
+      curious:{mouth:"M33 50 Q41 53 48 48",brows:["M27 27 Q32 24 36 27","M44 30 L53 30"]},
+      worried:{mouth:"M31 53 Q40 45 49 53",brows:["M27 31 L36 27","M44 27 L53 31"]},
+      proud:{mouth:"M28 46 Q40 60 52 46 Z",brows:["M27 28 Q32 25 36 28","M44 28 Q48 25 53 28"]},
+    };
+    function count(d,kind){let n=0;for(const b of d.blocks)for(const x of b.nodes)if(x.kind===kind)n++;return n}
+    function tourStops(){
+      const plural=(n,one,many=one+"s")=>number(n)+" "+(n===1?one:many);
+      const list=xs=>xs.length<2?xs.join(""):xs.slice(0,-1).join(", ")+" and "+xs.at(-1);
+      const stops=[{mood:"happy",title:"Hi, I'm Keel",mode:"districts",
+        say:`This is ${G.meta.name}, drawn as a city. Each tower is a group of files. Taller towers hold more code.`}];
+      for(const d of [...districts].filter(d=>d.label!=="Other modules").sort((a,b)=>b.size-a.size).slice(0,3)){
+        const screens=count(d,"page"),apis=count(d,"endpoint"),tables=count(d,"table");
+        const has=[screens&&plural(screens,"screen"),apis&&plural(apis,"API address","API addresses"),tables&&plural(tables,"database table")].filter(Boolean);
+        stops.push({mood:"curious",title:d.label,at:d,mode:"districts",
+          say:`${d.label} is one of the biggest parts, with ${plural(d.size,"piece")} of code.${has.length?" It has "+list(has)+".":""}`});
+      }
+      const doors=districts.map(d=>({d,screens:count(d,"page"),apis:count(d,"endpoint")})).sort((a,b)=>b.screens+b.apis-a.screens-a.apis)[0];
+      if(doors&&doors.screens+doors.apis)stops.push({mood:"happy",title:"Where people come in",at:doors.d,mode:"districts",
+        say:`People start here, in ${doors.d.label}: ${[doors.screens&&plural(doors.screens,"screen"),doors.apis&&plural(doors.apis,"API address","API addresses")].filter(Boolean).join(" and ")}.`});
+      const worst=districts.map(d=>({d,all:d.blocks.reduce((n,b)=>n+b.issues.length,0),high:d.blocks.reduce((n,b)=>n+b.issues.filter(f=>f.severity==="high").length,0)}))
+        .sort((a,b)=>b.high-a.high||b.all-a.all)[0];
+      if(worst?.all)stops.push({mood:worst.high?"worried":"curious",title:"Problems to fix",at:worst.d,mode:"issues",
+        say:`${worst.d.label} has ${plural(worst.all,"problem")}${worst.high?", and "+number(worst.high)+(worst.high===1?" is":" are")+" serious":""}. Red towers show where. Click one to see how to fix it.`});
+      else stops.push({mood:"happy",title:"No problems found",mode:"issues",say:"keel found no problems in this code. Nice work."});
+      if(G.diff){
+        const level=G.diff.impact?.risk?.level;
+        const most=[...districts].sort((a,b)=>b.blocks.filter(x=>x.changed).length-a.blocks.filter(x=>x.changed).length)[0];
+        stops.push({mood:level==="high"?"worried":level==="medium"?"curious":"happy",title:"This change",at:most,mode:"changes",
+          say:`This change edits ${plural(G.diff.changed.length,"piece")} of code and reaches ${plural(G.diff.impacted.length,"more piece")}. Green towers changed. Orange towers use the changed code.${level?" Risk: "+level+".":""}`});
+      }
+      if(pm){
+        const p=pm.pipes.find(x=>x.from.label!=="Other modules"&&x.to.label!=="Other modules")||pm.pipes[0];
+        stops.push({mood:"curious",title:"How the parts connect",mode:"packages",
+          say:p?`Pipes show which code uses which. The busiest pipe: ${p.to.label} uses ${p.from.label} in ${plural(p.files,"file")}.`:"Pipes show which code uses which."});
+        const leaky=pm.tanks.find(t=>t.vulnerable);
+        if(leaky)stops.push({mood:"worried",title:"A leaking pipe",tank:leaky,mode:"packages",
+          say:`${leaky.lib.name} has a known security problem. Its red pipes show where it leaks into your code. Click it to see how to fix it.`});
+        else if(pm.tanks.length)stops.push({mood:"happy",title:"Outside libraries",tank:pm.tanks[0],mode:"packages",
+          say:`These tanks are libraries from outside your code. Taller tanks are used by more files. ${pm.tanks[0].lib.name} is used the most.`});
+      }
+      stops.push({mood:"proud",title:"That's the tour",mode:G.diff?"changes":"districts",say:"Click any tower to look inside, or press Fly through to watch again."});
+      return stops;
+    }
+    function showStop(i){
+      const s=tour.stops[i];tour.i=i;
+      clearTrace();pick=null;drawer.hidden=true;
+      if(s.mode&&s.mode!==mode){mode=s.mode;fit()}
+      paint();
+      const turn=cam.angle+.32;
+      if(s.at)fly({x:s.at.x,y:2.4,z:s.at.z,zoom:Math.min(3.2,span/Math.max(18,16*w/h)),angle:turn,tilt:.57},900);
+      else if(s.tank)fly({x:s.tank.x,y:1,z:s.tank.z,zoom:2.3,angle:turn,tilt:.72},900);
+      else fly({x:cx,y:1.8,z:cz,zoom:1,angle:turn,tilt:.66},900);
+      const face=FACES[s.mood]||FACES.happy;
+      bot.className="city-bot mood-"+s.mood;bot.hidden=false;dialog.classList.add("touring");
+      const [b1,b2]=bot.querySelectorAll(".brow");b1.setAttribute("d",face.brows[0]);b2.setAttribute("d",face.brows[1]);
+      bot.querySelector(".mouth").setAttribute("d",face.mouth);
+      bot.querySelector("small").textContent=(i+1)+" of "+tour.stops.length;
+      bot.querySelector("strong").textContent=s.title;
+      bot.querySelector("p").textContent=s.say;
+      // The tour drives itself: two seconds a stop. Pause holds it.
+      flightAt=performance.now()+STOP;
+      const bar=bot.querySelector(".city-bot-bar i");
+      bar.style.animation="none";void bar.offsetWidth;bar.style.animation="";
+      bot.classList.toggle("held",!!tour.held);
+      wake();
+      wake();
+    }
+    function startTour(){
+      resetPick();
+      tour={stops:tourStops(),i:0,held:false};flight=1;prStep=null;
+      $("[data-flight]").textContent="Stop tour";
+      showStop(0);
+    }
+    bot.querySelector("[data-tour-end]").onclick=()=>stopFlight();
     function home(){
       stopFlight();resetPick();
-      fly({angle:.54+Math.round((cam.angle-.54)/(2*Math.PI))*2*Math.PI,tilt:.66,x:cx,y:1.8,z:cz,zoom:1});
+      // Closing a tower while stepping through the PR goes back to that commit, not the whole city.
+      if(prStep&&mode==="changes"){prGo(prSteps().indexOf(prStep));return}
+      // Packages mode looks further down, into the streets where the pipes run.
+      fly({angle:.54+Math.round((cam.angle-.54)/(2*Math.PI))*2*Math.PI,tilt:mode==="packages"?.98:.66,x:cx,y:mode==="packages"?-.6:1.8,z:cz,zoom:1});
     }
     function zoom(factor){stopFlight();fly({zoom:clamp(cam.zoom*factor,.6,10)},240)}
     const title=b=>b.files.length===1?b.files[0][0].split("/").pop():b.district.label+" · "+b.files.length+" files";
@@ -599,6 +972,108 @@
       fly({tilt:Math.max(.86,cam.tilt),x:b.x+shift*Math.cos(cam.angle),z:b.z-shift*Math.sin(cam.angle),y:b.h*.5-(w<=700?2:0),zoom:clamp(span/Math.max(22,(b.h+10)*w/h),1,7)});
     }
     const matches=(n,q)=>q&&(n.name+" "+(n.file||"")).toLowerCase().includes(q);
+    // Packages mode panels. Words stay plain: who uses what, what is wrong, what to do.
+    function sheet(kicker,heading,lead){
+      clearTrace();stopFlight();drawer.hidden=false;
+      drawer.innerHTML=`<button data-back aria-label="Back to skyline">×</button><small>${esc(kicker)}</small><h2>${esc(heading)}</h2><p>${esc(lead)}</p><div class="city-list"></div>`;
+      $("[data-back]").onclick=home;
+      const list=$(".city-list");
+      const section=text=>{const h=document.createElement("h3");h.textContent=text;list.append(h)};
+      const row=(text,sub,action)=>{
+        const b=document.createElement("button");b.textContent=text;
+        const l=document.createElement("small");l.textContent=sub;b.append(l);
+        if(action)b.onclick=action;else b.disabled=true;
+        list.append(b);return b;
+      };
+      const note=html=>{const d=document.createElement("div");d.className="city-note";d.innerHTML=html;list.append(d);return d};
+      drawer.scrollTop=0;
+      return {section,row,note};
+    }
+    const plural=(n,one,many=one+"s")=>number(n)+" "+(n===1?one:many);
+    const attr=s=>esc(s).replaceAll('"',"&quot;");
+    const SEVERITY={critical:"Critical",high:"High",medium:"Medium",low:"Low",unknown:"Unrated"};
+    const focusOn=(x,z)=>fly({x,z,y:1,zoom:clamp(Math.max(cam.zoom,1.5),1.5,2.4),tilt:Math.max(.72,cam.tilt)});
+    function packageDrawer(d){
+      pick=d;paint();
+      const here=d.packages||[];
+      const uses=pm.pipes.filter(p=>p.to===d),usedBy=pm.pipes.filter(p=>p.from===d);
+      const libs=pm.tanks.filter(t=>t.users.some(([u])=>u===d));
+      const {section,row,note}=sheet("District",d.label,here.length?plural(here.length,"package")+" live here.":"No package file of its own.");
+      const leaking=libs.filter(t=>t.vulnerable);
+      if(leaking.length){
+        note(`<strong>Uses ${plural(leaking.length,"library","libraries")} with a known security problem</strong><small>Select one to see what to do.</small>`);
+        for(const t of leaking)row(t.lib.name,SEVERITY[t.lib.severity]||"Known problem",()=>tankDrawer(t));
+      }
+      if(uses.length){section("Uses code from");for(const p of uses)row(p.from.label,plural(p.files,"file")+" here use it",()=>pipeDrawer(p))}
+      if(usedBy.length){section("Its code is used by");for(const p of usedBy)row(p.to.label,plural(p.files,"file")+" there use it",()=>pipeDrawer(p))}
+      if(libs.length){
+        section("Outside libraries it uses");
+        for(const t of libs.slice(0,10))row(t.lib.name,(t.vulnerable?"Known security problem · ":"")+plural(t.users.find(([u])=>u===d)[1],"file"),()=>tankDrawer(t));
+      }
+      if(here.length){section("Packages here");for(const p of here.slice(0,12))row(p.name,plural(p.units,"part")+" of code")}
+      if(d.inner)note(`<small>${plural(d.inner,"file")} also use other packages inside this district.</small>`);
+      focusOn(d.x,d.z);
+    }
+    function pipeDrawer(p){
+      pick=p.to;paint();
+      const {section,row}=sheet("Package link",p.to.label+" uses "+p.from.label,
+        plural(p.files,"file")+" in "+p.to.label+" use code from "+p.from.label+". A change in "+p.from.label+" can affect them.");
+      section("Which packages");
+      for(const x of p.pairs.slice(0,12))row(x.to+" uses "+x.from,plural(x.files,"file"));
+      section("Go to");
+      row(p.from.label,"Where the code comes from",()=>packageDrawer(p.from));
+      row(p.to.label,"Where it is used",()=>packageDrawer(p.to));
+      focusOn((p.from.x+p.to.x)/2,(p.from.z+p.to.z)/2);
+    }
+    function leak(a,lib,users){
+      const fixed=a.fixed?.[0];
+      const cmd=fixed?(lib.ecosystem==="pypi"?`pip install "${lib.name}>=${fixed}"`:`npm install ${lib.name}@${fixed}`):"";
+      const top=users[0],link=/^https?:\/\//.test(a.url||"")?a.url:null;
+      return `<div class="city-leak"><strong>${SEVERITY[a.severity]||"Known"} security problem</strong><small>${esc(a.id||"")}</small>
+        ${a.summary?`<p>${esc(a.summary)}</p>`:""}
+        <h4>What it affects</h4><p>${plural(lib.files,"file")} in ${plural(users.length,"package")} use this library${top?", most of them in "+esc(top[0]):""}. Any of them could run the unsafe code.${a.version?" Version in use: "+esc(a.version)+".":""}</p>
+        <h4>How to fix</h4><p>${fixed?"Upgrade "+esc(lib.name)+" to "+esc(fixed)+" or later, then run your tests.":"No fixed version is listed yet. Read the advisory for a workaround, or replace the library."}</p>
+        ${cmd?`<code>${esc(cmd)}</code>`:""}${link?`<a href="${attr(link)}" target="_blank" rel="noopener">Read the advisory</a>`:""}</div>`;
+    }
+    function tankDrawer(t){
+      pick=null;paint();
+      const lib=t.lib,users=Object.entries(lib.usedBy||{});
+      const found=pm.advisories.filter(a=>a.ecosystem===lib.ecosystem&&String(a.library).toLowerCase()===lib.name.toLowerCase());
+      const {section,row,note}=sheet("Outside library · "+(lib.ecosystem==="pypi"?"Python":"JavaScript"),lib.name,
+        plural(lib.files,"file")+" in "+plural(users.length,"package")+" use it."+(lib.role==="test"?" It is a testing tool.":""));
+      for(const a of found)note(leak(a,lib,users));
+      if(lib.versions?.length>1)note(`<strong>${lib.versions.length} versions asked for</strong><small>Your packages ask for ${esc(lib.versions.join(", "))}. One shared version avoids surprises.</small>`);
+      section("Who uses it");
+      for(const [name,files] of users.slice(0,15)){
+        const d=pm.byName.get(name)?.district;
+        row(name,plural(files,"file")+(d?" · "+d.label:""),d?()=>packageDrawer(d):null);
+      }
+      focusOn(t.x,t.z);
+    }
+    function yardDrawer(){
+      if(mode!=="packages"){mode="packages";fit()}
+      pick=null;paint();
+      const {section,row,note}=sheet("Outside libraries","Libraries your code uses",
+        "Your code uses "+plural(pm.total,"outside library","outside libraries")+". The tanks show the most used ones and any with a known security problem. Taller means more files use it.");
+      const tankOf=name=>pm.tanks.find(t=>t.lib.name===name);
+      if(pm.advisories.length){
+        section("Known security problems");
+        for(const a of pm.advisories.slice(0,20)){
+          const t=tankOf(a.library);
+          row(a.library,(SEVERITY[a.severity]||"Known")+" · "+(a.summary||a.id)+(a.direct?"":" · comes in through another library"),t?()=>tankDrawer(t):null);
+        }
+      }else if(!pm.audited.length){
+        note(`<strong>Check for security problems</strong><small>Run an audit tool, then give keel its report. Any library with a known problem shows up as a leaking red pipe.</small>
+          <code>osv-scanner --format json -r . &gt; audit.json</code><code>keel analyze . --audit audit.json</code>`);
+      }else note(`<strong>No known security problems</strong><small>The audit report lists none for these libraries.</small>`);
+      section("Most used");
+      for(const lib of pm.libraries.slice(0,30)){
+        const t=tankOf(lib.name);
+        row(lib.name,plural(lib.files,"file")+(lib.advisories?.length?" · known security problem":""),t?()=>tankDrawer(t):null);
+      }
+      if(pm.unused)note(`<small>${plural(pm.unused,"more library","more libraries")} are listed in package files but never imported in code. These are often build tools or type packages.</small>`);
+      focusOn(pm.yard.x,pm.yard.z);
+    }
     const results=$(".city-search div");
     search.oninput=()=>{
       const q=search.value.trim().toLowerCase();results.replaceChildren();results.hidden=!q;
@@ -621,8 +1096,14 @@
         e.preventDefault();if(!results.hidden)results.hidden=true;else home();
       }
     });
+    $(".city-pr").onclick=e=>{
+      const tower=e.target.closest("[data-pr-tower]");
+      if(tower){inspect(blocks.find(b=>b.index===Number(tower.dataset.prTower)));return}
+      const step=e.target.closest("[data-pr-step]");
+      if(step&&!step.disabled)prGo(Number(step.dataset.prStep));
+    };
     for(const btn of dialog.querySelectorAll("[data-mode]"))btn.onclick=()=>{
-      mode=btn.dataset.mode;home();
+      mode=btn.dataset.mode;prStep=null;if(w)fit();home();
       if(mode==="changes"&&!G.diff){
         drawer.hidden=false;
         drawer.innerHTML='<button data-back aria-label="Close">×</button><h2>Compare branches</h2><p>This map has no base revision. Choose a comparison in PR map or generate one locally.</p><pre>keel analyze . --base main --serve</pre><button data-review>Open PR map</button>';
@@ -635,11 +1116,17 @@
     $("[data-minus]").onclick=()=>zoom(1/1.35);
     $("[data-flight]").onclick=()=>{
       if(flight){stopFlight();return}
-      resetPick();flight=1;flightAt=0;wake();$("[data-flight]").textContent="Stop flight";
+      startTour();
     };
     const pause=$("[data-pause]");
     pause.textContent=paused?"Play":"Pause";
-    pause.onclick=()=>{paused=!paused;if(paused)stopFlight();pause.textContent=paused?"Play":"Pause";wake()};
+    pause.onclick=()=>{
+      paused=!paused;
+      // During the tour, Pause holds the current stop; Play moves on two seconds later.
+      if(tour){tour.held=paused;flightAt=performance.now()+STOP;bot.classList.toggle("held",paused)}
+      else if(paused)stopFlight();
+      pause.textContent=paused?"Play":"Pause";wake();
+    };
     canvas.onwheel=e=>{
       e.preventDefault();stopFlight();
       cam.zoom=clamp(cam.zoom*Math.exp(-e.deltaY*.0013),.6,10);
@@ -650,6 +1137,28 @@
       const rect=canvas.getBoundingClientRect();
       ray.setFromCamera({x:2*(e.clientX-rect.left)/w-1,y:1-2*(e.clientY-rect.top)/h},camera);
       return ray.intersectObject(buildings)[0];
+    }
+    // Packages mode: a tank or a pipe under the pointer, before any building.
+    function plumbAt(e){
+      if(mode!=="packages"||!pm||trace)return null;
+      hitAt(e);
+      const targets=[world.tanks,...world.plumbing.children.filter(o=>o.userData.pipe)];
+      for(const hit of ray.intersectObjects(targets,false)){
+        if(hit.object===world.tanks&&pm.tanks[hit.instanceId])return {tank:pm.tanks[hit.instanceId]};
+        if(hit.object.userData.pipe)return hit.object.userData;
+      }
+      return null;
+    }
+    function plumbTip(p,e){
+      canvas.style.cursor="pointer";
+      if(hovered){hovered=null;world.hover(null);dirty=true;wake()}
+      const t=p.tank,l=p.link;
+      const head=t?t.lib.name:l.to.label+" uses "+l.from.label;
+      const sub=t?(t.vulnerable?"Known security problem · ":"")+number(p.files||t.lib.files)+" files use it"+(p.district?" in "+p.district.label:"")
+        :number(l.files)+" files";
+      tip.innerHTML="<strong>"+esc(head)+"</strong><small>"+esc(sub)+"</small>";tip.hidden=false;
+      const x=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8),y=Math.min(e.clientY+16,innerHeight-tip.offsetHeight-8);
+      tip.style.transform="translate("+Math.round(x)+"px,"+Math.round(y)+"px)";
     }
     function setHover(b,e){
       canvas.style.cursor=b?"pointer":"";
@@ -664,6 +1173,8 @@
     function hoverTest(){
       const e=hoverEvent;hoverEvent=null;
       if(!e||drag||!w)return;
+      const plumb=plumbAt(e);
+      if(plumb){plumbTip(plumb,e);return}
       const hit=hitAt(e);
       setHover(hit?(trace?trace.towers[hit.instanceId]:blocks[hit.instanceId]):null,e);
     }
@@ -695,12 +1206,27 @@
     canvas.onpointerup=e=>{
       const click=drag&&!drag.moved&&!drag.pan;drag=null;
       if(!click)return;
+      const plumb=plumbAt(e);
+      if(plumb){plumb.tank?tankDrawer(plumb.tank):pipeDrawer(plumb.link);return}
+      if(mode==="packages"&&pm&&!trace){
+        const hit=hitAt(e);
+        if(hit)packageDrawer(blocks[hit.instanceId].district);else if(pick)home();
+        return;
+      }
       const hit=hitAt(e);
       if(hit){
         if(trace)selectStep(hit.instanceId);
         else isolate(primary(blocks[hit.instanceId]));
       }else if(pick)home();
     };
+    function fit(){
+      center();
+      const ps=plots();
+      let reach=0;
+      for(const d of ps)for(const sx of [-6,6])for(const sz of [-6,6])
+        reach=Math.max(reach,Math.abs((d.x+sx-cx)*Math.cos(.54)-(d.z+sz-cz)*Math.sin(.54)));
+      span=w<h?clamp(reach*2.12,24,52):Math.min(Math.max(52,39*w/h)*(ps.length===1?.47:1),Math.max(24,reach*2.6));
+    }
     const resize=new ResizeObserver(()=>{
       w=canvas.clientWidth;h=canvas.clientHeight;
       if(!w||!h)return;
@@ -712,10 +1238,7 @@
       renderer.setPixelRatio(scale);renderer.setSize(w,h,false);
       // Fit the city's width: the widest district corner at the home angle, with a margin.
       // Wide screens keep more margin for tall towers and the header and never zoom out past the old frame.
-      let reach=0;
-      for(const d of districts)for(const sx of [-6,6])for(const sz of [-6,6])
-        reach=Math.max(reach,Math.abs((d.x+sx-cx)*Math.cos(.54)-(d.z+sz-cz)*Math.sin(.54)));
-      span=w<h?clamp(reach*2.12,24,52):Math.min(Math.max(52,39*w/h)*(districts.length===1?.47:1),Math.max(24,reach*2.6));
+      fit();
       if(trace)pathCamera();
       dirty=true;wake();
     });

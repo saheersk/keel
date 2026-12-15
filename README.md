@@ -295,7 +295,18 @@ For **trusted same-repository builds only**, add `--comment` and configure a sec
 
 ### Keel Skyline
 
-Choose **Skyline ↗**, press **4**, or open the generated viewer with `?view=city`. Hover a tower to see its file, units and issues. Drag to orbit, Shift-drag to pan and scroll to zoom. **Fly through** visits districts. Select a building to isolate a representative path. Each numbered tower is a unit. Select a step to change the caller or destination. **Fit** frames the path. **Back to building** lists its files, issues and connections. Choose **Path** beside any function to follow it. Search also accepts file paths. Press Escape to return to the skyline.
+Choose **Skyline ↗**, press **4**, or open the generated viewer with `?view=city`. Hover a tower to see its file, units and issues. Drag to orbit, Shift-drag to pan and scroll to zoom. **Fly through** starts a guided tour: Keel, a ring-shaped guide, flies to the biggest parts, where people come in, the worst problems, the current change and the package pipes, and says what each one means in plain words. Its face shows how things look: happy, curious, worried or proud. It moves on by itself every two seconds; **Pause** holds a stop and **End tour** stops it. Select a building to isolate a representative path. Each numbered tower is a unit. Select a step to change the caller or destination. **Fit** frames the path. **Back to building** lists its files, issues and connections. Choose **Path** beside any function to follow it. Search also accepts file paths. Press Escape to return to the skyline.
+
+**PR impact** has a side panel with the pull request's commits. Pick one, or use the arrows, to light only the towers that commit changed and lower the rest, so you can read a pull request one commit at a time. Each commit lists the files it changed; select one to open its tower. Maps made with `--base` record the commits; with several repositories the panel steps through the changed parts instead.
+
+**Packages** lowers the towers and shows the city's plumbing: water mains run underground along the streets and rise through manholes into each district. A pipe means files in one district import a package from another, and water lights flow toward the code that uses it. Tanks beside the city are outside libraries: the taller the tank, the more files import it. Select a pipe, tank or district to see who uses what, and which libraries your packages ask for in more than one version. keel reads packages from `package.json`, `pyproject.toml` and `requirements*.txt`, and counts only libraries that code really imports.
+
+To see security problems, give keel an audit report. A library with a known vulnerability turns red and leaks into puddles under the streets; select it to see what it affects and how to fix it. keel only reads the report and looks nothing up online.
+
+```bash
+osv-scanner --format json -r . > audit.json        # or: npm audit --json, yarn npm audit --json, pip-audit -f json
+keel analyze . --audit audit.json
+```
 
 Districts group nearby source paths. Building height reflects mapped unit count. Large districts combine adjacent files into at most 49 buildings. Moving lights show a sample of inferred links, not measured traffic. Use **Issues** to highlight towers with findings. **PR impact** highlights changes and affected units when a comparison is loaded. Green includes added, modified and removed units. Use the guide on a flagged step to review the suggested fix.
 

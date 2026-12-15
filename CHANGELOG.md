@@ -1,5 +1,15 @@
 # Keel releases
 
+## v2.25.0
+
+- **Packages in Skyline:** a new Packages button lowers the towers and shows the city's plumbing. Water mains run underground along the streets and rise through manholes into each district, showing which code uses which package. Outside libraries stand as tanks in a yard beside the city.
+- **Leaking libraries:** `keel analyze . --audit report.json` reads an osv-scanner, npm audit, yarn npm audit or pip-audit report. A library with a known security problem turns red and leaks into puddles under the streets. Its panel says what is wrong, what it affects and how to fix it. keel looks nothing up online.
+- **Packages in the map:** keel reads `package.json`, `pyproject.toml` and `requirements*.txt` and counts only files that really import a package or library.
+- **Guided tour:** Fly through is now a tour led by Keel, a glowing ring whose face shows how things look: happy, curious, worried or proud. It explains the biggest parts, where people come in, problems, the current change and the pipes in plain words, two seconds a stop. Pause holds a stop.
+- **Go through a PR commit by commit:** PR impact has a side panel with the pull request's commits, oldest first, plus edits not committed yet. Picking a commit lights the towers it changed, lowers the rest and names the changed files. Maps made with `--base` now record each commit's changed parts.
+- **Color key:** every Skyline mode shows what its colors mean. District labels stay plain in Issues and PR impact, so their colors are not mistaken for green or amber.
+- Filled Skyline buttons no longer lose their text on hover.
+
 ## v2.24.0
 
 - **Ready-made Docker image:** every release now publishes `ghcr.io/saheersk/keel` for Intel and ARM, tagged with the exact version (`2.24.0`) and the minor line (`2.24`). There's no need to clone and build.

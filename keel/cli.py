@@ -35,6 +35,9 @@ def cmd_analyze(args) -> None:
         architecture.attach(g, roots, args.head, args.lock_snapshot, args.schema_catalog, base=args.base)
         if profiles:
             g["architecture"]["environments"] = profiles
+    if args.audit:
+        from . import packages
+        packages.attach_audit(g, args.audit)
     from . import planning
     planning.attach(g, args.infra, args.calibration)
     if args.window_seconds is not None and not 0 < args.window_seconds < float("inf"):
@@ -179,6 +182,7 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--deployed", action="append", help="NAME=export.yaml, compare the matching rendered environment")
     a.add_argument("--lock-snapshot", type=Path, help="offline PostgreSQL blocking relationships in JSON (implies --architecture)")
     a.add_argument("--schema-catalog", type=Path, help="read-only information_schema export in JSON, compared with source tables (implies --architecture)")
+    a.add_argument("--audit", type=Path, action="append", help="known vulnerabilities from osv-scanner, npm audit, yarn npm audit or pip-audit JSON (repeatable); shown as leaking pipes in Skyline")
     a.add_argument("--infra", type=Path, help="Compose or Kubernetes YAML with CPU limits")
     a.add_argument("--calibration", type=Path, help="measured load points JSON by endpoint and profile")
     a.add_argument("--telemetry", type=Path, help="local OTLP JSON or HTTP log JSONL")
