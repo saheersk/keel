@@ -31,6 +31,10 @@ def analyze_tree(repo: Path, *, defer=False) -> dict:
     result["edges"].extend(extra["edges"])
     result["http"].extend(extra["calls"])
     result["parseErrors"].extend(extra["errors"])
+    progress.stage("reading packages")
+    from .. import packages
+
+    result["packages"] = packages.scan(repo)
     return result if defer else finish(result)
 
 
@@ -104,4 +108,29 @@ def combine(parts, services):
         for k in ("parseErrors", "skippedFiles"):
             result[k].extend({**x, "file": label + "/" + x["file"]} for x in data[k])
         result["notices"].extend(n for n in data.get("notices", []) if n not in result["notices"])
+        _merge_packages(result, data.get("packages"), label)
     return finish(result)
+
+
+def _merge_packages(result, data, label):
+    """Each repository's packages, with folders under its name; a library used in several repositories is one library."""
+    if not data:
+        return
+    from .. import packages
+
+    part = packages.scoped(data, label)
+    into = result.setdefault("packages", {"local": [], "libraries": [], "librariesTotal": 0, "declaredUnused": 0})
+    into["local"].extend(part["local"])
+    libs = {(x["ecosystem"], x["name"]): x for x in into["libraries"]}
+    for lib in part["libraries"]:
+        have = libs.get((lib["ecosystem"], lib["name"]))
+        if have is None:
+            libs[(lib["ecosystem"], lib["name"])] = {**lib, "usedBy": dict(lib["usedBy"])}
+            continue
+        have["files"] += lib["files"]
+        have["versions"] = sorted(set(have["versions"]) | set(lib["versions"]))[:4]
+        for k, v in lib["usedBy"].items():
+            have["usedBy"][k] = have["usedBy"].get(k, 0) + v
+    into["libraries"] = sorted(libs.values(), key=lambda x: (-x["files"], x["name"]))
+    into["librariesTotal"] = len(into["libraries"])
+    into["declaredUnused"] += part["declaredUnused"]

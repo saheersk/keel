@@ -1,0 +1,1 @@
+{"name": "@shop/web", "dependencies": {"@shop/core": "*", "lodash": "4.17.20", "react": "^18.2.0"}}

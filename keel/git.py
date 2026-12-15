@@ -52,6 +52,30 @@ def ownership(repo: Path) -> dict:
     return files
 
 
+def commits(repo: Path, base: str, head: str | None = None, limit: int = 80) -> list[dict]:
+    """The commits a change adds on top of `base`, oldest first: [{"sha", "title", "author", "date", "files"}].
+    With no `head` the working tree is the change, so edits not committed yet come last. Names only, never emails;
+    paths are relative to `repo`."""
+    if not base or base.startswith("-") or (head or "").startswith("-"):
+        return []
+    log = run(repo, "log", "--no-merges", "--relative", f"--max-count={limit}", "--format=@@%h|%an|%as|%s", "--name-only",
+              f"{base}..{head or 'HEAD'}", "--")
+    out: list[dict] = []
+    for line in log.splitlines():
+        if line.startswith("@@"):
+            sha, author, date, title = (line[2:].split("|", 3) + ["", "", ""])[:4]
+            out.append({"sha": sha, "title": title.strip() or sha, "author": author, "date": date, "files": []})
+        elif line.strip() and out:
+            out[-1]["files"].append(line.strip())
+    out.reverse()
+    if head is None:
+        pending = run(repo, "diff", "--relative", "--name-only", "HEAD").splitlines()
+        pending += run(repo, "ls-files", "--others", "--exclude-standard").splitlines()
+        if pending:
+            out.append({"sha": "", "title": "Not committed yet", "author": "", "date": "", "files": [f.strip() for f in pending if f.strip()]})
+    return out
+
+
 def annotate_owners(nodes: dict, owners: dict) -> None:
     for n in nodes.values():
         o = owners.get(n.get("file") or "")
