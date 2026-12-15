@@ -24,7 +24,7 @@ Install the release wheel with [pipx](https://pipx.pypa.io), which gives keel it
 `keel` command on your PATH. The unrelated PyPI package named `keel` is a different tool.
 
 ```bash
-pipx install https://github.com/saheersk/keel/releases/download/v2.20.0/keel_code_map-2.20.0-py3-none-any.whl
+pipx install https://github.com/saheersk/keel/releases/download/v2.21.0/keel_code_map-2.21.0-py3-none-any.whl
 keel --version
 ```
 
@@ -36,7 +36,7 @@ Or inside a virtual environment of your own (plain `pip install` outside one is 
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.20.0/keel_code_map-2.20.0-py3-none-any.whl
+python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.21.0/keel_code_map-2.21.0-py3-none-any.whl
 ```
 
 The wheel includes the viewer and TypeScript library. Pip installs a third-party
@@ -205,7 +205,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: saheersk/keel@v2.20.0
+      - uses: saheersk/keel@v2.21.0
 ```
 
 ### Bitbucket Cloud pull requests
@@ -230,7 +230,7 @@ For **trusted same-repository builds only**, add `--comment` and configure a sec
 
 ### Keel Skyline
 
-Choose **Skyline** or open the generated viewer with `?view=city`. Drag to orbit, Shift-drag to pan and scroll to zoom. **Fly through** visits districts. Select a building to isolate a representative path. Each numbered tower is a unit. Select a step to change the caller or destination. **Fit** frames the path. **Back to building** lists its files, issues and connections. Choose **Path** beside any function to follow it. Search also accepts file paths. Press Escape to return to the skyline.
+Choose **Skyline ↗**, press **4**, or open the generated viewer with `?view=city`. Hover a tower to see its file, units and issues. Drag to orbit, Shift-drag to pan and scroll to zoom. **Fly through** visits districts. Select a building to isolate a representative path. Each numbered tower is a unit. Select a step to change the caller or destination. **Fit** frames the path. **Back to building** lists its files, issues and connections. Choose **Path** beside any function to follow it. Search also accepts file paths. Press Escape to return to the skyline.
 
 Districts group nearby source paths. Building height reflects mapped unit count. Large districts combine adjacent files into at most 49 buildings. Moving lights show a sample of inferred links, not measured traffic. Use **Issues** to highlight towers with findings. **PR impact** highlights changes and affected units when a comparison is loaded. Green includes added, modified and removed units. Use the guide on a flagged step to review the suggested fix.
 

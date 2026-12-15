@@ -89,3 +89,8 @@
  #city .city-steps span{display:none}
  #city .city-steps button{padding:2px}
 }
+/* Hovering a tower names it before you commit to a click. */
+#city .city-tip{position:fixed;left:0;top:0;z-index:3;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:7px 11px;box-shadow:0 8px 26px #0008;max-width:280px}
+#city .city-tip strong{display:block;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#city .city-tip small{margin-top:2px;font-size:12px}
+#city .city-loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font:500 14px system-ui;pointer-events:none;z-index:1}

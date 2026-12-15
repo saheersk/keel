@@ -199,6 +199,12 @@
     scene.add(staticMesh);
     const outline=new T.LineSegments(new T.EdgesGeometry(geometry),new T.LineBasicMaterial({color:0xffffff}));
     outline.visible=false;scene.add(outline);
+    const hoverLine=new T.LineSegments(new T.EdgesGeometry(geometry),new T.LineBasicMaterial({color:0x9ffbe0,transparent:true,opacity:.7}));
+    hoverLine.visible=false;scene.add(hoverLine);
+    function hover(b){
+      hoverLine.visible=!!b;
+      if(b){hoverLine.position.set(b.x,b.h*.5,b.z);hoverLine.scale.set(b.w+.16,b.h+.32,b.w+.16)}
+    }
     const lines=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.64}));
     const dots=new T.InstancedMesh(new T.OctahedronGeometry(.118,1),basic,160);
     dots.frustumCulled=false;
@@ -266,7 +272,7 @@
       dots.instanceMatrix.needsUpdate=true;
       renderer.render(scene,camera);
     }
-    return {scene,camera,renderer,buildings,paint,render};
+    return {scene,camera,renderer,buildings,paint,render,hover};
   }
 
   let active;
@@ -287,6 +293,8 @@
         <button data-mode="changes">PR impact</button></nav>
       <section class="city-drawer" hidden></section>
       <div class="city-guide"></div>
+      <div class="city-tip" hidden></div>
+      <div class="city-loading" role="status">Building the skyline…</div>
       <footer><div><strong></strong><small></small></div>
         <div class="city-controls"><button data-flight>Fly through</button>
         <button data-home title="Return to overview">Fit</button><button data-plus aria-label="Zoom in">+</button><button data-minus aria-label="Zoom out">−</button>
@@ -314,7 +322,12 @@
     const reduced=document.body.classList.contains("motion")||matchMedia("(prefers-reduced-motion: reduce)").matches;
     let paused=reduced,mode="districts",pick=null,frame=0,prev=0,time=0,drag,flight=0,flightAt=0;
     let w,h,span,dirty=true,move=null;
-    const cam={angle:.54,tilt:.66,x:0,y:1.8,z:0,zoom:1};
+    // Aim at the middle of the occupied districts; a project with few folders is not centred on the first one.
+    const xs=districts.map(d=>d.x),zs=districts.map(d=>d.z);
+    const cx=(Math.min(...xs)+Math.max(...xs))/2,cz=(Math.min(...zs)+Math.max(...zs))/2;
+    const cam={angle:.54,tilt:.66,x:cx,y:1.8,z:cz,zoom:1};
+    let hovered=null,hoverEvent=null;
+    const tip=$(".city-tip");
     const point=vec(),ray=new T.Raycaster();
     const labels=districts.map(d=>{
       const btn=document.createElement("button");
@@ -368,6 +381,7 @@
       }
       if(dirty)position();
       world.render(time);
+      $(".city-loading")?.remove();
       if(!paused||move||flight)wake();
     }
     function fly(to,ms=660){
@@ -379,7 +393,7 @@
       world.paint(mode,pick,trace);dirty=true;wake();
       for(const b of dialog.querySelectorAll("[data-mode]"))b.setAttribute("aria-pressed",String(b.dataset.mode===mode));
       $("footer strong").textContent=number(blocks.length)+" buildings · "+number(G.nodes.length)+" units";
-      $("footer small").textContent=mode==="issues"?"Red towers have reported issues":mode==="changes"?"Green changed · Amber impacted":"Height = units · Lights = inferred links";
+      $("footer small").textContent=mode==="issues"?"Red towers have reported issues":mode==="changes"?"Green changed · Amber impacted":"Height = units · Lights = sampled code links";
       $(".city-guide").textContent=pick?"": "Drag to orbit · Scroll to zoom · Select a tower";
       if(trace){
         $("footer strong").textContent=trace.ids.length+" units · Inferred path";
@@ -398,7 +412,7 @@
     function stopFlight(){flight=0;move=null;$("[data-flight]").textContent="Fly through"}
     function home(){
       stopFlight();resetPick();
-      fly({angle:.54+Math.round((cam.angle-.54)/(2*Math.PI))*2*Math.PI,tilt:.66,x:0,y:1.8,z:0,zoom:1});
+      fly({angle:.54+Math.round((cam.angle-.54)/(2*Math.PI))*2*Math.PI,tilt:.66,x:cx,y:1.8,z:cz,zoom:1});
     }
     function zoom(factor){stopFlight();fly({zoom:clamp(cam.zoom*factor,.6,10)},240)}
     const title=b=>b.files.length===1?b.files[0][0].split("/").pop():b.district.label+" · "+b.files.length+" files";
@@ -621,12 +635,38 @@
       dirty=true;wake();
     };
     canvas.oncontextmenu=e=>e.preventDefault();
+    function hitAt(e){
+      const rect=canvas.getBoundingClientRect();
+      ray.setFromCamera({x:2*(e.clientX-rect.left)/w-1,y:1-2*(e.clientY-rect.top)/h},camera);
+      return ray.intersectObject(buildings)[0];
+    }
+    function setHover(b,e){
+      canvas.style.cursor=b?"pointer":"";
+      if(b!==hovered){hovered=b;world.hover(b&&b!==pick?b:null);dirty=true;wake()}
+      tip.hidden=!b;
+      if(!b)return;
+      const units=trace?"Step "+(b.index+1):number(b.nodes.length)+" units"+(b.issues.length?" · "+b.issues.length+" issues":"");
+      tip.innerHTML="<strong>"+esc(trace?b.label:title(b))+"</strong><small>"+esc(units)+"</small>";
+      const x=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8),y=Math.min(e.clientY+16,innerHeight-tip.offsetHeight-8);
+      tip.style.transform="translate("+Math.round(x)+"px,"+Math.round(y)+"px)";
+    }
+    function hoverTest(){
+      const e=hoverEvent;hoverEvent=null;
+      if(!e||drag||!w)return;
+      const hit=hitAt(e);
+      setHover(hit?(trace?trace.towers[hit.instanceId]:blocks[hit.instanceId]):null,e);
+    }
+    canvas.onpointerleave=()=>{hoverEvent=null;setHover(null)};
     canvas.onpointerdown=e=>{
+      setHover(null);
       stopFlight();canvas.setPointerCapture(e.pointerId);
       drag={x:e.clientX,y:e.clientY,start:{...cam},pan:e.button===2||e.shiftKey};
     };
     canvas.onpointermove=e=>{
-      if(!drag)return;
+      if(!drag){
+        if(e.pointerType!=="touch"){if(!hoverEvent)requestAnimationFrame(hoverTest);hoverEvent=e}
+        return;
+      }
       const dx=e.clientX-drag.x,dy=e.clientY-drag.y,s=drag.start;
       if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;
       if(!drag.moved)return;
@@ -644,9 +684,7 @@
     canvas.onpointerup=e=>{
       const click=drag&&!drag.moved&&!drag.pan;drag=null;
       if(!click)return;
-      const rect=canvas.getBoundingClientRect();
-      ray.setFromCamera({x:2*(e.clientX-rect.left)/w-1,y:1-2*(e.clientY-rect.top)/h},camera);
-      const hit=ray.intersectObject(buildings)[0];
+      const hit=hitAt(e);
       if(hit){
         if(trace)selectStep(hit.instanceId);
         else isolate(primary(blocks[hit.instanceId]));
@@ -657,7 +695,12 @@
       if(!w||!h)return;
       const scale=Math.min(devicePixelRatio,1.6,Math.sqrt(2400000/(w*h)));
       renderer.setPixelRatio(scale);renderer.setSize(w,h,false);
-      span=Math.max(52,39*w/h)*(districts.length===1?.47:1);
+      // Fit the city's width: the widest district corner at the home angle, with a margin.
+      // Wide screens keep more margin for tall towers and the header and never zoom out past the old frame.
+      let reach=0;
+      for(const d of districts)for(const sx of [-6,6])for(const sz of [-6,6])
+        reach=Math.max(reach,Math.abs((d.x+sx-cx)*Math.cos(.54)-(d.z+sz-cz)*Math.sin(.54)));
+      span=w<h?clamp(reach*2.12,24,52):Math.min(Math.max(52,39*w/h)*(districts.length===1?.47:1),Math.max(24,reach*2.6));
       if(trace)pathCamera();
       dirty=true;wake();
     });
@@ -670,6 +713,10 @@
     document.addEventListener("visibilitychange",wake);
     if(G.diff)mode="changes";
     paint();
+    if(mode==="districts"&&!localStorage.getItem("keel.city.lights")){
+      localStorage.setItem("keel.city.lights","1");
+      $(".city-guide").textContent="Moving lights sample links found in the code. They are not live traffic.";
+    }
   }
   window.keelCity={open};
   if(new URLSearchParams(location.search).get("view")==="city")open();
