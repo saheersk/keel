@@ -1,5 +1,29 @@
 # Keel releases
 
+## v2.20.0
+
+- Explore folders and files in Keel Skyline with a guided flight, clickable towers, search, issues and a change overlay when a comparison is loaded.
+- Select a building or unit to isolate a numbered path, choose an alternate caller or destination and review fixes with the Keel guide.
+- Keep 3D and Business view controls separate at split-window widths and use two toolbar rows on small screens.
+
+## v2.19.0
+
+- Open a project overview and jump to its map, issues, coverage or simulation. Keep the feature picker, server size and traffic controls together above the diagram.
+- Review Bitbucket Cloud pull requests with the same impact report and optional gates as GitHub.
+- Add a repeatable browser benchmark and regression checks for navigation, idle redraws and reduced motion.
+
+## v2.18.0
+
+- Coalesce map paints, reuse the minimap, narrow link hit tests and stop drawing when idle.
+
+## v2.17.0
+
+- Animate system traffic on a viewport-sized canvas with cached path lengths and a bounded particle count.
+
+## v2.16.1
+
+- Reuse projected labels during 3D camera movement and suspend label updates outside the scene.
+
 ## v2.16.0
 
 - A pull request opens on what it touches: a risk verdict, affected customer actions or entry points, tables, untested code and new problems, with a button that copies the summary as a pull request comment.
