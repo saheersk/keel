@@ -32,9 +32,13 @@
 #city h3{font:600 13px system-ui;margin:20px 0 6px;color:var(--mint)}
 #city .city-list button{display:block;text-align:left;width:100%;white-space:normal;overflow-wrap:anywhere;border:0;border-bottom:1px solid #26354a;border-radius:0;background:transparent;padding:10px 0}
 #city .city-list small{font-size:12px}
+/* Five mode buttons need about 470px: below 1440px they move under the header, and panels start below them. */
+@media(max-width:1440px){
+ #city nav{top:76px}
+ #city .city-drawer{top:126px}
+}
 @media(max-width:1180px){
  #city header,#city footer{padding:12px 16px}
- #city nav{top:76px}
 }
 @media(max-width:720px){
  #city header{padding:12px;gap:6px}
@@ -216,3 +220,9 @@ body.motion #city .city-bot *{animation:none!important}
 #city .city-pr .reviewBack{display:inline-block;color:var(--mint);margin-bottom:6px}
 #city .city-pr .mergeRow .mr-title{white-space:normal;overflow-wrap:anywhere}
 #city .city-pr .mergeRow .mr-meta{font-weight:400}
+/* With a side panel open, its first line says where you are; the floating hint line steps aside. */
+#city.paneled .city-guide{display:none}
+#city .city-pr .city-pr-status{margin:0 0 8px;padding:7px 10px;border-radius:9px;background:#5fffd714;color:#bff9e8;font:600 13px/1.4 system-ui}
+@media(min-width:721px) and (max-width:1440px){
+ #city .city-pr{top:126px;max-height:calc(100% - 226px)}
+}

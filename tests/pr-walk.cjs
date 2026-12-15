@@ -29,6 +29,16 @@ const path = require("node:path");
     assert.match(await panel.locator(".city-pr-nav span").innerText(), /1 of 1/);
     assert.match(await steps.nth(1).getAttribute("aria-current"), /true/);
     assert.match(await city.locator(".city-guide").innerText(), /^Commit 1 of 1 · \d+ towers? changed/);
+    // With the panel open, the hint line sits at the top of the panel instead of floating under the city.
+    assert.match(await panel.locator(".city-pr-status").innerText(), /^Commit 1 of 1 · \d+ towers? changed/);
+    assert(await city.locator(".city-guide").isHidden());
+    // District labels never overlap each other or the panel.
+    const boxes = await city.locator(".city-labels button:not([hidden])").evaluateAll(els => els.map(e => e.getBoundingClientRect().toJSON()));
+    const side = await panel.boundingBox();
+    for (const [i, a] of boxes.entries()) {
+      assert(a.right <= side.x + 1, "label under the panel");
+      for (const b of boxes.slice(i + 1)) assert(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, "labels overlap");
+    }
     const towers = panel.locator(".city-pr-towers button");
     assert(await towers.count() >= 1);
 
