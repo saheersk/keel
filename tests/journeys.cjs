@@ -69,6 +69,10 @@ async function openCity(page, dir){
     assert(seen.includes("Where people get stuck"), seen.join(", "));
     await city.locator("[data-flight]").click();
 
+    // A link can open Skyline straight on Journeys.
+    await page.goto(pathToFileURL(path.resolve(process.argv[2], "index.html")).href + "?view=city&mode=journeys");
+    await page.locator("#city .city-pr h2", {hasText:"Customer journeys"}).waitFor();
+
     // Without a watch list, each screen is a journey; without traffic, stuck points are only likely.
     city = await openCity(page, process.argv[3]);
     await city.locator(".city-pr").waitFor();

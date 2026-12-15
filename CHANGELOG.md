@@ -6,6 +6,8 @@
 - **One place to read:** while a side panel is open, the hint line moves to the top of the panel instead of floating under the city.
 - **Labels never overlap:** district labels are measured, and a label that would overlap a bigger district's label, the color key or a panel, or run off the screen, is hidden.
 - In Journeys, red means only "people get stuck here": issue roofs stay plain there.
+- On screens narrower than 1440px the five Skyline mode buttons sit under the header, so the search box no longer covers the last one, and side panels start below them.
+- Links can open Skyline on a mode: `?view=city&mode=journeys` (or `issues`, `changes`, `packages`).
 
 ## v2.27.0
 
