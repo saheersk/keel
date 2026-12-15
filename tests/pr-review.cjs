@@ -30,7 +30,7 @@ const fs = require("node:fs");
     let request, build = "one", moved = 0, mergeList = [live];
     await page.route(base+"**",route=>{
       const {pathname} = new URL(route.request().url());
-      if(pathname==="/__keel/refs")return route.fulfill({json:{current:"dev",branches:["main","dev"],tags:[]}});
+      if(pathname==="/__keel/refs")return route.fulfill({json:{current:"main",branches:["main","dev"],tags:[]}});
       if(pathname==="/__keel/merges")return route.fulfill({json:new URL(route.request().url()).searchParams.get("ref")==="dev"?mergeList:[merge]});
       if(pathname==="/__keel/live")return route.fulfill({json:{build,refs:moved,building:false,error:""}});
       if(pathname==="/__keel/compare"){request=route.request().postDataJSON();return route.fulfill({json:{key:live.key}})}
@@ -38,7 +38,7 @@ const fs = require("node:fs");
       if(pathname.endsWith("graph.js")){
         const data = pathname.includes(merge.key)?comparison:pathname.includes(live.key)?
           {...comparison,findings:[],diff:{...comparison.diff,key:live.key,merge:live,newFindings:[]}}:
-          {...shop,meta:{...shop.meta,build},merges:[merge],reviews:[pair]};
+          {...shop,meta:{...shop.meta,branch:"HEAD",build},merges:[merge],reviews:[pair]};
         return route.fulfill({contentType:"application/javascript",body:"window.KEEL="+JSON.stringify(data)});
       }
       const file = path.join(dir,path.basename(pathname));
