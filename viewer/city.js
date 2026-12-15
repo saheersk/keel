@@ -223,7 +223,7 @@
     const geometry=new T.BoxGeometry(), basic=new T.MeshBasicMaterial();
     const buildings=towers(blocks);
     scene.add(buildings);
-    const parts=[];
+    const parts=[],edges=[];
     function tile(x,y,z,w,h,d,color){
       parts.push([new T.Matrix4().makeScale(w,h,d).setPosition(x,y,z),new T.Color(color)]);
     }
@@ -233,8 +233,8 @@
       tile(d.x,-.59,d.z,11.95,.56,11.95,0x101c2d);
       tile(d.x,-.16,d.z,10.8,.29,10.8,0x21354c);
       for(const sign of [-1,1]){
-        tile(d.x+sign*5.42,-.06,d.z,.04,.055,10.86,d.color);
-        tile(d.x,-.06,d.z+sign*5.42,10.86,.055,.04,d.color);
+        edges.push(parts.length);tile(d.x+sign*5.42,-.06,d.z,.04,.055,10.86,d.color);
+        edges.push(parts.length);tile(d.x,-.06,d.z+sign*5.42,10.86,.055,.04,d.color);
         for(let j=-5;j<=5;j++){
           tile(d.x+sign*5.82,-.28,d.z+j,.04,.04,.48,0x697c90);
           tile(d.x+j,-.28,d.z+sign*5.82,.48,.04,.04,0x697c90);
@@ -380,21 +380,31 @@
       if(holes.instanceColor)holes.instanceColor.needsUpdate=true;
       return flows;
     }
-    function paint(mode,pick,trace){
+    function paint(mode,pick,trace,focus){
       lit=-1;
       const visible=trace?.towers||blocks;
       buildings.count=visible.length;
       staticMesh.visible=!trace&&mode!=="packages";
+      // District edge colors would read as green or amber in Issues and PR impact: keep them plain there.
+      const plain=mode==="issues"||mode==="changes";
+      if(staticMesh.userData.plain!==plain){
+        staticMesh.userData.plain=plain;
+        for(const i of edges)staticMesh.setColorAt(i,plain?new T.Color(0x3a4d63):parts[i][1]);
+        staticMesh.instanceColor.needsUpdate=true;
+      }
       const piping=!trace&&mode==="packages"&&!!pm;
       plumbing.visible=piping;lines.visible=!piping;
       for(const b of visible){
         // Packages mode lowers the towers so the pipes between districts stay in view.
         b.shown=piping?Math.max(.35,b.h*.22):b.h;
+        // Stepping through a PR lowers every tower the step did not touch, so the changed ones stand clear.
+        if(!trace&&!piping&&mode==="changes"&&focus&&!pick&&!focus.has(b))b.shown=Math.max(.3,b.h*.2);
         buildings.setMatrixAt(b.index,new T.Matrix4().makeScale(b.w,b.shown,b.w).setPosition(b.x,b.shown/2,b.z));
         const color=trace ? b.district.color : mode==="issues" ? (b.issues.length?0xff626e:0x4a667e)
           : mode==="changes" ? (b.changed?0x68ffae:b.impact?0xffbd65:0x49617a) : b.district.color;
         const c=new T.Color(trace ? (pick===b?0x7dffcf:b.district.color) :color);
         if(piping)c.multiplyScalar(pick&&pick.packages&&b.district!==pick?.18:.5);
+        else if(!trace&&mode==="changes"&&focus&&!pick)c.set(focus.has(b)?0x68ffae:b.changed||b.impact?0x2a4a40:0x26323f);
         else if(!trace && pick && b!==pick && !pick.links.has(b) && !b.links.has(pick))c.multiplyScalar(.24);
         buildings.setColorAt(b.index,c);
       }
@@ -485,7 +495,9 @@
       <nav><button data-mode="districts">Districts</button><button data-mode="issues">Issues</button>
         <button data-mode="changes">PR impact</button></nav>
       <section class="city-drawer" hidden></section>
+      <section class="city-pr" hidden aria-label="What this pull request changed"></section>
       <div class="city-guide"></div>
+      <aside class="city-key" aria-label="What the colors mean"></aside>
       <div class="city-tip" hidden></div>
       <div class="city-loading" role="status">Building the skyline…</div>
       <footer><div><strong></strong><small></small></div>
@@ -551,6 +563,8 @@
       for(const {btn,d,highest} of labels){
         const piping=mode==="packages"&&pm;
         if(d.yard&&!piping){btn.hidden=true;continue}
+        // District colors only mean something in Districts and Packages; elsewhere they would read as green or amber.
+        btn.style.setProperty("--district",mode==="issues"||mode==="changes"?"#5d7189":hex(d.color));
         point.set(d.x,(piping&&!d.yard?Math.max(.35,highest*.22):highest)+.6,d.z).project(camera);
         const x=(point.x+1)*w/2,y=(1-point.y)*h/2;
         const narrow=w<=520,edge=narrow?40:66;
@@ -594,16 +608,17 @@
       wake();
     }
     function paint(){
-      world.paint(mode,pick,trace);dirty=true;wake();
+      world.paint(mode,pick,trace,prStep?.blocks);dirty=true;wake();
       if(hovered)world.hover(hovered!==pick?hovered:null);
       for(const b of dialog.querySelectorAll("[data-mode]"))b.setAttribute("aria-pressed",String(b.dataset.mode===mode));
       $("footer strong").textContent=number(blocks.length)+" buildings · "+number(G.nodes.length)+" units";
-      $("footer small").textContent=mode==="issues"?"Red towers have reported issues":mode==="changes"?"Green changed · Amber impacted":"Height = units · Lights = sampled code links";
+      $("footer small").textContent="";
+      colorKey();prPanel();
       $(".city-guide").textContent=pick?"": "Drag to orbit · Scroll to zoom · Select a tower";
       if(mode==="packages"&&pm&&!trace){
         const leaking=pm.tanks.filter(t=>t.vulnerable).length;
         $("footer strong").textContent=number(pm.local.length)+" packages · "+number(pm.total)+" outside libraries";
-        $("footer small").textContent="Pipes show which code uses which";
+        $("footer small").textContent="";
         if(!pick)$(".city-guide").textContent=leaking?leaking+(leaking===1?" library has":" libraries have")+" a known security problem. Click a red pipe or tank."
           :pm.advisories.length||pm.audited.length?"No known security problems in the audit report. Click a pipe or tank.":"Click a pipe or tank to see who uses what.";
       }
@@ -611,9 +626,73 @@
         $("footer strong").textContent=trace.ids.length+" units · Inferred path";
         $("footer small").textContent="Select a step to explore branches";
       } else if(mode==="changes"&&!pick){
-        $(".city-guide").textContent=G.diff ? G.diff.base+" → "+G.diff.head+" · "+G.diff.changed.length+" changed · "+G.diff.impacted.length+" affected" : "No comparison loaded. Compare branches in PR map.";
-        $("footer small").textContent=G.diff?"Green changed · Amber impacted":"Open PR map to compare branches";
+        $(".city-guide").textContent=!G.diff?"No comparison loaded. Compare branches in PR map."
+          :prStep?(prSteps().byCommit?"Commit ":"Part ")+(prSteps().indexOf(prStep)+1)+" of "+prSteps().length+" · "+plural(prStep.blocks.size,"tower")+" changed"
+          :G.diff.base+" → "+G.diff.head+" · "+G.diff.changed.length+" changed · "+G.diff.impacted.length+" affected";
+        $("footer small").textContent=G.diff?"":"Open PR map to compare branches";
       }
+    }
+    // The PR side panel: step through the pull request one commit at a time, like reading it in order.
+    // Without commit history in the map, it steps through the changed parts instead.
+    let prStep=null,prList=null;
+    function prSteps(){
+      if(prList||!G.diff)return prList||[];
+      const towerOf=new Map();
+      for(const b of blocks)for(const n of b.nodes)towerOf.set(n.id,b);
+      const towers=ids=>new Set(ids.map(id=>towerOf.get(id)).filter(Boolean));
+      const commits=(G.diff.commits||[]).map(c=>({title:c.title,sub:[c.sha,c.author,c.date].filter(Boolean).join(" · "),ids:new Set(c.changed||[]),blocks:towers(c.changed||[])})).filter(x=>x.blocks.size);
+      prList=commits.length?commits:districts.map(d=>({title:d.label,sub:"",ids:new Set(G.diff.changed),blocks:new Set(d.blocks.filter(b=>b.changed))})).filter(x=>x.blocks.size).sort((a,b)=>b.blocks.size-a.blocks.size);
+      prList.byCommit=commits.length>0;
+      return prList;
+    }
+    function prPanel(){
+      const panel=$(".city-pr"),steps=prSteps();
+      panel.hidden=mode!=="changes"||!G.diff||!!pick||!!trace||!!tour||!drawer.hidden||!steps.length;
+      if(panel.hidden)return;
+      const at=prStep?steps.indexOf(prStep):-1;
+      const changedTowers=blocks.filter(b=>b.changed).length;
+      panel.innerHTML=`<h2>${steps.byCommit?"Commits in this PR":"Changes by part"}</h2>
+        <p>${steps.byCommit?"Go through the pull request one commit at a time.":"Go through the changed parts one at a time."}</p>
+        <div class="city-pr-nav"><button data-pr-step="${at-1}" ${at<0?"disabled":""} aria-label="Previous">‹</button>
+          <span>${at<0?"All changes":(at+1)+" of "+steps.length}</span>
+          <button data-pr-step="${at+1}" ${at+1>=steps.length?"disabled":""} aria-label="Next">›</button></div>
+        <ol><li><button data-pr-step="-1" ${at<0?'aria-current="true"':""}><b>All changes</b><small>${plural(changedTowers,"tower")} changed · ${plural(blocks.filter(b=>b.impact&&!b.changed).length,"tower")} affected</small></button></li>
+        ${steps.map((x,i)=>`<li><button data-pr-step="${i}" ${i===at?'aria-current="true"':""}><span class="city-pr-n">${i+1}</span><b>${esc(x.title)}</b>
+          <small>${plural(x.blocks.size,"tower")} changed${x.sub?" · "+esc(x.sub):""}</small></button>
+          ${i===at?`<div class="city-pr-towers">${[...x.blocks].slice(0,12).map(b=>{
+            // Name the files this step changed in the tower, not the whole tower.
+            const files=[...new Set(b.nodes.filter(n=>x.ids.has(n.id)).map(n=>(n.file||"").split("/").pop()).filter(Boolean))];
+            return `<button data-pr-tower="${b.index}">${esc(files[0]||title(b))}${files.length>1?` <em>+${files.length-1} more</em>`:""}<small>${esc(b.district.label)}</small></button>`}).join("")}${x.blocks.size>12?`<small>and ${x.blocks.size-12} more</small>`:""}</div>`:""}</li>`).join("")}</ol>`;
+      panel.querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest"});
+    }
+    function prGo(i){
+      const steps=prSteps();
+      prStep=i>=0&&i<steps.length?steps[i]:null;
+      paint();
+      if(!prStep){home();return}
+      const list=[...prStep.blocks],x=list.reduce((s,b)=>s+b.x,0)/list.length,z=list.reduce((s,b)=>s+b.z,0)/list.length;
+      const spread=Math.max(8,...list.map(b=>Math.hypot(b.x-x,b.z-z)*2+6));
+      const y=list.reduce((s,b)=>s+(b.shown||b.h),0)/list.length*.55;
+      fly({x,y,z,zoom:clamp(span/spread/1.6,1,2),tilt:.66},700);
+    }
+    // What the colors mean, in plain words, for the mode on screen.
+    function colorKey(){
+      const swatch=(color,text,shape="")=>`<li><i class="${shape}" style="--c:${color}"></i>${esc(text)}</li>`;
+      const rows=trace?[]:mode==="changes"?(G.diff?[
+          swatch("#68ffae","Changed in this pull request"),
+          swatch("#ffbd65","Not changed, but uses changed code. Check it."),
+          swatch("#49617a","Not touched")]:[])
+        :mode==="issues"?[swatch("#ff626e","Has a problem to fix"),swatch("#4a667e","No problem found")]
+        :mode==="packages"&&pm?[
+          swatch("#7d93ab","Pipe: one part uses another's code","pipe"),
+          swatch("#ff8f6b","JavaScript library","tank"),
+          swatch("#7cc4ff","Python library","tank"),
+          swatch("#8a96a8","Testing tool","tank"),
+          ...(pm.tanks.some(t=>t.vulnerable)?[swatch("#ff4f5e","Known security problem (leaking)","tank")]:[])]
+        :[swatch("#76baff","Each color is one part of the code"),swatch("#83baff","Taller tower: more code","tall"),swatch("#62ffdf","Moving light: code that calls other code","dot")];
+      const key=$(".city-key");
+      key.hidden=!rows.length;
+      key.innerHTML=rows.length?`<strong>What the colors mean</strong><ul>${rows.join("")}</ul>`:"";
     }
     function resetPick(){clearTrace();pick=null;drawer.hidden=true;paint()}
     function visit(d,ms){
@@ -707,13 +786,15 @@
     }
     function startTour(){
       resetPick();
-      tour={stops:tourStops(),i:0,held:false};flight=1;
+      tour={stops:tourStops(),i:0,held:false};flight=1;prStep=null;
       $("[data-flight]").textContent="Stop tour";
       showStop(0);
     }
     bot.querySelector("[data-tour-end]").onclick=()=>stopFlight();
     function home(){
       stopFlight();resetPick();
+      // Closing a tower while stepping through the PR goes back to that commit, not the whole city.
+      if(prStep&&mode==="changes"){prGo(prSteps().indexOf(prStep));return}
       // Packages mode looks further down, into the streets where the pipes run.
       fly({angle:.54+Math.round((cam.angle-.54)/(2*Math.PI))*2*Math.PI,tilt:mode==="packages"?.98:.66,x:cx,y:mode==="packages"?-.6:1.8,z:cz,zoom:1});
     }
@@ -1015,8 +1096,14 @@
         e.preventDefault();if(!results.hidden)results.hidden=true;else home();
       }
     });
+    $(".city-pr").onclick=e=>{
+      const tower=e.target.closest("[data-pr-tower]");
+      if(tower){inspect(blocks.find(b=>b.index===Number(tower.dataset.prTower)));return}
+      const step=e.target.closest("[data-pr-step]");
+      if(step&&!step.disabled)prGo(Number(step.dataset.prStep));
+    };
     for(const btn of dialog.querySelectorAll("[data-mode]"))btn.onclick=()=>{
-      mode=btn.dataset.mode;if(w)fit();home();
+      mode=btn.dataset.mode;prStep=null;if(w)fit();home();
       if(mode==="changes"&&!G.diff){
         drawer.hidden=false;
         drawer.innerHTML='<button data-back aria-label="Close">×</button><h2>Compare branches</h2><p>This map has no base revision. Choose a comparison in PR map or generate one locally.</p><pre>keel analyze . --base main --serve</pre><button data-review>Open PR map</button>';

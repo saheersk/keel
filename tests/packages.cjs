@@ -40,6 +40,14 @@ const path = require("node:path");
     await city.locator(".city-list button", {hasText:"@shop/web"}).click();
     assert.match(await city.locator(".city-drawer").innerText(), /Uses 1 library with a known security problem/);
 
+    // A plain color key for each mode.
+    const key = city.locator(".city-key");
+    assert.match(await key.innerText(), /Pipe: one part uses another's code/);
+    assert.match(await key.innerText(), /Known security problem \(leaking\)/);
+    await city.locator("[data-mode=issues]").click();
+    assert.match(await key.innerText(), /Has a problem to fix/);
+    await city.locator("[data-mode=packages]").click();
+
     // The tour drives itself, two seconds a stop, and looks worried at the leak. Pause holds it.
     await city.locator("[data-flight]").click();
     const bot = city.locator(".city-bot");

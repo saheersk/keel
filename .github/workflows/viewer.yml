@@ -30,6 +30,7 @@ jobs:
           python -m tests.contract_sample "$RUNNER_TEMP/contracts"
           python -m keel analyze "$RUNNER_TEMP/contracts" --base HEAD~1 --head HEAD --architecture --out maps/contracts --quiet
           NODE_PATH="$RUNNER_TEMP/browser/node_modules" BROWSER_CHANNEL=chrome node tests/architecture.cjs maps/topology maps/contracts
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" BROWSER_CHANNEL=chrome node tests/pr-walk.cjs maps/contracts
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -52,6 +52,24 @@ def _totals(nodes, found) -> dict:
             "high": sum(f.get("severity") == "high" for f in found)}
 
 
+def _commit_steps(roots, base, head, nodes, changed) -> list[dict]:
+    """Each commit of the change with the changed units it touched, so a review can step through them in order.
+    One repository and one shared ref only; units are matched by file."""
+    if len(roots) != 1 or "=" in base or (head and "=" in head):
+        return []
+    by_file: dict = {}
+    for nid in changed:
+        f = nodes.get(nid, {}).get("file")
+        if f:
+            by_file.setdefault(f, []).append(nid)
+    steps = []
+    for c in git.commits(roots[0], base, head):
+        ids = list(dict.fromkeys(nid for f in c.pop("files") for nid in by_file.get(f, ())))
+        if ids:
+            steps.append({**c, "changed": ids})
+    return steps
+
+
 def build(repo: Path, base: str | None = None, head: str | None = None, measured: Path | None = None, local_paths: bool = True, repos=()) -> dict:
     """Map `repo` (or `head`), compared with `base` when given. `local_paths=False` leaves out the absolute repo path."""
     repo = repo.resolve()
@@ -92,6 +110,7 @@ def build(repo: Path, base: str | None = None, head: str | None = None, measured
         change.update(
             base=base, head=head or "working tree", newMissing=[n["id"] for n in cur["nodes"].values() if n["kind"] == "missing_endpoint" and n["id"] not in before["nodes"]]
         )
+        change["commits"] = _commit_steps(roots, base, head, cur["nodes"], change["changed"])
     else:
         config.apply(cur, cfg)
     nodes, edges = cur["nodes"], cur["edges"]
