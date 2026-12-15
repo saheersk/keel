@@ -67,3 +67,37 @@ jobs:
         run: python bench/run.py --check
       - name: score architecture links (precision and recall per link type)
         run: python bench/architecture.py --check
+
+  docker:
+    # Build the two-stage image and use it the way the README does: read-only repository, separate output, host user.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: docker build -t keel:ci .
+      - name: map, compare and serve from the container
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/keel-out"; mkdir -p "$out"
+          run() { docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$out:/out" keel:ci "$@"; }
+          run --version | grep -q '^keel '
+          # TypeScript screens need the Node runtime the wheel brings with it.
+          run analyze /repo/examples/shop --out /out/shop --quiet
+          grep -q '"kind": *"page"' "$out/shop/graph.js"
+          test -s "$out/shop/index.html"
+          # Comparisons read git history from the read-only mount.
+          run analyze /repo --base HEAD~1 --head HEAD --architecture --out /out/self --quiet
+          test -s "$out/self/graph.js"
+          # Serve on the container's interfaces, published on the host's 127.0.0.1 only.
+          docker run -d --name keel-serve --user "$(id -u):$(id -g)" -p 127.0.0.1:7357:7357 \
+            -v "$PWD:/repo:ro" -v "$out:/out" keel:ci analyze /repo/examples/shop --out /out/serve --serve --quiet
+          for _ in $(seq 60); do curl -fsS -o /dev/null http://127.0.0.1:7357/index.html && break; sleep 2; done
+          curl -fsS http://127.0.0.1:7357/index.html | grep -q '<title>'
+          curl -fsS http://127.0.0.1:7357/__keel/refs | grep -q '"branches"'
+          # The git endpoints still answer only pages served from this machine.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: keel.example' http://127.0.0.1:7357/__keel/refs)" = 403
+          docker logs keel-serve | grep -q 'open http://127.0.0.1:7357/'
+      - if: always()
+        run: docker rm -f keel-serve >/dev/null 2>&1 || true

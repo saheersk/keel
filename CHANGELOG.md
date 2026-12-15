@@ -1,5 +1,14 @@
 # Keel releases
 
+## v2.22.0
+
+- **Run keel in Docker.** A two-stage `Dockerfile` builds the viewer and the release wheel, then ships a small runtime image with Python, git and keel's own Node runtime. It runs as a non-root user.
+- **Read-only repository:** mount the repository read-only and write the map to a separate folder. Comparisons with `--base` read history from the mount.
+- **Serve from a container:** the image listens on all its interfaces (`KEEL_HOST=0.0.0.0`). Publish the port on the host's 127.0.0.1, and the PR map's branch picker works as it does locally. The git endpoints still refuse pages from other hosts.
+- **Compose:** `docker/compose.yaml` maps a repository and serves it on http://127.0.0.1:7357.
+- **`KEEL_HOST`** sets the address for `keel analyze --serve`, `keel watch` and its trace receiver. The default stays 127.0.0.1.
+- **CI** builds the image and checks mapping, comparison and serving inside the container.
+
 ## v2.21.0
 
 - Keep the toolbar short: search stays in the bar, and link, focus, theme, motion, presentation and shortcuts move into a **More** (⋯) menu.

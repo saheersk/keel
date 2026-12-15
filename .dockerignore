@@ -1,0 +1,20 @@
+# Keep the build context small and free of local state.
+.git
+.github
+node_modules
+viewer/vendor.js
+dist
+build
+*.egg-info
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.keel
+maps
+site
+bench/samples
+.claude
+.vercel
+.DS_Store
