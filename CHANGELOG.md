@@ -1,5 +1,14 @@
 # Keel releases
 
+## v2.27.0
+
+- **One review for the whole PR:** open a pull request in PR map, the Change screen or Skyline, and one box lists every issue in it, new and existing: rule findings, sign-in checks taken off, calls nothing answers, breaking contract changes and slower requests. Pick **All**, one kind (Security, Performance, Reliability …) or **New only**, and **Copy fix prompt** writes one prompt for all of them, grouped by kind. **Review individually** keeps a **Copy fix** button per issue. The PR summary now counts the same issues as the box.
+- **Pull requests in Skyline:** the **PRs** button lists recent merges and any two branches to compare, like PR map. Picking one opens its review in Skyline, with the issue box and its commits.
+- **Red where the problems are:** Districts paints towers with issues red, PR impact puts a pulsing red ring and a red roof on towers with PR issues, and district labels show how many issues they hold. Inside a tower, every step of the path with an issue is red, in the 3D blocks and in the list.
+- **The map follows git:** a served map rebuilds itself in the background when you commit, merge or pull, or when the base moves, and the open page reloads on the same tab and view, Skyline included. It fetches from the remote about once a minute (`--no-fetch` turns this off), so pull requests merged on the server show up in the list without a pull. Other branches moving refresh the list in place.
+- Branch menus no longer offer `origin` on its own (that was `origin/HEAD`).
+- "Only this change" keeps the view you were in, and leaving Skyline goes back to it.
+
 ## v2.26.0
 
 - **Customer journeys in Skyline:** a new Journeys button shows what customers do, the towers each journey passes through and where people get stuck. Pick a journey in the side panel to light its route, lower the rest of the city and list its stops in order: screen, server address, server code, saved data and outside services. Moving lights show people on their way; red rings pulse over the places they get stuck.

@@ -1552,3 +1552,28 @@ body.changeOpen #changeBtn{color:var(--cyan);background:color-mix(in srgb,var(--
 #keelNotice button{flex:none;border:1px solid #b7791f;border-radius:8px;padding:5px 10px;background:transparent;color:inherit;font:600 12px system-ui;cursor:pointer}
 #keelNotice button:hover{background:#b7791f33}
 body.theme #keelNotice{background:#fff7e6;color:#5c3d07;border-color:#d69e2e}
+
+/* One review component across Change, the map sidebar and Skyline. */
+keel-pr-issues{display:grid;gap:10px;min-width:0;padding:14px;background:var(--surface-1);border:1px solid var(--border-strong);border-radius:14px;color:var(--text);font:13px/1.45 system-ui;overflow-wrap:anywhere}
+#list keel-pr-issues,#city keel-pr-issues{padding:11px;margin:0 0 14px}
+keel-pr-issues :is(.pr-heading,.pr-scopes,.pr-actions){display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+keel-pr-issues .pr-heading{justify-content:space-between}
+keel-pr-issues .pr-heading b{font-size:15px}
+keel-pr-issues .pr-heading span{color:var(--text-2);font-size:12px}
+:is(#city,#list,#changeHome) keel-pr-issues button{border:1px solid var(--border-strong);border-radius:8px;background:transparent;color:var(--text-2);cursor:pointer;white-space:normal;padding:7px 9px;font:600 12px/1.3 system-ui}
+:is(#city,#list,#changeHome) keel-pr-issues button:is(:hover,:focus-visible,[aria-pressed=true]){background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
+:is(#city,#list,#changeHome) keel-pr-issues [data-copy-group]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+keel-pr-issues .pr-actions button{flex:1 1 auto}
+#changeHome keel-pr-issues .pr-actions button{flex:none}
+keel-pr-issues button:disabled{opacity:.55}
+keel-pr-issues [role=status]{color:var(--text-2)}
+keel-pr-issues [role=status]:empty,keel-pr-issues [hidden]{display:none}
+keel-pr-issues textarea{padding:8px;background:var(--bg);color:var(--text);width:100%;min-height:120px}
+keel-pr-issues .pr-rows{max-height:clamp(165px,27vh,340px);overflow:auto;overscroll-behavior:contain}
+keel-pr-issues .pr-row{display:flex;gap:8px;align-items:start;justify-content:space-between;padding:10px 4px 10px 0;border-top:1px solid var(--border)}
+keel-pr-issues .pr-row button{flex:none}
+keel-pr-issues summary{cursor:pointer;font-weight:600}
+keel-pr-issues summary span{display:block;color:var(--bad);font-size:11px;text-transform:uppercase;letter-spacing:.03em;margin-bottom:3px}
+keel-pr-issues summary::marker{color:var(--text-3)}
+keel-pr-issues summary small,#city keel-pr-issues summary small{display:block;font:12px/1.45 var(--mono);color:var(--text-3);white-space:normal;margin-top:3px}
+keel-pr-issues .pr-row p{font-weight:400;color:var(--text-2);margin:6px 0}
