@@ -2,7 +2,7 @@
 # keel in a container. Two stages: the first builds the viewer bundle and the release wheel,
 # the second keeps only Python, git and the installed wheel (which brings its own Node runtime).
 #
-#   docker build -t keel .
+#   docker build -t keel .            (or use a release image: ghcr.io/saheersk/keel)
 #   docker run --rm -v "$PWD:/repo:ro" -v "$PWD/.keel-map:/out" keel analyze /repo --out /out --quiet
 #
 # See "Run in Docker" in the README for serving the map and comparing branches.
@@ -10,7 +10,9 @@
 ARG PYTHON_VERSION=3.12
 ARG NODE_VERSION=22
 
-FROM node:${NODE_VERSION}-bookworm-slim AS build
+# The viewer bundle and the wheel are the same on every CPU, so this stage runs on the build machine's own
+# platform even when the image is built for another one; only the runtime stage below is per platform.
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-bookworm-slim AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-pip python3-venv \
  && rm -rf /var/lib/apt/lists/*

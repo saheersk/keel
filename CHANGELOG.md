@@ -1,5 +1,14 @@
 # Keel releases
 
+## v2.24.0
+
+- **Ready-made Docker image:** every release now publishes `ghcr.io/saheersk/keel` for Intel and ARM, tagged with the exact version (`2.24.0`) and the minor line (`2.24`). There's no need to clone and build.
+- **Automatic releases:** pushing a `vX.Y.Z` tag runs a workflow that builds the wheel and installs it, then maps the example with no Node on the PATH and checks the wheel for local paths. It also tests the image before pushing it, and publishes the GitHub release. A pull request that changes the workflow or the Dockerfile runs the same checks and publishes nothing.
+- **"Partial map" notice:** when Node is missing or the TypeScript step fails, the viewer shows what was skipped and how to fix it. The Brief says "Partial map" instead of "API only", and REPORT.md says the same at the top.
+- **No Node needed without TypeScript:** a repository with no TypeScript or JavaScript no longer needs Node or gets a notice. A `KEEL_NODE` that points nowhere now counts as "no Node" instead of crashing.
+- **Rail tips:** hovering a side tab shows what it answers. The tip sits beside the rail instead of over the next tab.
+- The image's build stage runs on the build machine's own platform, so the ARM image builds quickly.
+
 ## v2.23.0
 
 - **Maps no longer lose their screens after a Node failure.** If Node was missing or the TypeScript step failed, keel cached the empty result, and later runs kept showing no screens even after Node was fixed. Such a run is no longer cached.

@@ -50,6 +50,27 @@ const fs = require("node:fs");
     const rail=await page.evaluate(()=>[...document.querySelector('#tabs').children].map(e=>e.className==='railGroup'?'['+e.textContent+']':e.dataset.tab));
     assert.equal(rail[0],'[Explore]');
     assert(rail.indexOf('[Review]')>0 && rail.indexOf('[Review]')<rail.indexOf('issues'),rail.join(' '));
+    assert.equal(await page.locator('#keelNotice').count(),0,'a complete map shows no Partial map notice');
+    {
+      // A map made without Node says so, and rail tips sit beside the rail instead of over the next tab.
+      const partial=await browser.newPage({viewport:{width:1280,height:800}});
+      partial.on("pageerror", e => errors.push(e.message));
+      await partial.addInitScript(() => {
+        localStorage.setItem("keel.introSeen","1");
+        Object.defineProperty(window,"KEEL",{set(g){g.notices=["Node.js was not found."];Object.defineProperty(window,"KEEL",{value:g,writable:true})},configurable:true});
+      });
+      await partial.goto(pathToFileURL(path.join(dir,"index.html")).href+"?view=map");
+      await partial.waitForSelector('#keelNotice');
+      assert.match(await partial.textContent('#keelNotice'),/Partial map\. Node\.js was not found\./);
+      await partial.hover('#tabs button[data-tab=brief]');
+      await partial.waitForSelector('#controlHelp:not([hidden])');
+      const tip=await partial.evaluate(()=>({left:document.querySelector('#controlHelp').getBoundingClientRect().left,rail:document.querySelector('#tabs').getBoundingClientRect().right,text:document.querySelector('#controlHelp').textContent}));
+      assert(tip.left>=tip.rail-1,'rail tip covers the rail: '+JSON.stringify(tip));
+      assert.match(tip.text,/summary/);
+      await partial.click('#keelNotice button');
+      assert.equal(await partial.locator('#keelNotice').count(),0);
+      await partial.close();
+    }
     await page.click('#moreTools');
     assert.equal(await page.getAttribute('#moreTools','aria-expanded'),'true');
     await page.click('#toolMenu [data-tool=focus]');

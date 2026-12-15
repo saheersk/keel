@@ -417,6 +417,21 @@ const keelSearchKey = keelAppleKeys ? '⌘ K' : 'Ctrl + K';
 
 // Shared pointer and keyboard help, including controls that are rebuilt on selection.
 (() => {
+  // Parts of the code keel could not read (Node missing, the TypeScript step failed): say so above the map.
+  const notices=window.KEEL?.notices||[];
+  const noticeKey='keel.notice.'+(window.KEEL?.meta?.generated||'');
+  if(notices.length&&!sessionStorage.getItem(noticeKey)){
+    const box=document.createElement('div');
+    box.id='keelNotice';box.setAttribute('role','alert');
+    const text=document.createElement('p'),title=document.createElement('strong');
+    title.textContent='Partial map. ';
+    text.append(title,notices.join(' '));
+    const close=document.createElement('button');
+    close.type='button';close.textContent='Dismiss';
+    close.onclick=()=>{sessionStorage.setItem(noticeKey,'1');box.remove()};
+    box.append(text,close);
+    document.body.append(box);
+  }
   const tip=document.createElement('div');
   tip.id='controlHelp';
   tip.role='tooltip';
@@ -429,6 +444,19 @@ const keelSearchKey = keelAppleKeys ? '⌘ K' : 'Ctrl + K';
     motion:['Reduce motion','Stop automatic rotation and moving dots. Simulation results stay the same.','Restore motion','Allow moving dots and camera transitions again.'],
     present:['Present full screen','Hide the toolbar and panels. Press Esc to return.','Exit presentation','Return to the workspace.']
   };
+  // What each rail tab answers, shown beside the rail (the tab already shows its name).
+  const railHelp={
+    routes:'Follow each API from the screen that calls it to the code and data behind it.',
+    brief:'A short summary of what this repository is and what needs attention.',
+    explore:'Every unit in the map: screens, endpoints, functions and tables.',
+    people:'Who changed which code, from git history.',
+    work:'What to fix first, ranked by risk.',
+    impact:'What this change touches and what it may break.',
+    tests:'Which endpoints and code the tests reach.',
+    issues:'Problems keel found in the code, by severity.',
+    evidence:'Errors, history and other evidence from the running system.',
+    compare:'What differs between environments.'
+  };
   let active, timer;
   function hide(){
     clearTimeout(timer);
@@ -440,7 +468,8 @@ const keelSearchKey = keelAppleKeys ? '⌘ K' : 'Ctrl + K';
     const button=event.target.closest?.('#top button,#tabs button,#atlas-zoom button,[data-eye],.sys-zoom button,#right button[title],#right button[data-help]');
     if(!button || button===active)return;
     hide();
-    const tool=tools[button.dataset.tool];
+    const tab=button.dataset.tab;
+    const tool=tools[button.dataset.tool]||(railHelp[tab]&&[button.querySelector('.l')?.textContent||tab,railHelp[tab]]);
     const offset=tool?.length===4&&button.getAttribute('aria-pressed')==='true'?2:0;
     if(button.title){button.dataset.help=button.title;button.removeAttribute('title')}
     const title=tool?.[offset]||button.dataset.help||button.getAttribute('aria-label')||button.querySelector('.l')?.textContent;
@@ -453,8 +482,14 @@ const keelSearchKey = keelAppleKeys ? '⌘ K' : 'Ctrl + K';
       label.textContent=title;
       tip.replaceChildren(label,tool?.[offset+1]||'');
       tip.hidden=false;
-      tip.style.left=Math.max(8,Math.min(innerWidth-tip.offsetWidth-8,rect.left+(rect.width-tip.offsetWidth)/2))+'px';
-      tip.style.top=(rect.bottom+tip.offsetHeight+12<innerHeight?rect.bottom+8:rect.top-tip.offsetHeight-8)+'px';
+      if(button.closest('#tabs')){
+        // Rail tabs: beside the rail, so the tip never covers the next tab.
+        tip.style.left=(rect.right+10)+'px';
+        tip.style.top=Math.max(8,Math.min(innerHeight-tip.offsetHeight-8,rect.top+(rect.height-tip.offsetHeight)/2))+'px';
+      }else{
+        tip.style.left=Math.max(8,Math.min(innerWidth-tip.offsetWidth-8,rect.left+(rect.width-tip.offsetWidth)/2))+'px';
+        tip.style.top=(rect.bottom+tip.offsetHeight+12<innerHeight?rect.bottom+8:rect.top-tip.offsetHeight-8)+'px';
+      }
       button.setAttribute('aria-describedby',tip.id);
     },180);
   }
