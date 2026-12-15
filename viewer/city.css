@@ -127,9 +127,12 @@
 #city .city-bot-talk p{color:#dbe8f6;font-size:14px;line-height:1.5}
 #city .city-bot-row{display:flex;gap:6px;margin-top:11px}
 #city .city-bot-row button{padding:7px 12px}
-#city .city-bot-row [data-tour-next]{color:#072722;background:var(--mood);border-color:var(--mood)}
-#city .city-bot-row [data-tour-end]{margin-left:auto;border-color:transparent;background:transparent;color:var(--soft)}
-#city .city-bot-row button:disabled{opacity:.4;cursor:default}
+#city .city-bot-row{align-items:center}
+#city .city-bot-bar{flex:1;height:3px;border-radius:2px;background:#ffffff1a;overflow:hidden}
+#city .city-bot-bar i{display:block;height:100%;width:100%;background:var(--mood);transform-origin:left;animation:city-progress 2s linear forwards}
+#city .city-bot.held .city-bot-bar i{animation-play-state:paused}
+#city .city-bot-row [data-tour-end]{border-color:transparent;background:transparent;color:var(--soft);padding:4px 6px}
+@keyframes city-progress{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @keyframes city-bob{50%{transform:translateY(-7px)}}
 @keyframes city-pulse{50%{transform:scale(1.12);opacity:.12}}
 @keyframes city-blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
@@ -142,4 +145,4 @@ body.motion #city .city-bot *{animation:none!important}
  #city .city-bot-talk p{font-size:13px}
 }
 /* Filled buttons keep dark text on hover and focus. */
-#city button[aria-pressed=true]:hover,#city button[aria-pressed=true]:focus-visible,#city [data-flight]:hover,#city [data-flight]:focus-visible,#city .city-bot-row [data-tour-next]:hover,#city .city-bot-row [data-tour-next]:focus-visible{color:#072722;filter:brightness(1.1)}
+#city button[aria-pressed=true]:hover,#city button[aria-pressed=true]:focus-visible,#city [data-flight]:hover,#city [data-flight]:focus-visible{color:#072722;filter:brightness(1.1)}

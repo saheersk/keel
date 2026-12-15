@@ -306,48 +306,78 @@
     // A library with a known vulnerability leaks: drops fall from its pipes and pool under its tank.
     const drops=new T.InstancedMesh(new T.SphereGeometry(.1,8,6),new T.MeshBasicMaterial({color:0xff5d6c}),120);
     drops.frustumCulled=false;drops.count=0;drops.instanceMatrix.setUsage(T.DynamicDrawUsage);plumbing.add(drops);
+    const puddles=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,24),new T.MeshBasicMaterial({color:0xff3b4f,transparent:true,opacity:.42,depthWrite:false}),40);
+    puddles.count=0;plumbing.add(puddles);
     if(pm?.tanks.some(t=>t.vulnerable)){
       const pools=pm.tanks.filter(t=>t.vulnerable);
       const pool=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,28),new T.MeshBasicMaterial({color:0xff3b4f,transparent:true,opacity:.35}),pools.length);
       pools.forEach((t,i)=>pool.setMatrixAt(i,new T.Matrix4().makeScale(t.r*1.9,.02,t.r*1.9).setPosition(t.x,.01,t.z)));
       plumbing.add(pool);
     }
-    // A pipe rises out of one district, arcs low over the city and drops into the other. Two directions between
-    // the same districts are drawn side by side.
-    function pipeCurve(a,b,lift=0){
-      const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz)||1,nx=-dz/len*.7,nz=dx/len*.7;
-      const from=vec(a.x+dx/len*2.2+nx,.25+lift,a.z+dz/len*2.2+nz),to=vec(b.x-dx/len*2.2+nx,.25,b.z-dz/len*2.2+nz);
-      const top=2.1+len*.12+lift;
-      return new T.CubicBezierCurve3(from,vec(from.x,top,from.z).lerp(to,.18).setY(top),vec(to.x,top,to.z).lerp(from,.18).setY(top),to);
+    // Pipes run underground like water mains: down a riser under a manhole, along the street grid with elbow
+    // joints, and up into the other district. Each pipe gets its own lane and depth so they do not overlap.
+    const STEEL=0x7d93ab,FITTING=0x2b3a4c,LEAK=0xd8414f;
+    const joints=new T.InstancedMesh(new T.SphereGeometry(1,12,8),basic,600);joints.count=0;
+    const holes=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,20),basic,200);holes.count=0;
+    joints.userData.fitting=holes.userData.fitting=true;
+    plumbing.add(joints,holes);
+    // A see-through layer of earth just under the streets: pipes below it read as underground.
+    const earth=new T.Mesh(new T.PlaneGeometry(220,220),new T.MeshBasicMaterial({color:0x06101c,transparent:true,opacity:.55,depthWrite:false}));
+    earth.rotation.x=-Math.PI/2;earth.position.y=-.75;earth.material.opacity=.32;plumbing.add(earth);
+    // Mains follow the streets between districts (every district sits on a 12-unit grid, so streets run on
+    // the half lines). A pipe rises through a manhole at the edge of each district.
+    function main(a,b,lane,depth,top=.05,topB=.05){
+      const y=-1.3-depth,edge=5.7;
+      // the street beside A that faces B, and the street beside B that faces A
+      const sx=a.x+(b.x<a.x-.5?-edge:edge)+lane,sz=b.z+(a.z<b.z-.5?-edge:edge)+lane;
+      const pts=[vec(sx,top,a.z+lane),vec(sx,y,a.z+lane),vec(sx,y,sz),vec(b.x+lane,y,sz),vec(b.x+lane,topB,sz)];
+      const path=new T.CurvePath();
+      const corners=[];
+      for(let k=1;k<pts.length;k++){
+        if(pts[k].distanceTo(pts[k-1])<1e-3)continue;
+        path.add(new T.LineCurve3(pts[k-1],pts[k]));
+        if(k<pts.length-1)corners.push(pts[k]);
+      }
+      return {path,corners,ends:[pts[0],pts.at(-1)]};
+    }
+    function place(m,x,y,z,r,h,color){m.setMatrixAt(m.count,new T.Matrix4().makeScale(r,h??r,r).setPosition(x,y,z));m.setColorAt(m.count,new T.Color(color));m.count++}
+    function lay(route,radius,color,opacity,data){
+      const material=new T.MeshBasicMaterial({color,transparent:opacity<1,opacity});
+      pipeMaterials.push(material);
+      const tube=new T.Mesh(new T.TubeGeometry(route.path,Math.max(24,route.path.curves.length*18),radius,8,false),material);
+      tube.userData={pipe:true,...data};plumbing.add(tube);
+      if(opacity<.3)return;
+      for(const c of route.corners)if(joints.count<joints.instanceMatrix.count)place(joints,c.x,c.y,c.z,radius*1.55,null,FITTING);
+      for(const e of route.ends)if(e.y<.5&&holes.count<holes.instanceMatrix.count){
+        place(holes,e.x,.03,e.z,Math.max(.22,radius*2.2),.05,0x0b1522);
+        place(holes,e.x,.06,e.z,Math.max(.14,radius*1.5),.04,color);
+      }
     }
     function drawPlumbing(pick){
       for(const o of [...plumbing.children])if(o.userData.pipe){plumbing.remove(o);o.geometry.dispose()}
       for(const m of pipeMaterials)m.dispose();pipeMaterials.length=0;
+      joints.count=holes.count=0;
       const flows=[];
       if(!pm)return flows;
       const near=d=>!pick||pick===d;
       const most=pm.pipes[0]?.files||1;
-      for(const p of pm.pipes.slice(0,48)){
+      pm.pipes.slice(0,48).forEach((p,i)=>{
         const on=near(p.from)||near(p.to);
-        const curve=pipeCurve(p.from,p.to);
-        const material=new T.MeshBasicMaterial({color:p.from.color,transparent:true,opacity:on?.78:.1});
-        pipeMaterials.push(material);
-        const tube=new T.Mesh(new T.TubeGeometry(curve,40,.06+.24*Math.sqrt(p.files/most),8,false),material);
-        tube.userData={pipe:true,link:p};plumbing.add(tube);
-        if(on)flows.push({curve,color:p.from.color});
-      }
+        const route=main(p.from,p.to,((i%7)-3)*.42,(i%4)*.38);
+        lay(route,.06+.2*Math.sqrt(p.files/most),on?STEEL:0x34465a,on?.95:.18,{link:p});
+        if(on)flows.push({curve:route.path,color:p.from.color});
+      });
       const top=pm.tanks[0]?.lib.files||1;
+      let k=0;
       for(const t of pm.tanks)for(const [d,files] of t.users.slice(0,t.vulnerable?6:3)){
         if(t.index>=12&&!t.vulnerable||pick&&pick!==d)continue;
-        const from=vec(t.x,t.h+.1,t.z),to=vec(d.x,.3,d.z);
-        const top2=Math.max(t.h,2)+1.2+Math.hypot(d.x-t.x,d.z-t.z)*.08;
-        const curve=new T.CubicBezierCurve3(from,vec(from.x,top2,from.z),vec(to.x,top2,to.z).lerp(from,.3).setY(top2),to);
-        const material=new T.MeshBasicMaterial({color:t.color,transparent:true,opacity:t.vulnerable?.85:.5});
-        pipeMaterials.push(material);
-        const tube=new T.Mesh(new T.TubeGeometry(curve,40,(t.vulnerable?.05:.03)+.09*Math.sqrt(files/top),6,false),material);
-        tube.userData={pipe:true,tank:t,district:d,files};plumbing.add(tube);
-        flows.push({curve,color:t.color,leak:t.vulnerable});
+        const route=main(t,d,((k%5)-2)*.3,1.6+(k%3)*.3,.05);k++;
+        lay(route,(t.vulnerable?.07:.04)+.08*Math.sqrt(files/top),t.vulnerable?LEAK:0x8e7a63,t.vulnerable?1:.7,{tank:t,district:d,files});
+        flows.push({curve:route.path,color:t.vulnerable?0xff6b78:t.color,leak:t.vulnerable});
       }
+      joints.instanceMatrix.needsUpdate=holes.instanceMatrix.needsUpdate=true;
+      if(joints.instanceColor)joints.instanceColor.needsUpdate=true;
+      if(holes.instanceColor)holes.instanceColor.needsUpdate=true;
       return flows;
     }
     function paint(mode,pick,trace){
@@ -398,7 +428,10 @@
         // Lights run from the package that is imported to the package that imports it.
         const flows=drawPlumbing(pick?.packages?pick:null);
         paths=flows.slice(0,160).map(({curve,color},i)=>{dots.setColorAt(i,new T.Color(color));return curve.getSpacedPoints(40)});
-        leaks=flows.filter(f=>f.leak).flatMap(f=>[.22,.45,.68,.86].map(u=>f.curve.getPoint(u))).slice(0,40);
+        leaks=flows.filter(f=>f.leak).flatMap(f=>[.3,.45,.6,.75].map(u=>f.curve.getPointAt(u))).filter(p=>p.y<-1).slice(0,40);
+        puddles.count=leaks.length;
+        leaks.forEach((p,i)=>puddles.setMatrixAt(i,new T.Matrix4().makeScale(.55,.02,.55).setPosition(p.x,p.y-1.25,p.z)));
+        puddles.instanceMatrix.needsUpdate=true;
         dots.count=paths.length;
         if(dots.instanceColor)dots.instanceColor.needsUpdate=true;
         return;
@@ -421,7 +454,7 @@
       drops.count=plumbing.visible?Math.min(120,leaks.length*3):0;
       for(let i=0;i<drops.count;i++){
         const src=leaks[i%leaks.length],f=(t*.00042+i*.37)%1;
-        drops.setMatrixAt(i,m.makeTranslation(src.x+(i%3-1)*.05,src.y*(1-f*f),src.z));
+        drops.setMatrixAt(i,m.makeTranslation(src.x+(i%3-1)*.05,src.y-.12-f*f*1.1,src.z));
       }
       if(drops.count)drops.instanceMatrix.needsUpdate=true;
       paths.forEach((path,i)=>{
@@ -541,7 +574,7 @@
       const dt=Math.max(0,Math.min(50,t-(prev||t)));prev=t;
       if(!w||!h)return;
       if(!paused)time+=dt;
-      if(tour && !paused && t>=flightAt){
+      if(tour && !tour.held && t>=flightAt){
         if(tour.i+1<tour.stops.length)showStop(tour.i+1);else stopFlight();
       }
       if(move){
@@ -595,12 +628,13 @@
     // The tour: Keel, a ring-shaped guide, flies through the city and says in plain words what each stop means.
     // Its face follows the news: happy, curious, worried or proud.
     let tour=null;
+    const STOP=2000;
     const bot=document.createElement("div");bot.className="city-bot";bot.hidden=true;
     bot.innerHTML=`<div class="city-bot-face" aria-hidden="true"><svg viewBox="0 0 80 80"><circle class="halo" cx="40" cy="40" r="30"/><circle class="ring" cx="40" cy="40" r="25"/>
       <ellipse class="eye" cx="32" cy="37" rx="3.3" ry="4.4"/><ellipse class="eye" cx="48" cy="37" rx="3.3" ry="4.4"/>
       <path class="brow"/><path class="brow"/><path class="mouth"/></svg></div>
       <div class="city-bot-talk" role="status" aria-live="polite"><small></small><strong></strong><p></p>
-      <div class="city-bot-row"><button data-tour-back>Back</button><button data-tour-next>Next</button><button data-tour-end>End tour</button></div></div>`;
+      <div class="city-bot-row"><span class="city-bot-bar"><i></i></span><button data-tour-end>End tour</button></div></div>`;
     dialog.append(bot);
     const FACES={
       happy:{mouth:"M29 47 Q40 57 51 47",brows:["M27 29 Q32 26 36 29","M44 29 Q48 26 53 29"]},
@@ -653,9 +687,9 @@
       if(s.mode&&s.mode!==mode){mode=s.mode;fit()}
       paint();
       const turn=cam.angle+.32;
-      if(s.at)fly({x:s.at.x,y:2.4,z:s.at.z,zoom:Math.min(3.2,span/Math.max(18,16*w/h)),angle:turn,tilt:.57},1900);
-      else if(s.tank)fly({x:s.tank.x,y:1,z:s.tank.z,zoom:2.3,angle:turn,tilt:.72},1900);
-      else fly({x:cx,y:1.8,z:cz,zoom:1,angle:turn,tilt:.66},1900);
+      if(s.at)fly({x:s.at.x,y:2.4,z:s.at.z,zoom:Math.min(3.2,span/Math.max(18,16*w/h)),angle:turn,tilt:.57},900);
+      else if(s.tank)fly({x:s.tank.x,y:1,z:s.tank.z,zoom:2.3,angle:turn,tilt:.72},900);
+      else fly({x:cx,y:1.8,z:cz,zoom:1,angle:turn,tilt:.66},900);
       const face=FACES[s.mood]||FACES.happy;
       bot.className="city-bot mood-"+s.mood;bot.hidden=false;dialog.classList.add("touring");
       const [b1,b2]=bot.querySelectorAll(".brow");b1.setAttribute("d",face.brows[0]);b2.setAttribute("d",face.brows[1]);
@@ -663,24 +697,25 @@
       bot.querySelector("small").textContent=(i+1)+" of "+tour.stops.length;
       bot.querySelector("strong").textContent=s.title;
       bot.querySelector("p").textContent=s.say;
-      bot.querySelector("[data-tour-back]").disabled=i===0;
-      bot.querySelector("[data-tour-next]").textContent=i+1===tour.stops.length?"Finish":"Next";
-      // Time to read: about three words a second, never less than six seconds.
-      flightAt=performance.now()+Math.max(6000,2000+s.say.split(/\s+/).length*330);
+      // The tour drives itself: two seconds a stop. Pause holds it.
+      flightAt=performance.now()+STOP;
+      const bar=bot.querySelector(".city-bot-bar i");
+      bar.style.animation="none";void bar.offsetWidth;bar.style.animation="";
+      bot.classList.toggle("held",!!tour.held);
+      wake();
       wake();
     }
     function startTour(){
       resetPick();
-      tour={stops:tourStops(),i:0};flight=1;
+      tour={stops:tourStops(),i:0,held:false};flight=1;
       $("[data-flight]").textContent="Stop tour";
       showStop(0);
     }
-    bot.querySelector("[data-tour-back]").onclick=()=>tour&&tour.i>0&&showStop(tour.i-1);
-    bot.querySelector("[data-tour-next]").onclick=()=>{if(!tour)return;if(tour.i+1<tour.stops.length)showStop(tour.i+1);else stopFlight()};
     bot.querySelector("[data-tour-end]").onclick=()=>stopFlight();
     function home(){
       stopFlight();resetPick();
-      fly({angle:.54+Math.round((cam.angle-.54)/(2*Math.PI))*2*Math.PI,tilt:.66,x:cx,y:1.8,z:cz,zoom:1});
+      // Packages mode looks further down, into the streets where the pipes run.
+      fly({angle:.54+Math.round((cam.angle-.54)/(2*Math.PI))*2*Math.PI,tilt:mode==="packages"?.98:.66,x:cx,y:mode==="packages"?-.6:1.8,z:cz,zoom:1});
     }
     function zoom(factor){stopFlight();fly({zoom:clamp(cam.zoom*factor,.6,10)},240)}
     const title=b=>b.files.length===1?b.files[0][0].split("/").pop():b.district.label+" · "+b.files.length+" files";
@@ -998,7 +1033,13 @@
     };
     const pause=$("[data-pause]");
     pause.textContent=paused?"Play":"Pause";
-    pause.onclick=()=>{paused=!paused;if(paused)stopFlight();pause.textContent=paused?"Play":"Pause";wake()};
+    pause.onclick=()=>{
+      paused=!paused;
+      // During the tour, Pause holds the current stop; Play moves on two seconds later.
+      if(tour){tour.held=paused;flightAt=performance.now()+STOP;bot.classList.toggle("held",paused)}
+      else if(paused)stopFlight();
+      pause.textContent=paused?"Play":"Pause";wake();
+    };
     canvas.onwheel=e=>{
       e.preventDefault();stopFlight();
       cam.zoom=clamp(cam.zoom*Math.exp(-e.deltaY*.0013),.6,10);

@@ -40,19 +40,27 @@ const path = require("node:path");
     await city.locator(".city-list button", {hasText:"@shop/web"}).click();
     assert.match(await city.locator(".city-drawer").innerText(), /Uses 1 library with a known security problem/);
 
-    // The tour: Keel talks through each stop and looks worried at the leak.
+    // The tour drives itself, two seconds a stop, and looks worried at the leak. Pause holds it.
     await city.locator("[data-flight]").click();
     const bot = city.locator(".city-bot");
     await bot.waitFor();
     assert.equal(await bot.locator("strong").innerText(), "Hi, I'm Keel");
-    const moods = [];
-    for(let i=0; i<12 && await bot.isVisible(); i++){
-      moods.push((await bot.getAttribute("class")).replace("city-bot mood-","") + ":" + await bot.locator("strong").innerText());
-      await bot.locator("[data-tour-next]").click();
+    assert.equal(await bot.locator("[data-tour-next], [data-tour-back]").count(), 0);
+    await city.locator("[data-pause]").click();
+    const held = await bot.locator("strong").innerText();
+    await page.waitForTimeout(2600);
+    assert.equal(await bot.locator("strong").innerText(), held, "Pause holds the tour");
+    await city.locator("[data-pause]").click();
+    const moods = [], started = Date.now();
+    while(await bot.isVisible() && Date.now() - started < 40000){
+      const mood = (await bot.getAttribute("class")).replace(/city-bot mood-(\w+).*/, "$1") + ":" + await bot.locator("strong").innerText().catch(() => "");
+      if(moods.at(-1) !== mood) moods.push(mood);
+      await page.waitForTimeout(200);
     }
     assert(moods.includes("worried:A leaking pipe"), moods.join(", "));
     assert.equal(moods.at(-1), "proud:That's the tour");
-    await bot.waitFor({state:"hidden"});
+    const seconds = (Date.now() - started) / 1000;
+    assert(seconds < moods.length * 2.6 + 3, "about two seconds a stop, took " + seconds + "s for " + moods.length);
     assert.deepEqual(network, []);
     assert.deepEqual(errors, []);
     console.log("Packages, leak and tour checks passed");
