@@ -1,5 +1,13 @@
 # Keel releases
 
+## v2.23.0
+
+- **Maps no longer lose their screens after a Node failure.** If Node was missing or the TypeScript step failed, keel cached the empty result, and later runs kept showing no screens even after Node was fixed. Such a run is no longer cached.
+- **Rail grouped like the workspaces:** the side tabs sit under Explore (Flows, Brief, Units, People) and Review (Health, PR map, Tests, Issues, Monitor). A `ui.tabOrder` in `keel.json` still wins.
+- **Skyline hover is easier to see:** the tower under the pointer lights up and gets a white outline.
+- **Skyline on phones:** districts are named by their last folder, so more labels fit, and the search box reads "Search".
+- **Key 4 fix:** opening Skyline with the 4 key no longer types "4" into its search box.
+
 ## v2.22.0
 
 - **Run keel in Docker.** A two-stage `Dockerfile` builds the viewer and the release wheel, then ships a small runtime image with Python, git and keel's own Node runtime. It runs as a non-root user.

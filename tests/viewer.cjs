@@ -46,6 +46,10 @@ const fs = require("node:fs");
     await page.click('[data-box=api40]');
     assert(await page.locator(".sys-port").evaluate(el=>el.scrollTop>1000));
     await page.click('button[data-view=3d]'.replace("=3d",'="3d"'));
+    // The rail is split like the workspaces: Explore tabs, then Review tabs.
+    const rail=await page.evaluate(()=>[...document.querySelector('#tabs').children].map(e=>e.className==='railGroup'?'['+e.textContent+']':e.dataset.tab));
+    assert.equal(rail[0],'[Explore]');
+    assert(rail.indexOf('[Review]')>0 && rail.indexOf('[Review]')<rail.indexOf('issues'),rail.join(' '));
     await page.click('#moreTools');
     assert.equal(await page.getAttribute('#moreTools','aria-expanded'),'true');
     await page.click('#toolMenu [data-tool=focus]');

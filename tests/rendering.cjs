@@ -71,6 +71,8 @@ const path = require("node:path");
     const city=page.locator("#city");
     await city.locator("canvas").waitFor();
     await city.locator(".city-loading").waitFor({state:"detached"});
+    if(await city.locator("input").inputValue())throw new Error("the 4 key that opened Skyline was typed into its search box");
+    if(await page.evaluate(()=>innerWidth<=520)&&await city.locator("input").getAttribute("placeholder")!=="Search")throw new Error("Skyline search placeholder is too long for a phone");
     // Hovering a tower names it; find one by sweeping the middle of the city.
     let named=false;
     for(let x=520;x<=840&&!named;x+=16)for(let y=330;y<=560&&!named;y+=16){
