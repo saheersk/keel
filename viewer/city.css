@@ -216,3 +216,6 @@ body.motion #city .city-bot *{animation:none!important}
 #city .city-pr .reviewBack{display:inline-block;color:var(--mint);margin-bottom:6px}
 #city .city-pr .mergeRow .mr-title{white-space:normal;overflow-wrap:anywhere}
 #city .city-pr .mergeRow .mr-meta{font-weight:400}
+/* With a side panel open, its first line says where you are; the floating hint line steps aside. */
+#city.paneled .city-guide{display:none}
+#city .city-pr .city-pr-status{margin:0 0 8px;padding:7px 10px;border-radius:9px;background:#5fffd714;color:#bff9e8;font:600 13px/1.4 system-ui}

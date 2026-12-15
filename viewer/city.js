@@ -432,8 +432,10 @@
         if(!trace&&!piping&&mode==="changes"&&focus&&!pick&&!focus.has(b))b.shown=Math.max(.3,b.h*.2);
         // A journey lowers the towers it does not pass through.
         if(!trace&&journey&&!pick&&!journey.towers.has(b))b.shown=Math.max(.3,b.h*.2);
-        if(!trace&&!piping&&b.alert!==!!b.issues.length){
-          b.alert=!!b.issues.length;
+        // In Journeys red means "people get stuck here", so issue roofs stay plain there.
+        const alert=!!b.issues.length&&(trace||mode!=="journeys");
+        if(!trace&&!piping&&b.alert!==alert){
+          b.alert=alert;
           staticMesh.setColorAt(b.roof,b.alert?new T.Color(0xff4057):parts[b.roof][1]);
           staticMesh.instanceColor.needsUpdate=true;
         }
@@ -585,6 +587,18 @@
       }
     };
     $("[data-exit]").onclick=()=>dialog.close();
+    // While a side panel is open, the hint line moves to the top of the panel instead of floating under the city.
+    const hintLine=$(".city-guide");
+    function syncGuide(){
+      const panel=$(".city-pr");
+      dialog.classList.toggle("paneled",!panel.hidden);
+      if(panel.hidden)return;
+      let line=panel.querySelector(".city-pr-status");
+      if(!line){line=document.createElement("p");line.className="city-pr-status";line.setAttribute("role","status");(panel.querySelector("h2")||panel.firstChild)?.after(line)}
+      line.textContent=hintLine.textContent;line.hidden=!hintLine.textContent;
+    }
+    new MutationObserver(syncGuide).observe(hintLine,{childList:true,characterData:true,subtree:true});
+    new MutationObserver(syncGuide).observe($(".city-pr"),{attributes:true,attributeFilter:["hidden"],childList:true});
     dialog.onclose=finish;
     if(!blocks.length){$(".city-guide").textContent="No mapped units to display.";return}
     let world;
@@ -614,14 +628,37 @@
       $(".city-labels").append(btn);
       return {btn,d,highest:d.yard?Math.max(2,...pm.tanks.map(t=>t.h)):Math.max(...d.blocks.map(b=>b.h))};
     });
+    // An open side panel or drawer covers part of the city. Aim at the middle of what is still open: the view
+    // eases aside by half the panel, so what you picked never sits behind it.
+    let shift={x:0,y:0},easing=false;
+    function covered(){
+      const box=canvas.getBoundingClientRect(),out={r:0,b:0};
+      for(const el of [$(".city-pr"),drawer]){
+        if(el.hidden)continue;
+        const rc=el.getBoundingClientRect();
+        if(!rc.width||!rc.height)continue;
+        if(rc.width<box.width*.6&&rc.left>box.left+box.width*.4)out.r=Math.max(out.r,box.right-rc.left);
+        else out.b=Math.max(out.b,box.bottom-rc.top);
+      }
+      return out;
+    }
+    let cover={r:0,b:0};
     function position(){
       const {angle,tilt,x,y,z,zoom}=cam;
+      cover=covered();
+      const goal={x:cover.r/2,y:cover.b/2};
+      shift.x+=(goal.x-shift.x)*(reduced?1:.22);shift.y+=(goal.y-shift.y)*(reduced?1:.22);
+      easing=Math.abs(goal.x-shift.x)>.5||Math.abs(goal.y-shift.y)>.5;
+      if(!easing)shift={...goal};
+      const unit=span/w/zoom,offX=shift.x*unit,offY=shift.y*unit;
       camera.position.set(x+70*Math.sin(angle),y+70*Math.tan(tilt),z+70*Math.cos(angle));
       camera.lookAt(x,y,z);
-      camera.left=-span/2;camera.right=span/2;
-      camera.top=span*h/w/2;camera.bottom=-camera.top;
+      camera.left=-span/2+offX;camera.right=span/2+offX;
+      camera.top=span*h/w/2-offY;camera.bottom=-span*h/w/2-offY;
       camera.zoom=zoom;camera.updateProjectionMatrix();camera.updateMatrixWorld();
-      const occupied=[];
+      // Labels also keep clear of the color key.
+      const occupied=[],key=$(".city-key"),frame=canvas.getBoundingClientRect();
+      if(!key.hidden&&key.offsetWidth){const k=key.getBoundingClientRect();occupied.push({l:k.left-frame.left-6,r:k.right-frame.left+6,t:k.top-frame.top-6,b:k.bottom-frame.top+6})}
       for(const {btn,d,highest} of labels){
         const piping=mode==="packages"&&pm;
         if(d.yard&&!piping){btn.hidden=true;continue}
@@ -629,11 +666,15 @@
         btn.style.setProperty("--district",mode==="issues"||mode==="changes"?"#5d7189":hex(d.color));
         point.set(d.x,(piping&&!d.yard?Math.max(.35,highest*.22):highest)+.6,d.z).project(camera);
         const x=(point.x+1)*w/2,y=(1-point.y)*h/2;
-        const narrow=w<=520,edge=narrow?40:66;
-        const visible=(!pick||piping&&pick.packages) && y>115&&y<h-95&&x>edge&&x<w-edge&&!occupied.some(p=>Math.abs(x-p.x)<(narrow?96:155)&&Math.abs(y-p.y)<(narrow?34:42));
+        // Measure each label once; a label that would overlap a bigger district's label, run off the screen or sit
+        // under a panel is hidden. Districts come biggest first, so the bigger one keeps its name.
+        if(!btn._w){btn.hidden=false;btn._w=btn.offsetWidth||120;btn._h=btn.offsetHeight||30}
+        const box={l:x-btn._w/2-6,r:x+btn._w/2+6,t:y-btn._h-4,b:y+4};
+        const visible=(!pick||piping&&pick.packages) && box.t>112&&box.b<h-Math.max(90,cover.b)&&box.l>8&&box.r<w-8-cover.r
+          &&!occupied.some(o=>box.l<o.r&&box.r>o.l&&box.t<o.b&&box.b>o.t);
         btn.hidden=!visible;
         if(visible){
-          occupied.push({x,y});
+          occupied.push(box);
           btn.style.transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px) translate(-50%,-100%)';
         }
       }
@@ -659,10 +700,10 @@
         if(u===1)move=null;
         dirty=true;
       }
-      if(dirty)position();
+      if(dirty||easing)position();
       world.render(time);
       $(".city-loading")?.remove();
-      if(!paused||move||flight)wake();
+      if(!paused||move||flight||easing)wake();
     }
     function fly(to,ms=660){
       if(reduced){Object.assign(cam,to);dirty=true}
@@ -925,7 +966,7 @@
           swatch("#8a96a8","Testing tool","tank"),
           ...(pm.tanks.some(t=>t.vulnerable)?[swatch("#ff4f5e","Known security problem (leaking)","tank")]:[])]
         :[swatch("#76baff","Each color is one part of the code"),swatch("#83baff","Taller tower: more code","tall"),swatch("#62ffdf","Moving light: code that calls other code","dot")];
-      if((trace||mode!=="packages"&&mode!=="issues")&&(trace?.towers||blocks).some(b=>b.issues.length))
+      if((trace||mode!=="packages"&&mode!=="issues"&&mode!=="journeys")&&(trace?.towers||blocks).some(b=>b.issues.length))
         rows.unshift(swatch("#ff455c",trace||mode==="districts"?"Red tower · issue found":mode==="changes"&&G.diff?"Red ring and roof · PR issue":"Red roof · issue found"));
       const key=$(".city-key");
       key.hidden=!rows.length;
@@ -1496,7 +1537,7 @@
       if(!w||!h)return;
       // Phones name a district by its last folder and keep the search box short.
       const narrow=w<=520;
-      for(const {btn,d} of labels)btn.textContent=narrow?d.label.split("/").filter(Boolean).pop()||d.label:d.label;
+      for(const {btn,d} of labels){btn.textContent=narrow?d.label.split("/").filter(Boolean).pop()||d.label:d.label;btn._w=0}
       search.placeholder=narrow?"Search":"Find a file or function…";
       const scale=Math.min(devicePixelRatio,1.6,Math.sqrt(2400000/(w*h)));
       renderer.setPixelRatio(scale);renderer.setSize(w,h,false);
