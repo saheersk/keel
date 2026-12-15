@@ -143,10 +143,10 @@
   pane.onclick=e=>{
     const id=e.target.closest('[data-unit]')?.dataset.unit;
     if(id){
-      if(document.body.classList.contains('focus'))$('#tools [data-tool=focus]').click();
+      if(document.body.classList.contains('focus'))$('[data-tool=focus]').click();
       select(id,{reveal:false});
     }
-    if(document.body.classList.contains('focus') && (e.target.closest('#flowTests')||e.target.closest('#showAll')))$('#tools [data-tool=focus]').click();
+    if(document.body.classList.contains('focus') && (e.target.closest('#flowTests')||e.target.closest('#showAll')))$('[data-tool=focus]').click();
     if(e.target.closest('#flowTests'))select(route.id,{dtab:'tests',reveal:false});
     if(e.target.closest('#showAll')){goTab('explore');select(route.id);window.keelAtlas.showFlow(route.id)}
     if(e.target.closest('#walkNow')){select(route.id);startTour()}
@@ -200,16 +200,39 @@ const keelSearchKey = keelAppleKeys ? '⌘ K' : 'Ctrl + K';
     present:'M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5',
     motion:'M3 6h6m-7 6h5m-4 6h6M11 5l10 7-10 7Z',
     share:'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
-    help:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17v.5'
+    help:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17v.5',
+    more:'M5 12h.01M12 12h.01M19 12h.01'
   };
   const icon=k=>`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${symbols[k]}"/></svg>`;
   const bar=document.createElement('div');bar.id='tools';
   const MOD_KEY=keelAppleKeys?'⌘':'Ctrl';
   const labels={search:`Search everything (${MOD_KEY} K)`,share:'Copy a link to this view',focus:'Focus on the current view',theme:'Light theme',motion:'Reduce motion',present:'Present full screen',help:'Keyboard shortcuts (?)'};
-  bar.innerHTML=Object.keys(labels).map(k=>`<button data-tool="${k}" title="${labels[k]}" aria-label="${labels[k]}">${icon(k)}${k==='search'?`<kbd>${MOD_KEY} K</kbd>`:''}</button>`).join('');
+  // Search stays in the bar. Everything else sits in one menu so the toolbar stays short.
+  bar.innerHTML=`<button data-tool="search" title="${labels.search}" aria-label="${labels.search}">${icon('search')}<kbd>${MOD_KEY} K</kbd></button>`+
+    `<button id="moreTools" title="More: link, focus, theme, motion, present, shortcuts" aria-label="More options" aria-haspopup="true" aria-expanded="false" aria-controls="toolMenu">${icon('more')}</button>`;
   $('#top').append(bar);
+  const menu=document.createElement('div');menu.id='toolMenu';menu.hidden=true;menu.setAttribute('aria-label','More options');
+  menu.innerHTML=Object.keys(labels).filter(k=>k!=='search').map(k=>`<button data-tool="${k}" title="${labels[k]}">${icon(k)}<span>${labels[k]}</span></button>`).join('');
+  body.append(menu);
+  const moreButton=$('#moreTools');
+  const showMenu=open=>{
+    menu.hidden=!open;moreButton.setAttribute('aria-expanded',String(open));
+    if(!open)return;
+    const r=moreButton.getBoundingClientRect();
+    menu.style.top=Math.round(r.bottom+6)+'px';
+    menu.style.right=Math.max(6,Math.round(innerWidth-r.right))+'px';
+    menu.querySelector('button').focus();
+  };
+  moreButton.onclick=e=>{e.stopPropagation();showMenu(menu.hidden)};
+  document.addEventListener('pointerdown',e=>{if(!menu.hidden&&!e.target.closest('#toolMenu,#moreTools'))showMenu(false)});
+  menu.addEventListener('keydown',e=>{
+    const items=[...menu.querySelectorAll('button')],i=items.indexOf(document.activeElement);
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();showMenu(false);moreButton.focus()}
+    else if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();items[(i+(e.key==='ArrowDown'?1:items.length-1))%items.length].focus()}
+  });
+  addEventListener('resize',()=>showMenu(false));
   bar.querySelector('[data-tool=search]').setAttribute('aria-keyshortcuts',keelAppleKeys?'Meta+K':'Control+K');
-  const flag=(k,on)=>{body.classList.toggle(k,on);bar.querySelector('[data-tool='+k+']').setAttribute('aria-pressed',on)};
+  const flag=(k,on)=>{body.classList.toggle(k,on);document.querySelector('#toolMenu [data-tool='+k+']').setAttribute('aria-pressed',on)};
   const theme=on=>{
     flag('theme',on);window.keelAtlas?.draw();root.style.colorScheme=on?'light':'dark';
     if(state.view==='3d'){graph.backgroundColor(on?'#edf2f7':'#0b0e15');graph.linkColor(graph.linkColor());window.keel.repaint?.()}
@@ -252,6 +275,8 @@ const keelSearchKey = keelAppleKeys ? '⌘ K' : 'Ctrl + K';
     share:()=>shareView(),help:()=>showHelp()
   };
   bar.onclick=e=>{const k=e.target.closest('button')?.dataset.tool;if(k)actions[k]()};
+  // Theme and motion are toggles you may flip together; the other items close the menu.
+  menu.onclick=e=>{const k=e.target.closest('button')?.dataset.tool;if(!k)return;if(k!=='theme'&&k!=='motion')showMenu(false);actions[k]()};
   const index=[];
   const add=(title,kind,run,extra='')=>index.push({title,kind,run,match:(title+' '+kind+' '+extra).toLowerCase()});
   for(const k of ['share','focus','theme','motion','present','help'])add(labels[k],'Workspace',actions[k]);
@@ -327,7 +352,7 @@ const keelSearchKey = keelAppleKeys ? '⌘ K' : 'Ctrl + K';
   }
   // ? : every shortcut on one card
   const help=document.createElement('dialog');help.className='helpDialog';help.setAttribute('aria-label','Keyboard shortcuts');
-  const keys=[['Views',[['1','Map'],['2','3D'],['3','System']]],
+  const keys=[['Views',[['1','Map'],['2','3D'],['3','System'],['4','Skyline']]],
     ['Find',[[`${MOD_KEY} K`,'Search everything'],['/','Search this list'],['Esc','Close, or go up a level']]],
     ['Walk through a request',[['← →','Previous or next step'],['Space','Play or pause']]],
     ['Map',[['+ −','Zoom'],['0','Fit everything'],['Backspace','Up one level']]],
@@ -807,7 +832,7 @@ const keelSearchKey = keelAppleKeys ? '⌘ K' : 'Ctrl + K';
     controls.lastChild.disabled=!localStorage.getItem(layoutKey);
     modal.append(controls,make('p','Resize the panel edges or swap the inspector and navigation. Save a layout for this project in this browser.'));
     const mod=keelAppleKeys?'⌘':'Ctrl';
-    for(const [keys,what] of [[keelSearchKey,'Search everything'],['1 / 2 / 3','Map, 3D, simulation'],['Alt + 1 / 2 / 3','Explore, review, simulate'],['F','Focus'],['+ / − / 0','Zoom or fit the map'],['← / →','Move through canvas items or walkthrough steps'],['Enter','Open a highlighted item'],[mod+' + Z / Shift + Z','Undo or redo workspace changes'],['Esc','Go back or close']]){
+    for(const [keys,what] of [[keelSearchKey,'Search everything'],['1 / 2 / 3 / 4','Map, 3D, simulation, Skyline'],['Alt + 1 / 2 / 3','Explore, review, simulate'],['F','Focus'],['+ / − / 0','Zoom or fit the map'],['← / →','Move through canvas items or walkthrough steps'],['Enter','Open a highlighted item'],[mod+' + Z / Shift + Z','Undo or redo workspace changes'],['Esc','Go back or close']]){
       const line=make('div',null,'keyLine');line.append(make('span',what),make('kbd',keys));modal.append(line);
     }
   };

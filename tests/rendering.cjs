@@ -67,9 +67,18 @@ const path = require("node:path");
       assert.equal(fits,"","Toolbar at "+width+"px");
     }
     await page.setViewportSize({width:1352,height:900});
-    await page.locator('#views [data-view="city"]').click();
+    await page.keyboard.press("4");
     const city=page.locator("#city");
     await city.locator("canvas").waitFor();
+    await city.locator(".city-loading").waitFor({state:"detached"});
+    // Hovering a tower names it; find one by sweeping the middle of the city.
+    let named=false;
+    for(let x=520;x<=840&&!named;x+=16)for(let y=330;y<=560&&!named;y+=16){
+      await page.mouse.move(x,y);await page.waitForTimeout(20);
+      named=await city.locator(".city-tip").isVisible();
+    }
+    assert(named,"Hovering a tower shows its name");
+    assert.equal(await city.locator("canvas").evaluate(c=>c.style.cursor),"pointer");
     await city.locator("[data-flight]").click();
     await city.locator("[data-mode=issues]").click();
     await city.locator("input").fill("checkout");
