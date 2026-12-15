@@ -1,0 +1,18 @@
+# Map a repository and serve the viewer on http://127.0.0.1:7357
+#
+#   KEEL_REPO=/path/to/your/repo docker compose -f docker/compose.yaml up --build
+#
+# The repository is mounted read-only. The map is written to KEEL_OUT (default ./.keel-map).
+# The port is published on 127.0.0.1 only: the viewer shows your code and can run git comparisons.
+services:
+  keel:
+    build:
+      context: ..
+    image: keel:local
+    command: ["analyze", "/repo", "--out", "/out", "--serve", "--port", "7357", "--quiet"]
+    user: "${KEEL_UID:-10001}:${KEEL_GID:-10001}"
+    volumes:
+      - "${KEEL_REPO:-..}:/repo:ro"
+      - "${KEEL_OUT:-./.keel-map}:/out"
+    ports:
+      - "127.0.0.1:7357:7357"

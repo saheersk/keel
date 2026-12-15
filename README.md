@@ -24,7 +24,7 @@ Install the release wheel with [pipx](https://pipx.pypa.io), which gives keel it
 `keel` command on your PATH. The unrelated PyPI package named `keel` is a different tool.
 
 ```bash
-pipx install https://github.com/saheersk/keel/releases/download/v2.21.0/keel_code_map-2.21.0-py3-none-any.whl
+pipx install https://github.com/saheersk/keel/releases/download/v2.22.0/keel_code_map-2.22.0-py3-none-any.whl
 keel --version
 ```
 
@@ -36,7 +36,7 @@ Or inside a virtual environment of your own (plain `pip install` outside one is 
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.21.0/keel_code_map-2.21.0-py3-none-any.whl
+python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.22.0/keel_code_map-2.22.0-py3-none-any.whl
 ```
 
 The wheel includes the viewer and TypeScript library. Pip installs a third-party
@@ -52,6 +52,50 @@ git clone https://github.com/saheersk/keel && cd keel
 npm install            # TypeScript parser + builds viewer/vendor.js
 pip install -e .       # puts `keel` on your PATH (or use `python3 -m keel`)
 ```
+
+### Run in Docker
+
+Use the image when you would rather not install Python or Node on the machine, or to run keel the same way on every laptop and build agent. The `Dockerfile` has two stages: the first builds the viewer and the release wheel, and the final image keeps only Python, git and keel with its own Node runtime. It runs as a non-root user.
+
+```bash
+git clone https://github.com/saheersk/keel && cd keel
+docker build -t keel .
+```
+
+Map a repository. Mount it read-only and write the map to a separate folder. On Linux, pass your own user so the files belong to you.
+
+```bash
+cd /path/to/your/repo && mkdir -p .keel-map
+docker run --rm --user "$(id -u):$(id -g)" \
+  -v "$PWD:/repo:ro" -v "$PWD/.keel-map:/out" \
+  keel analyze /repo --out /out --quiet
+```
+
+Open `.keel-map/index.html` in a browser, and add `.keel-map/` to your `.gitignore`: a map contains your code. Add `--base main` to compare your branch with `main`, `--architecture` for schema, messaging and contracts, and `--fail-on high` to use the exit code in CI. A comparison reads history from the mounted repository, so mount the whole repository, not a subfolder.
+
+Serve the viewer, including the PR map's branch picker:
+
+```bash
+docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:7357:7357 \
+  -v "$PWD:/repo:ro" -v "$PWD/.keel-map:/out" \
+  keel analyze /repo --out /out --serve --quiet
+```
+
+Then open http://127.0.0.1:7357/. Inside the container keel listens on all interfaces (`KEEL_HOST=0.0.0.0`), so **publish the port on `127.0.0.1` as shown**. The viewer shows your code, and its comparison endpoints run git. They also refuse requests that do not come from a page on this machine.
+
+With Compose, from the keel folder:
+
+```bash
+mkdir -p .keel-map
+KEEL_REPO=/path/to/your/repo KEEL_OUT="$PWD/.keel-map" KEEL_UID="$(id -u)" KEEL_GID="$(id -g)" \
+  docker compose -f docker/compose.yaml up --build
+```
+
+Build options:
+- `--build-arg KEEL_EXTRAS=` leaves out the optional architecture parsers.
+- `--build-arg PYTHON_VERSION=3.13` changes the Python base.
+
+The image keeps no state between runs. Its analysis cache lives in `/tmp` inside the container.
 
 ## Set it up with an AI agent
 
@@ -205,7 +249,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: saheersk/keel@v2.21.0
+      - uses: saheersk/keel@v2.22.0
 ```
 
 ### Bitbucket Cloud pull requests

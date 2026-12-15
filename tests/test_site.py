@@ -35,3 +35,38 @@ def test_big_map_loads_light_and_unpacks_the_same(tmp_path, monkeypatch):
     got = json.loads(subprocess.run([node, "-e", run], capture_output=True, text=True, check=True).stdout)
     assert got["e"] == edges
     assert all(c is not None for c in got["cc"])
+
+
+def test_bind_host_defaults_to_loopback_and_accepts_a_container_address(monkeypatch):
+    import pytest
+
+    from keel import site
+    monkeypatch.delenv("KEEL_HOST", raising=False)
+    assert site.bind_host() == "127.0.0.1"
+    monkeypatch.setenv("KEEL_HOST", "0.0.0.0")
+    assert site.bind_host() == "0.0.0.0"
+    monkeypatch.setenv("KEEL_HOST", "example.invalid")
+    with pytest.raises(SystemExit, match="KEEL_HOST"):
+        site.bind_host()
+
+
+def test_container_server_still_refuses_git_requests_from_other_hosts(built, tmp_path, monkeypatch):
+    import http.client
+    import json
+
+    from keel import site
+    monkeypatch.setenv("KEEL_HOST", "0.0.0.0")
+    out = tmp_path / "map"
+    site.write(built, out)
+    server = site.start(out, 0, open_browser=True, repo=tmp_path)
+    try:
+        port = server.server_address[1]
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/index.html")
+        assert conn.getresponse().status == 200
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/__keel/refs", headers={"Host": "keel.example:80"})
+        response = conn.getresponse()
+        assert response.status == 403 and json.loads(response.read())["error"] == "local requests only"
+    finally:
+        server.shutdown()
