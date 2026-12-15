@@ -24,7 +24,7 @@ Install the release wheel with [pipx](https://pipx.pypa.io), which gives keel it
 `keel` command on your PATH. The unrelated PyPI package named `keel` is a different tool.
 
 ```bash
-pipx install https://github.com/saheersk/keel/releases/download/v2.16.0/keel_code_map-2.16.0-py3-none-any.whl
+pipx install https://github.com/saheersk/keel/releases/download/v2.20.0/keel_code_map-2.20.0-py3-none-any.whl
 keel --version
 ```
 
@@ -36,7 +36,7 @@ Or inside a virtual environment of your own (plain `pip install` outside one is 
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.16.0/keel_code_map-2.16.0-py3-none-any.whl
+python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.20.0/keel_code_map-2.20.0-py3-none-any.whl
 ```
 
 The wheel includes the viewer and TypeScript library. Pip installs a third-party
@@ -205,8 +205,40 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: saheersk/keel@v2.16.0
+      - uses: saheersk/keel@v2.20.0
 ```
+
+### Bitbucket Cloud pull requests
+
+Use a trusted build image with the Keel 2.19 wheel, Git and the architecture extras installed. A report-only example for `bitbucket-pipelines.yml` follows.
+
+```yaml
+clone:
+  depth: full
+pipelines:
+  pull-requests:
+    '**':
+      - step:
+          name: Keel impact
+          script:
+            - python -I -m keel.bitbucket --fail-on breaking
+```
+
+The report compares the merge base with the source commit, even when Pipelines checks out a temporary merge. Omit `--fail-on` for an advisory report or use `risky` for the stricter gate. No API token is needed to print the report.
+
+For **trusted same-repository builds only**, add `--comment` and configure a secured repository access token in `KEEL_BITBUCKET_TOKEN` with pull request read and write permissions. Set `KEEL_BITBUCKET_BOT_UUID` to the posting identity's exact UUID including braces. Keel checks both branch tips and updates the bot's marked comment. Never put a write token in a job whose pipeline or scripts can be edited by untrusted contributors. Fork reviews should remain report-only. Bitbucket Data Center is outside this integration.
+
+### Keel Skyline
+
+Choose **Skyline** or open the generated viewer with `?view=city`. Drag to orbit, Shift-drag to pan and scroll to zoom. **Fly through** visits districts. Select a building to isolate a representative path. Each numbered tower is a unit. Select a step to change the caller or destination. **Fit** frames the path. **Back to building** lists its files, issues and connections. Choose **Path** beside any function to follow it. Search also accepts file paths. Press Escape to return to the skyline.
+
+Districts group nearby source paths. Building height reflects mapped unit count. Large districts combine adjacent files into at most 49 buildings. Moving lights show a sample of inferred links, not measured traffic. Use **Issues** to highlight towers with findings. **PR impact** highlights changes and affected units when a comparison is loaded. Green includes added, modified and removed units. Use the guide on a flagged step to review the suggested fix.
+
+A path follows mapped edges without executing your project. Automatic expansion stops at 12 hops per direction, avoids cycles and excludes test and removed edges. Pick alternatives to explore other branches up to 32 units. The viewer computes paths in the browser from the loaded graph.
+
+### Measuring viewer performance
+
+With Playwright and Chrome available, run `node bench/frames.cjs maps/shop` on a generated map. Pass additional map directories to compare projects. The benchmark samples browser animation callbacks for three seconds per view at 1440 × 900 and 2× pixel density. Review both mean FPS and the 95th-percentile frame interval. This does not measure GPU presentation or startup time.
 
 ## Activity, history and infrastructure costs
 

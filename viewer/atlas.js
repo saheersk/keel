@@ -319,14 +319,18 @@
   // ------------------------------------------------------------ state, camera, drawing
   const S = {
     lens: localStorage.getItem("keel.mapLens") || "folders", tests: false, stack: [], view: null, L: null,
-    cam: { x: 0, y: 0, k: 1 }, anim: null, alpha: 1, hover: null, pulse: null, dirty: true, mounted: false, pr: !!G.diff,
+    cam: { x: 0, y: 0, k: 1 }, anim: null, alpha: 1, hover: null, pulse: null, mounted: false, pr: !!G.diff,
   };
   let cv, ctx, wrap, dpr = 1;
-  const vw = () => cv.clientWidth, vh = () => cv.clientHeight;
+  let frameWidth, frameHeight, queued = 0;
+  const vw = () => frameWidth || cv.clientWidth, vh = () => frameHeight || cv.clientHeight;
   const toScreen = (x, y) => [(x - S.cam.x) * S.cam.k + vw() / 2, (y - S.cam.y) * S.cam.k + vh() / 2];
   const toWorld = (sx, sy) => [(sx - vw() / 2) / S.cam.k + S.cam.x, (sy - vh() / 2) / S.cam.k + S.cam.y];
   const fitCam = (b, pad = 1.08) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2, k: Math.max(.001,Math.min(vw() / (b.w * pad), vh() / (b.h * pad), 1.55)) });
-  const draw = () => { S.dirty = true; };
+  // Coalesce input events. An idle map has no frame callbacks.
+  function draw() {
+    if (!queued && S.mounted && document.body.dataset.view === "map") queued = requestAnimationFrame(frame);
+  }
 
   let future=[];
   function open(view, { from, traversing=false } = {}) {
@@ -438,14 +442,14 @@
     if(maxW)ctx.fillText(s,x,y,Math.max(1,maxW));else ctx.fillText(s,x,y);
   }
   function frame(t) {
-    requestAnimationFrame(frame);
+    queued = 0;
     if (!S.mounted || document.body.dataset.view !== "map" || !cv.clientWidth) return;
+    const w = frameWidth = cv.clientWidth, h = frameHeight = cv.clientHeight;
     if (S.anim) S.anim.step(t);
-    if (S.alpha < 1) { S.alpha = Math.min(1, (t - S.fade) / 220); S.dirty = true; }
-    if (S.pulse && t - S.pulse.t < 1600) S.dirty = true;
-    if (!S.dirty && !S.anim) return;
-    S.dirty = false;
-    const w = vw(), h = vh();
+    const reduced = document.body.classList.contains("motion");
+    if (S.alpha < 1) S.alpha = reduced ? 1 : Math.max(0, Math.min(1, (t - S.fade) / 220));
+    if (S.pulse && (reduced || t - S.pulse.t >= 1600)) S.pulse = null;
+    if (S.anim || S.alpha < 1 || S.pulse) draw();
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
@@ -481,7 +485,8 @@
       const dy = (by - ay) * .5 || 40 * k;
       const curve=new Path2D();curve.moveTo(ax,ay);curve.bezierCurveTo(ax,ay+dy,bx,by-dy,bx,by);
       ctx.stroke(curve);
-      S.strokes.push({curve,l,a,b});
+      S.strokes.push({curve,l,a,b,left:Math.min(ax,bx)-6,right:Math.max(ax,bx)+6,
+        top:Math.min(ay,by,ay+dy,by-dy)-6,bottom:Math.max(ay,by,ay+dy,by-dy)+6});
       // a dot where the call leaves and where it lands, as on the Flows cards
       if (k > .3 && (on || !hi)) {
         const r = Math.max(2, Math.min(4, 3 * Math.sqrt(k)));
@@ -573,10 +578,15 @@
     ctx.globalAlpha = 1;
     drawOverview();
     tip();
+    frameWidth = frameHeight = undefined;
   }
   const fmt = (n) => (n >= 10000 ? Math.round(n / 1000) + "k" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n));
 
   // ------------------------------------------------------------ hover card
+  const overview = document.createElement("canvas");
+  overview.width = 320;
+  overview.height = 198;
+  let overviewBox, overviewColors;
   function drawOverview(){
     const mini=$("#overviewMap"), box=S.L.box, {x,y,k}=S.cam;
     mini.hidden=vw()<530 || (k<=fitCam(box).k*1.06 && S.L.items.length<18);
@@ -584,11 +594,19 @@
     const pen=mini.getContext("2d");
     const scale=Math.min(300/box.w,178/box.h);
     const dx=160-(box.x+box.w/2)*scale,dy=99-(box.y+box.h/2)*scale;
-    pen.clearRect(0,0,320,198);
-    for(const i of S.L.items){
-      pen.fillStyle=FC[i.floor];
-      pen.fillRect(dx+i.x*scale,dy+i.y*scale,i.w*scale,i.h*scale);
+    const colors = FC.join();
+    if (overviewBox !== box || overviewColors !== colors) {
+      overviewBox = box;
+      overviewColors = colors;
+      const layer = overview.getContext("2d");
+      layer.clearRect(0,0,320,198);
+      for (const i of S.L.items) {
+        layer.fillStyle = FC[i.floor];
+        layer.fillRect(dx+i.x*scale,dy+i.y*scale,i.w*scale,i.h*scale);
+      }
     }
+    pen.clearRect(0,0,320,198);
+    pen.drawImage(overview,0,0);
     pen.strokeStyle="#fff";pen.lineWidth=3;
     pen.strokeRect(dx+(x-vw()/2/k)*scale,dy+(y-vh()/2/k)*scale,vw()/k*scale,vh()/k*scale);
     mini.onclick=e=>animate({k,x:(e.offsetX*320/mini.clientWidth-dx)/scale,y:(e.offsetY*198/mini.clientHeight-dy)/scale},200);
@@ -719,6 +737,7 @@
       if (drag) {
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+        if (moved) S.anim = null;
         S.cam.x = drag.cam.x - dx / S.cam.k; S.cam.y = drag.cam.y - dy / S.cam.k; draw();
         return;
       }
@@ -726,7 +745,7 @@
       if(!h&&!S.anim){
         const x=e.clientX-r.left,y=e.clientY-r.top;
         ctx.save();ctx.lineWidth=12;
-        const edge=S.strokes?.find(item=>ctx.isPointInStroke(item.curve,x*dpr,y*dpr));
+        const edge=S.strokes?.find(item=>x>=item.left && x<=item.right && y>=item.top && y<=item.bottom && ctx.isPointInStroke(item.curve,x*dpr,y*dpr));
         ctx.restore();S.edge=edge?{...edge,x,y}:null;tip();
       }else S.edge=null;
       if (h !== S.hover) { S.hover = h; cv.style.cursor = h ? "pointer" : "grab"; draw(); }
@@ -860,7 +879,7 @@
       const t0 = performance.now();
       open({ lens: S.lens, g: lens(S.lens).root });
       window.keelAtlas.buildMs = Math.round(performance.now() - t0);
-      requestAnimationFrame(frame);
+      draw();
     } else { syncScope(); draw(); }
   }
   // open the Map at the part a System-view box stands for

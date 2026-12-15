@@ -117,16 +117,45 @@
 
   function withoutChange() {
     const saved = (G.reviews || []).length, live = !!state.refs;
+    const nodes = G.nodes || [];
+    const stages = [
+      ['Screens', 'page', '#75b6ff'], ['APIs', 'endpoint', '#5edac4'],
+      ['Tables', 'table', '#efb777'], ['Tests', 'test', '#b6a1ff']
+    ];
+    const levels = stages.map(([label,kind,color],i) => {
+      const count = nodes.filter(n=>n.kind===kind).length;
+      return `<g transform="translate(0 ${i*39})" stroke="${color}">
+        <path d="M14 60 113 16 212 60 113 104Z" fill="var(--surface-1)"/>
+        <path d="M14 60 113 16 212 60 113 104Z" fill="currentColor" style="color:${color}" fill-opacity=".13"/>
+        <path d="M40 72 138 28M88 93 188 49M89 27 188 71" opacity=".35"/>
+        <path d="M212 60H241" stroke-dasharray="3 3"/><circle cx="212" cy="60" r="3" fill="${color}"/>
+        <text x="252" y="65" stroke="none" fill="var(--text)">${label}</text>
+        <text x="375" y="65" stroke="none" text-anchor="end" fill="var(--text)">${count.toLocaleString()}</text>
+      </g>`;
+    }).join('');
     return `<div class="ch-wrap ch-start">
-      <div class="ch-kicker">${esc(name)}</div>
-      <h1 class="ch-title">What will your change break?</h1>
-      <p class="ch-lead">Compare your branch with the one you ship from. Keel lists the customer actions, tables and untested code it touches, and any new problems.</p>
-      <div class="ch-steps">
-        ${saved || live ? `<button class="primary" data-act="review">${live ? 'Pick two branches to compare' : `Open ${plural(saved, 'saved comparison')}`}</button>` : ''}
-        <div class="ch-cmd"><small>From your project folder</small><code>keel analyze . --base main --serve</code><button data-act="copycmd">Copy</button></div>
-        <p class="ch-hint">Replace <code>main</code> with your production branch. In CI, the GitHub Action posts the same summary on every pull request.</p>
+      <section class="ch-overview">
+        <div>
+          <div class="ch-kicker">${esc(G.meta?.branch || 'Repository overview')}</div>
+          <h1 class="ch-title">${esc(name)}</h1>
+          <p class="ch-lead">${nodes.length.toLocaleString()} mapped units · ${(G.edges||[]).length.toLocaleString()} connections</p>
+          <div class="ch-actions"><button class="primary" data-act="launch" data-mode="map">Explore map</button>
+          <button data-act="launch" data-mode="3d">View in 3D</button></div>
+        </div>
+        <svg viewBox="0 0 398 232" role="img" aria-label="Mapped counts by type"><title>Mapped counts by type</title>${levels}</svg>
+      </section>
+      <div class="ch-choices">
+        <section class="ch-steps">
+          <h2>Review a change</h2>
+          <p class="ch-hint">Compare against the branch you ship from to find affected features, new issues and tests to rerun.</p>
+          ${saved || live ? `<button class="primary" data-act="review">${live ? 'Compare branches' : `Open ${plural(saved, 'saved comparison')}`}</button>` : ''}
+          <div class="ch-cmd"><small>Run in your project folder with your production branch</small><code>keel analyze . --base main --serve</code><button data-act="copycmd">Copy</button></div>
+          <span class="ch-status" role="status"></span>
+        </section>
+        <section class="ch-shortcuts"><h2>Investigate</h2>
+          ${[['issues','Review issues','See impact and suggested fixes'],['tests','Check coverage','Find tests and gaps'],['system','Simulate traffic','Explore load and failures']].filter(([id])=>id==='system'||$('#tabs [data-tab="'+id+'"]')).map(([id,label,hint])=>`<button data-act="launch" data-mode="${id}">${label}<small>${hint}</small></button>`).join('')}
+        </section>
       </div>
-      <div class="ch-actions"><button class="quiet" data-act="close">Explore the whole map instead</button><span class="ch-status" role="status"></span></div>
     </div>`;
   }
 
@@ -153,11 +182,14 @@
     root.innerHTML = d ? withChange() : withoutChange();
     root.hidden = false;
     document.body.classList.add('changeOpen');
+    if (state.view === '3d') K.graph.pauseAnimation();
     root.scrollTop = 0;
   }
   function close() {
+    if (root.hidden) return;
     root.hidden = true;
     document.body.classList.remove('changeOpen');
+    document.dispatchEvent(new Event('keel:uncover'));
   }
   btn.onclick = () => (root.hidden ? open() : close());
   const spaces = $('#top .spaces');
@@ -169,6 +201,17 @@
   const copy = (text, done) => navigator.clipboard?.writeText(text).then(() => say(done), () => say('Copy failed: select and copy by hand.'));
   root.addEventListener('click', e => {
     const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'launch') {
+      const mode = e.target.closest('[data-mode]').dataset.mode;
+      close();
+      localStorage.setItem(skipKey, '1');
+      applyView(['3d','system'].includes(mode) ? mode : 'map');
+      if (mode === 'tests' || mode === 'issues') {
+        document.body.classList.remove('fold');
+        goTab(mode);
+      }
+      return;
+    }
     if (act === 'close') { close(); if (!d) localStorage.setItem(skipKey, '1'); return; }
     if (act === 'copy') return copy(markdown(), 'Copied. Paste it into the pull request.');
     if (act === 'copycmd') return copy('keel analyze . --base main --serve', 'Copied.');
@@ -188,7 +231,7 @@
 
   // Open first when there is a change to explain, or once per project when there is none.
   const params = new URLSearchParams(location.search);
-  const deepLink = location.hash || params.has('tab') || params.has('architecture') || params.has('n') || params.has('focus');
+  const deepLink = location.hash || ['view','walk','simulate'].some(k=>params.has(k)) || params.has('tab') || params.has('architecture') || params.has('n') || params.has('focus');
   const example = G.meta?.example;
   if (!deepLink && (d || (!example && !localStorage.getItem(skipKey)))) open();
   window.keelChange = {open, close, markdown};
