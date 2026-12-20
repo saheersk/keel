@@ -97,14 +97,30 @@
     return lines.join('\n');
   }
 
+  function comparisonTable(totals) {
+    if (!totals?.before || !totals.after) return '';
+    const fields = {units:'Units',screens:'Screens',endpoints:'APIs',tables:'Tables',tests:'Tests',issues:'Rule findings',high:'High severity'};
+    const rows = Object.entries(fields).map(([key,label]) => {
+      const a = totals.before[key], b = totals.after[key];
+      if (!Number.isFinite(a) || !Number.isFinite(b)) return '';
+      return `<tr><th scope="row">${label}</th><td>${a}</td><td>${b}</td><td>${b>a?'+':''}${b-a}</td></tr>`;
+    }).join('');
+    return rows ? `<details class="pr-compare"><summary>Before and after</summary>
+      <table><caption>Whole repository · rule counts exclude contract and traffic checks</caption>
+      <thead><tr><th>Metric</th><th>Before</th><th>After</th><th>Delta</th></tr></thead><tbody>${rows}</tbody></table></details>` : '';
+  }
+
   // The sidebar and Skyline rebuild their panels during navigation. Keep filters outside the DOM.
   class PRIssues extends HTMLElement {
     connectedCallback() {
       if (!d) return;
       const fresh = review.filter(x => x.fresh).length;
       this.innerHTML = `<div class="pr-heading"><b>${plural(review.length,'PR issue')}</b>
-        <span>${fresh} new · ${review.length-fresh} existing</span></div>`;
-      if (!review.length) return;
+        <span>${fresh} new · ${review.length-fresh} existing</span></div>${comparisonTable(d.totals)}`;
+      if (!review.length) {
+        this.insertAdjacentHTML('beforeend','<p>No findings in the mapped changes. Review the affected tests before merging.</p>');
+        return;
+      }
       this.insertAdjacentHTML('beforeend', `<div class="pr-scopes" role="group" aria-label="Combine issue categories">
         <button data-all>All ${review.length}</button>${[...categories].map(([key,count]) =>
           `<button data-category="${esc(key)}">${esc(categoryName(key))} ${count}</button>`).join('')}
@@ -120,7 +136,7 @@
         else if (btn.hasAttribute('data-new')) onlyNew = !onlyNew;
         else if (btn.hasAttribute('data-expand')) { this.expanded = !this.expanded; this.update(); return; }
         else if (btn.hasAttribute('data-copy-group')) return this.copy(this.rows);
-        else if (btn.hasAttribute('data-copy-one')) return this.copy([this.rows[btn.dataset.copyOne]]);
+        else if (btn.hasAttribute('data-copy-one')) return this.copy([this.rows[btn.dataset.copyOne]], btn);
         else return;
         this.expanded = true;
         filtered = review.filter(x => (!onlyNew || x.fresh) && (!selected.size || selected.has(x.category)));
@@ -143,22 +159,27 @@
       copy.disabled = !count;
       toggle.textContent = this.expanded ? 'Hide issues' : 'Review individually';
       toggle.setAttribute('aria-expanded',String(!!this.expanded));
-      $('[role=status]',this).textContent = count ? '' : 'No new issues in this selection.';
+      $('[role=status]',this).textContent = count ? '' : 'No matching findings. Choose All to reset the filters.';
       $('textarea',this).hidden = true;
       list.hidden = !this.expanded;
       list.innerHTML = !this.expanded ? '' : this.rows.map((x,i) => `<div class="pr-row">
-        <details><summary><span>${esc(x.severity)} · ${x.fresh?'New':'Existing'} · ${esc(categoryName(x.category))}</span>
+        <details><summary><span data-level="${esc(x.severity)}">${esc(x.severity)} · ${x.fresh?'New':'Existing'} · ${esc(categoryName(x.category))}</span>
           ${esc(x.title)}<small>${esc(x.location)}</small></summary>
-          ${x.detail?`<p>${esc(x.detail)}</p>`:''}${x.fix?`<p>${esc(x.fix)}</p>`:''}
+          ${x.detail?`<p><b>Evidence</b>${esc(x.detail)}</p>`:''}${x.fix?`<p class="pr-suggestion"><b>Suggested fix</b>${esc(x.fix)}</p>`:''}
           ${this.closest('#city') && byId.has(x.cause || x.node) ? `<button data-locate-issue="${esc(x.cause || x.node)}">Show in Skyline</button>`:''}</details>
         <button data-copy-one="${i}" aria-label="Copy fix prompt for ${esc(x.title)}">Copy fix</button></div>`).join('');
       list.scrollTop = 0;
     }
-    async copy(rows) {
+    async copy(rows, button) {
       const prompt = fixPrompt(rows), status = $('[role=status]',this), area = $('textarea',this);
       area.hidden = true;
       try {
         await navigator.clipboard.writeText(prompt);
+        if (button) {
+          button.textContent = 'Copied ✓';
+          clearTimeout(button.feedbackTimer);
+          button.feedbackTimer = setTimeout(() => {button.textContent = 'Copy fix'}, 2000);
+        }
         status.textContent = `Copied a fix prompt for ${plural(rows.length,'issue')}.`;
       } catch {
         area.value = prompt;

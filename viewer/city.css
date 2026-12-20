@@ -226,3 +226,58 @@ body.motion #city .city-bot *{animation:none!important}
 @media(min-width:721px) and (max-width:1440px){
  #city .city-pr{top:126px;max-height:calc(100% - 226px)}
 }
+
+/* Keep the scene visible above the mobile inspector. */
+#city .city-key summary{display:none}
+@media(max-width:720px){
+  #city .city-key{pointer-events:auto;padding:0;max-width:min(82vw,290px);z-index:2}
+  #city .city-key summary{display:list-item;padding:9px 12px;color:var(--soft);font:600 12px system-ui;cursor:pointer}
+  #city .city-key ul{padding:2px 12px 12px}
+  #city .city-key li{font-size:13px}
+}
+
+/* Skyline tools and the opt-in sample walkthrough. */
+#city .city-labels button{font-size:14px;max-width:194px}
+#city .city-tools{display:grid;place-items:center;padding:9px}
+#city .city-menu{position:absolute;top:62px;right:16px;padding:8px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px #0005}
+#city .city-menu button{display:block;width:100%;text-align:left;border-color:transparent}
+#city .city-menu small{margin:5px 12px}
+#city :is([data-return-ui],[data-sheet]){display:none;position:absolute;right:14px;z-index:6}
+#city.presenting>:not(canvas,.city-labels,[data-return-ui]){display:none!important}
+#city.presenting [data-return-ui]{display:block;top:16px}
+#city.presenting .city-labels{pointer-events:none}
+#city .city-lesson{border:1px solid #346d6a;background:#102c36;border-radius:12px;margin-bottom:12px;padding:14px}
+#city .city-lesson small{color:var(--mint);letter-spacing:.07em;font-size:11px;margin:0 0 7px}
+#city .city-lesson p{font:14px/1.5 system-ui;color:#e2eeff;margin:8px 0 12px}
+#city .city-lesson div{display:flex;flex-wrap:wrap;gap:6px}
+#city .city-lesson button{padding:7px 10px;font-size:13px}
+#city [data-advance]{background:var(--mint);color:#09232e}
+#city .city-lesson button:focus-visible{outline:2px solid white;outline-offset:2px}
+#city .city-controls svg,#city .city-menu svg{vertical-align:middle}
+#city .city-menu svg{margin-right:9px}
+@media(max-width:720px){
+ #city .city-labels button{font-size:12px;max-width:135px}
+ #city header{padding:10px 8px;gap:4px}
+ #city .city-brand{max-width:30vw}
+ #city .city-brand strong{font-size:clamp(12px,3.6vw,17px);white-space:nowrap}
+ #city .city-search input{width:26vw}
+ #city .city-tools{padding:7px}
+ #city .city-pr{height:36%;max-height:none}
+ #city:has(.city-pr:not([hidden]),.city-drawer:not([hidden])) [data-sheet]{display:block;bottom:calc(36% + 68px);padding:6px 10px}
+ #city:has(.city-drawer:not([hidden])) [data-sheet]{bottom:calc(36% + 10px)}
+ #city.tracing:has(.city-drawer:not([hidden])) [data-sheet]{bottom:calc(40% + 10px)}
+ #city.sheet-large :is(.city-pr,.city-drawer){height:min(68%,calc(100% - 216px))}
+ #city.sheet-large:has(.city-pr:not([hidden])) [data-sheet]{bottom:calc(min(68%,100% - 216px) + 68px)}
+ #city.sheet-large:has(.city-drawer:not([hidden])) [data-sheet]{bottom:calc(min(68%,100% - 216px) + 10px)}
+}
+#city .city-lesson [data-advance]:is(:focus-visible,:hover){background:#b2ffeb;color:#09232e}
+#city .city-lesson[data-stage="1"]~keel-pr-issues :is(.pr-scopes,.pr-actions),
+#city .city-lesson:is([data-stage="2"],[data-stage="3"])~keel-pr-issues :is(.pr-heading,.pr-compare),
+#city .city-lesson[data-stage="3"]~keel-pr-issues :is(.pr-scopes,[data-expand]),
+#city .city-lesson~.city-pr-title{display:none}
+#city .city-lesson~keel-pr-issues .pr-suggestion{margin-bottom:10px}
+@media(max-width:360px){
+ #city .city-controls button{padding-inline:7px}
+ #city .city-controls{gap:3px}
+ #city header button[data-exit]{padding-inline:6px}
+}

@@ -1577,3 +1577,19 @@ keel-pr-issues summary span{display:block;color:var(--bad);font-size:11px;text-t
 keel-pr-issues summary::marker{color:var(--text-3)}
 keel-pr-issues summary small,#city keel-pr-issues summary small{display:block;font:12px/1.45 var(--mono);color:var(--text-3);white-space:normal;margin-top:3px}
 keel-pr-issues .pr-row p{font-weight:400;color:var(--text-2);margin:6px 0}
+
+/* Findings must wrap inside narrow review panels, even for long file names. */
+keel-pr-issues .pr-row details{min-width:0;flex:1;overflow-wrap:anywhere}
+keel-pr-issues .pr-row summary span[data-level=medium]{color:var(--warn,#ffbc68)}
+keel-pr-issues .pr-row summary span[data-level=low]{color:var(--text-2)}
+keel-pr-issues .pr-row p b{display:block;margin-bottom:3px;color:var(--text)}
+keel-pr-issues .pr-suggestion{padding:10px 12px;background:var(--surface-2);border-left:2px solid var(--accent);border-radius:4px}
+#city keel-pr-issues .pr-row,#list keel-pr-issues .pr-row{display:grid;grid-template-columns:minmax(0,1fr)}
+#city keel-pr-issues .pr-row [data-copy-one],#list keel-pr-issues .pr-row [data-copy-one]{justify-self:start}
+#city keel-pr-issues .pr-rows{max-height:none;overflow:visible}
+keel-pr-issues .pr-compare{margin:8px 0;color:var(--text-2)}
+keel-pr-issues .pr-compare summary{cursor:pointer;color:var(--accent);font:600 13px/1.6 system-ui}
+keel-pr-issues .pr-compare table{border-collapse:collapse;width:100%;font:13px/1.5 system-ui;font-variant-numeric:tabular-nums}
+keel-pr-issues .pr-compare caption{text-align:left;font-size:12px;padding:6px 0}
+keel-pr-issues .pr-compare :is(th,td){text-align:right;border-bottom:1px solid var(--border);padding:5px 2px}
+keel-pr-issues .pr-compare th:first-child{text-align:left}

@@ -1,5 +1,12 @@
 # Keel releases
 
+## v2.28.0
+
+- Compare whole-repository counts before and after a PR. Filter down to new findings, inspect the evidence and copy an individual fix prompt with inline confirmation.
+- Open the Skyline toolbar menu to present a distraction-free view or save the current map with visible labels as a PNG. Press Escape to restore the controls.
+- Expand the mobile inspector, collapse the color key and read larger district labels with collision handling.
+- Try a guided checkout review on the landing page. The public sample includes two commits and a recorded 18-second walkthrough. Static demos no longer poll local Git endpoints.
+
 ## v2.27.1
 
 - **Nothing hides behind the side panel:** with a panel or tower details open, Skyline aims at the middle of the space that is still open, so the commit, journey or tower you picked stays in view. On phones, where the panel sits at the bottom, the view moves up instead.
