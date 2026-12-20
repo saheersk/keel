@@ -3,11 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>keel: see how your codebase flows</title>
+<title>Keel · See what a pull request changes</title>
 <meta name="description" content="keel reads your repository and draws it floor by floor: screens, API, server code, data. See what a change breaks, what tests miss, and where your system gives out under load.">
-<meta property="og:title" content="keel: see how your codebase flows">
-<meta property="og:description" content="A holographic map of your code: request flows, change impact, test gaps, load and growth simulation. Open source, runs on your machine.">
-<meta property="og:image" content="media/3d.jpg?v=map3">
+<meta property="og:title" content="Keel · See what a pull request changes">
+<meta property="og:description" content="Explore a two-commit checkout change in 3D, trace affected APIs and review findings. Free, open source and local first.">
+<meta property="og:url" content="https://keel.saheersk.in/">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:image:alt" content="Keel Skyline with a checkout review, two commits and two findings">
+<meta property="og:image" content="https://keel.saheersk.in/media/review.jpg">
 <style>
   :root {
     --bg: #070f0d; --glass: rgba(10, 20, 17, .84); --edge: rgba(125, 255, 168, .13); --edge-hi: rgba(125, 255, 168, .45);
@@ -141,20 +145,22 @@
 
   <div class="hero">
     <div>
-      <div class="eyebrow">● Open source · Local first · <a href="https://github.com/saheersk/keel/releases/tag/v2.27.1" style="color:inherit">v2.27.1</a></div>
-      <h1>Know what changes<em>before you merge.</em></h1>
-      <p class="lead">Trace a customer journey from screen to database. Review changes to APIs, tables and message queues before they reach production.</p>
-      <div class="cta"><a class="btn solid" href="insights/?architecture&amp;insight=Executive#Insights">Explore Insights ↗</a><a class="btn" href="#start">Map my code</a></div>
+      <div class="eyebrow">● Open source · Local first · <a href="https://github.com/saheersk/keel/releases/tag/v2.28.0" style="color:inherit">v2.28.0</a></div>
+      <h1>See what changes <em>before you merge.</em></h1>
+      <p class="lead">See which screens, APIs and tables a pull request touches. Trace the code, review new issues and find tests to rerun.</p>
+      <div class="cta"><a class="btn solid" href="insights/?view=city&amp;mode=changes">Try a PR review ↗</a><a class="btn" href="#start">Map my code</a></div>
+      <a class="guideLink" href="insights/?view=city&amp;mode=changes&amp;guide=pr">New to Keel? Take the 30-second guided review →</a>
     </div>
     <div class="showcase">
       <div class="previewTabs" role="group" aria-label="Choose a live example">
-        <button aria-pressed="true" data-example="journey">Journeys</button>
+        <button aria-pressed="true" data-example="review">PR review</button>
+        <button aria-pressed="false" data-example="journey">Journeys</button>
         <button aria-pressed="false" data-example="schema">Schema</button>
         <button aria-pressed="false" data-example="portfolio">Portfolio</button>
       </div>
-      <a class="previewShot" href="demo/?architecture#Business">
-        <img src="media/journey.jpg" width="1440" height="850" alt="Checkout, its tests and the tables it may update">
-        <span aria-live="polite">Explore checkout ↗</span>
+      <a class="previewShot" href="insights/?view=city&amp;mode=changes">
+        <img src="media/review.jpg" fetchpriority="high" width="1440" height="850" alt="Checkout and billing in Skyline with two commits and two findings">
+        <span aria-live="polite">Open sample PR ↗</span>
       </a>
     </div>
   </div>
@@ -168,8 +174,8 @@
         <div class="fl hud f6"><i>6</i>Tests</div>
       </div>
       <div class="frame hud">
-        <video src="media/demo.mp4?v=map3" poster="media/poster.jpg?v=map3" preload="metadata" width="1152" height="720" muted loop playsinline controls></video>
-        <div class="cap"><span>● &nbsp; EXAMPLE SHOP</span><span>30s &nbsp; / &nbsp; Checkout · Test gaps · Failure and repair</span></div>
+        <video src="media/demo.mp4?v=pr228" poster="media/poster.jpg?v=pr228" preload="metadata" width="1280" height="800" aria-label="Review two checkout commits, filter new findings and copy a fix prompt" muted loop playsinline controls></video>
+        <div class="cap"><span>● &nbsp; EXAMPLE SHOP</span><span>18s &nbsp; / &nbsp; Checkout PR · New issues · Copy a fix</span></div>
       </div>
     </div>
 
@@ -189,7 +195,7 @@
           <li><b>Click any unit</b> to read its code and who wrote it</li>
         </ul>
       </div>
-      <div class="frame hud"><img src="media/walkthrough.jpg?v=map3" alt="Checkout walkthrough on the map" loading="lazy"></div>
+      <div class="frame hud"><img src="media/walkthrough.jpg?v=pr228" alt="Checkout walkthrough on the map" loading="lazy"></div>
     </div>
 
     <div class="feat flip">
@@ -205,7 +211,7 @@
         </ul>
         <a class="btn" href="demo/?simulate=table:table:inventory&amp;feature=area:orders">Simulate an inventory outage ↗</a>
       </div>
-      <div class="frame hud"><img src="media/system.jpg?v=map3" alt="System view with traffic, bottleneck and next upgrade" loading="lazy"></div>
+      <div class="frame hud"><img src="media/system.jpg?v=pr228" alt="System view with traffic, bottleneck and next upgrade" loading="lazy"></div>
     </div>
 
     <div class="feat">
@@ -219,7 +225,7 @@
           <li><b>A ready prompt</b> for your AI assistant to write it</li>
         </ul>
       </div>
-      <div class="frame hud"><img src="media/tests.jpg?v=map3" alt="Untested endpoints that change data, filtered on the map" loading="lazy"></div>
+      <div class="frame hud"><img src="media/tests.jpg?v=pr228" alt="Untested endpoints that change data, filtered on the map" loading="lazy"></div>
     </div>
 
     <div class="feat flip">
@@ -234,7 +240,7 @@
           <li><b>Your own rules</b> in <code>keel.json</code>. Not a real problem? Hide it without touching the code</li>
         </ul>
       </div>
-      <div class="frame hud"><img src="media/issues.jpg?v=map3" alt="Issues tab with plain-English findings" loading="lazy"></div>
+      <div class="frame hud"><img src="media/issues.jpg?v=pr228" alt="Issues tab with plain-English findings" loading="lazy"></div>
     </div>
 
     <div class="feat">
@@ -307,8 +313,9 @@
           <li><b>Commits in order</b>, with the towers each one changed</li>
           <li><b>Red rings and roofs</b> on towers with PR issues</li>
           <li><b>Amber</b> for code that did not change but uses code that did</li>
-          <li><b>One box lists every issue</b>, with a fix prompt for your AI assistant</li>
+          <li><b>Filter findings</b> by category or see only new issues, then copy a fix prompt for your AI assistant</li>
         </ul>
+        <a class="btn" href="insights/?view=city&amp;mode=changes">Review the checkout PR ↗</a>
       </div>
       <div class="frame hud"><img src="media/skyline-pr.jpg" width="1280" height="800" alt="Skyline on cal.com: commit 2 of 4 of a pull request, with its changed towers raised" loading="lazy"></div>
     </div>
@@ -332,11 +339,11 @@
 
   <section id="live">
     <div class="sh"><i>03</i><h2>Open a live map</h2></div>
-    <p class="sub">The real viewer, running in your browser. Drag to turn it, click a unit to drill in, press 1 for Map, 2 for 3D or 3 for System.</p>
+    <p class="sub">The real viewer, running in your browser. Drag to turn it, click a unit to drill in, press 1 for Map, 2 for 3D or 3 for System. <a href="insights/?architecture&amp;insight=Executive#Insights">Explore Insights ↗</a></p>
     <div class="demos">
-      <a class="demo hud" href="demo/"><img src="media/3d.jpg?v=map3" alt="Example shop mapped by keel" loading="lazy">
+      <a class="demo hud" href="demo/"><img src="media/3d.jpg?v=pr228" alt="Example shop mapped by keel" loading="lazy">
         <div class="meta"><div><b>Example shop</b><small>FastAPI + React · 31 endpoints · 16 tables · problems left in on purpose</small></div><span class="go">Open ↗</span></div></a>
-      <a class="demo hud" href="keel-map/"><img src="media/keel-map.jpg?v=map3" alt="keel's own code mapped by keel" loading="lazy">
+      <a class="demo hud" href="keel-map/"><img src="media/keel-map.jpg?v=pr228" alt="keel's own code mapped by keel" loading="lazy">
         <div class="meta"><div><b>keel itself</b><small>The tool mapping its own code · Explore functions, links and test reach</small></div><span class="go">Open ↗</span></div></a>
     </div>
   </section>
@@ -370,17 +377,22 @@
   <section id="start">
     <div class="sh"><i>05</i><h2>Get started</h2></div>
     <p class="sub">Install with Python 3.10+ and pipx. The release wheel includes the viewer and installs Node. Git enables comparisons.</p>
-<pre class="code hud">brew install pipx && pipx ensurepath                  <i># once; or python3 -m pip install --user pipx</i>
-pipx install https://github.com/saheersk/keel/releases/download/v2.27.1/keel_code_map-2.27.1-py3-none-any.whl
-
-keel analyze /path/to/your/repo --serve        <i># open the map in your browser</i>
+    <div class="quick">
+      <div><b>1. Install Keel</b><button type="button" data-copy>Copy command</button></div>
+      <code>pipx install https://github.com/saheersk/keel/releases/download/v2.28.0/keel_code_map-2.28.0-py3-none-any.whl</code>
+      <div><b>2. Run inside your repository</b><button type="button" data-copy>Copy command</button></div>
+      <code>keel analyze . --serve</code>
+      <p>Need pipx? <a href="https://pipx.pypa.io/stable/installation/">Install it for your platform</a>.</p>
+    </div>
+    <details class="more"><summary>Architecture, branch comparisons and coding assistant setup</summary>
+<pre class="code hud">
 pipx inject keel-code-map 'sqlglot&gt;=27,&lt;30' 'graphql-core&gt;=3.2,&lt;3.3' 'python-hcl2&gt;=7,&lt;8'  <i># optional architecture tools</i>
 keel analyze /path/to/your/repo --architecture --serve
 keel watch /path/to/your/repo                  <i># live map that updates on every save</i>
 keel analyze /path/to/your/repo --base main    <i># what your branch changes</i>
 keel status                                    <i># terminal view, run inside your repo</i>
 keel install-skill /path/to/your/repo --agent codex   <i># Codex skill</i>
-keel install-skill /path/to/your/repo --agent both --hook   <i># Codex + Claude Code and post-commit view</i></pre>
+keel install-skill /path/to/your/repo --agent both --hook   <i># Codex + Claude Code and post-commit view</i></pre></details>
     <div class="agent hud"><b>Using an AI agent?</b> Tell it: “Clone github.com/saheersk/keel, read AGENTS.md, and set keel up for my project.” The guide lists every step and limits what it may touch.</div>
   </section>
 
@@ -389,6 +401,7 @@ keel install-skill /path/to/your/repo --agent both --hook   <i># Codex + Claude 
 
 <script>
   const examples={
+    review:['insights/?view=city&mode=changes','Checkout and billing in Skyline with two commits and two findings','Open sample PR'],
     journey:['demo/?architecture#Business','Checkout, its tests and the tables it may update','Explore checkout'],
     schema:['demo/?architecture#Schema','Table relationships and the code that reads and writes them','Explore the shop schema'],
     portfolio:['topology/?architecture#Portfolio','Schema and messaging findings across two example repositories','Review two repositories']
@@ -404,6 +417,23 @@ keel install-skill /path/to/your/repo --agent both --hook   <i># Codex + Claude 
     preview.querySelector('img').src='media/'+key+'.jpg';
     preview.querySelector('span').textContent=label+' ↗';
   };
+  for(const button of document.querySelectorAll('[data-copy]')){
+    button.onclick=async()=>{
+      const code=button.parentElement.nextElementSibling;
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        button.textContent="Copied";
+      } catch {
+        const range=document.createRange();
+        range.selectNodeContents(code);
+        const selection=window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        button.textContent="Select and copy";
+      }
+      setTimeout(()=>{button.textContent="Copy command"},2200);
+    };
+  }
   const video=document.querySelector("video");
   if (!matchMedia("(prefers-reduced-motion: reduce)").matches && !navigator.connection?.saveData) {
     let resume = true;
