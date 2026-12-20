@@ -68,3 +68,29 @@ body{background:radial-gradient(ellipse 800px 540px at 50% 12%,#18354c66,transpa
  .previewShot span{position:static;display:block;margin:5px 0 0;box-shadow:none;font-size:13px}
 }
 @media(max-width:420px){.eyebrow{letter-spacing:.025em}}
+
+/* Launch page and sample review */
+.hero{padding:clamp(32px,4vw,58px) 0 60px;gap:32px}
+.hero h1{font-size:clamp(38px,5.2vw,76px);letter-spacing:-.046em;line-height:1.08;margin:16px 0}
+.hero .lead{max-width:600px;font-size:clamp(16px,1.45vw,19px)}
+.hero .cta{margin-top:20px}
+.previewShot img{object-fit:contain}
+#start{scroll-margin-top:28px}
+.quick{background:#0d151f;border:1px solid #283646;border-radius:16px;padding:clamp(14px,3vw,28px);display:grid;gap:12px}
+.quick>div{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.quick button{cursor:pointer;color:var(--mint);background:#132927;border:1px solid #28534e;font:600 13px system-ui;border-radius:8px;padding:9px 12px;flex:none}
+.quick code{padding:14px;background:#070c13;border-radius:9px;overflow-wrap:anywhere;color:#dbecff;font-size:14px}
+.quick p,.more{color:var(--dim);font-size:14px}
+.more summary{cursor:pointer;color:var(--mint);padding:14px 0}
+.more pre.code{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:600px){
+ .previewTabs button{font-size:clamp(11px,3.3vw,13px);padding:11px 3px;white-space:nowrap}
+ .hero .cta{gap:8px}
+ .hero .cta .btn{padding:13px 11px;font-size:13px}
+ .quick button{font-size:12px;padding:9px 7px}
+ .quick b{font-size:14px}
+ .hero{gap:24px}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.guideLink{display:inline-block;color:var(--mint,#83efd4);margin-top:16px;font-size:14px;text-underline-offset:4px}
+.guideLink:hover,.guideLink:focus-visible{color:white;text-decoration:underline}

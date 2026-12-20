@@ -1210,7 +1210,11 @@
       +floors[l].map(n=>row(n)).join("")).join("");
   }
   function comparisonPicker(){
-    loadRefs();
+    if(G.meta.staticDemo && !G.diff)return `<section class="reviewPicker">
+      <p>This public example has no Git history attached.</p>
+      <a class="btn" href="../insights/?view=city&amp;mode=changes">Review the checkout PR ↗</a>
+      <p>To compare your own branches, run <code>keel analyze . --serve</code> in your repository.</p></section>`;
+    if(!G.meta.staticDemo)loadRefs();
     const pairs=(G.reviews||[]).filter(p=>!p.merge);
     const base=state.baseChoice||pairs[0]?.base;
     const options=(items,value)=>[...new Set(items)].map(name=>
@@ -2666,7 +2670,7 @@
   // Never pull the page away from someone typing, choosing, building a comparison or on the guided tour.
   const busy = () => state.building || state.mergeBuilding || document.querySelector("#city.touring") ||
     document.activeElement?.tagName === "SELECT" || (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) && document.activeElement.value);
-  if (location.protocol.startsWith("http")) {
+  if (!G.meta.staticDemo && location.protocol.startsWith("http")) {
     let refs = null, badge = null;
     const follow = async () => {
       let live = null;

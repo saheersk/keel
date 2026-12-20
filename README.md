@@ -24,7 +24,7 @@ Install the release wheel with [pipx](https://pipx.pypa.io), which gives keel it
 `keel` command on your PATH. The unrelated PyPI package named `keel` is a different tool.
 
 ```bash
-pipx install https://github.com/saheersk/keel/releases/download/v2.24.0/keel_code_map-2.24.0-py3-none-any.whl
+pipx install https://github.com/saheersk/keel/releases/download/v2.28.0/keel_code_map-2.28.0-py3-none-any.whl
 keel --version
 ```
 
@@ -36,7 +36,7 @@ Or inside a virtual environment of your own (plain `pip install` outside one is 
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.24.0/keel_code_map-2.24.0-py3-none-any.whl
+python3 -m pip install https://github.com/saheersk/keel/releases/download/v2.28.0/keel_code_map-2.28.0-py3-none-any.whl
 ```
 
 The wheel includes the viewer and TypeScript library. Pip installs a third-party
@@ -58,11 +58,11 @@ pip install -e .       # puts `keel` on your PATH (or use `python3 -m keel`)
 Use the image when you would rather not install Python or Node on the machine, or to run keel the same way on every laptop and build agent. It holds only Python, git and keel with its own Node runtime, runs as a non-root user, and is published for Intel and ARM (Apple silicon, ARM servers) with every release.
 
 ```bash
-docker pull ghcr.io/saheersk/keel:2.24.0
-docker tag ghcr.io/saheersk/keel:2.24.0 keel     # the commands below call it "keel"
+docker pull ghcr.io/saheersk/keel:2.28.0
+docker tag ghcr.io/saheersk/keel:2.28.0 keel     # the commands below call it "keel"
 ```
 
-Tags: the exact version (`2.24.0`) and the minor line (`2.24`, which moves to each patch release). Pin the exact version in CI.
+Tags: the exact version (`2.28.0`) and the minor line (`2.28`, which moves to each patch release). Pin the exact version in CI.
 
 Or build it yourself. The `Dockerfile` has two stages: the first builds the viewer and the release wheel, and the final image keeps only what runs.
 
@@ -274,7 +274,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: saheersk/keel@v2.24.0
+      - uses: saheersk/keel@v2.28.0
 ```
 
 ### Bitbucket Cloud pull requests
