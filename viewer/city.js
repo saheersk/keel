@@ -552,8 +552,12 @@
       <header><div class="city-brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 26V13l8-4v17m1 0V6l9-4v24m2 0V13l8 4v9M1 29h30"/></svg>
         <div><strong>Keel Skyline</strong><small></small></div></div>
         <div class="city-search"><input type="search" placeholder="Find a file or function…" aria-label="Find a file or function"><div hidden></div></div>
+        <button class="city-tools" title="Presentation and export" aria-label="Presentation and export" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+        <div class="city-menu" hidden><button data-present>Present map</button><button data-snapshot>Save map as PNG</button><small>Includes visible labels</small></div>
         <button data-exit>Exit skyline</button>
       </header>
+      <button data-return-ui>Exit presentation · Esc</button>
+      <button data-sheet aria-expanded="false" aria-label="Expand or collapse inspector">Expand</button>
       <nav><button data-mode="districts">Districts</button><button data-mode="issues">Issues</button>
         <button data-mode="changes">${G.diff?"PR impact":"PRs"}</button><button data-mode="journeys">Journeys</button></nav>
       <section class="city-drawer" hidden></section>
@@ -600,10 +604,15 @@
     new MutationObserver(syncGuide).observe(hintLine,{childList:true,characterData:true,subtree:true});
     new MutationObserver(syncGuide).observe($(".city-pr"),{attributes:true,attributeFilter:["hidden"],childList:true});
     dialog.onclose=finish;
-    if(!blocks.length){$(".city-guide").textContent="No mapped units to display.";return}
+    function unavailable(message){
+      $(".city-loading").remove();
+      for(const el of dialog.querySelectorAll("nav,footer,.city-tools,.city-search"))el.hidden=true;
+      $(".city-guide").textContent=message;
+    }
+    if(!blocks.length)return unavailable("No mapped units. Check the repository path and exclusions, then run keel analyze again.");
     let world;
     try{world=sceneFor(canvas,data)}
-    catch(err){$(".city-guide").textContent="Keel Skyline needs WebGL 2. Try a browser with graphics acceleration.";console.warn(err);return}
+    catch(err){unavailable("Skyline needs WebGL 2. Enable hardware acceleration or exit Skyline to browse the map.");console.warn(err);return}
     const {camera,renderer,buildings,scene}=world;
     const reduced=document.body.classList.contains("motion")||matchMedia("(prefers-reduced-motion: reduce)").matches;
     let paused=reduced,mode="districts",pick=null,frame=0,prev=0,time=0,drag,flight=0,flightAt=0;
@@ -669,13 +678,17 @@
         // Measure each label once; a label that would overlap a bigger district's label, run off the screen or sit
         // under a panel is hidden. Districts come biggest first, so the bigger one keeps its name.
         if(!btn._w){btn.hidden=false;btn._w=btn.offsetWidth||120;btn._h=btn.offsetHeight||30}
-        const box={l:x-btn._w/2-6,r:x+btn._w/2+6,t:y-btn._h-4,b:y+4};
-        const visible=(!pick||piping&&pick.packages) && box.t>112&&box.b<h-Math.max(90,cover.b)&&box.l>8&&box.r<w-8-cover.r
-          &&!occupied.some(o=>box.l<o.r&&box.r>o.l&&box.t<o.b&&box.b>o.t);
-        btn.hidden=!visible;
-        if(visible){
-          occupied.push(box);
-          btn.style.transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px) translate(-50%,-100%)';
+        // A short vertical nudge preserves the association with the district.
+        let offset=null;
+        if(!pick||piping&&pick.packages)for(const dy of [0,-btn._h-10,btn._h+10]){
+          const box={l:x-btn._w/2-6,r:x+btn._w/2+6,t:y+dy-btn._h-4,b:y+dy+4};
+          if(box.t<=112||box.b>=h-Math.max(90,cover.b)||box.l<=8||box.r>=w-8-cover.r)continue;
+          if(occupied.some(o=>box.l<o.r&&box.r>o.l&&box.t<o.b&&box.b>o.t))continue;
+          occupied.push(box);offset=dy;break;
+        }
+        btn.hidden=offset===null;
+        if(offset!==null){
+          btn.style.transform='translate('+Math.round(x)+'px,'+Math.round(y+offset)+'px) translate(-50%,-100%)';
         }
       }
       if(trace)for(const b of trace.towers){
@@ -919,10 +932,10 @@
         return;
       }
       const m=G.diff.merge;
-      const label=m?(m.pr?"#"+m.pr+" · ":"")+(m.title||m.branch||"Merge"):G.diff.base+" → "+(G.diff.head||"working tree");
+      const label=G.meta.staticDemo&&G.meta.example?"Sample PR · Checkout and billing":m?(m.pr?"#"+m.pr+" · ":"")+(m.title||m.branch||"Merge"):G.diff.base+" → "+(G.diff.head||"working tree");
       const summary=`${G.diff.key?`<a class="reviewBack" href="${window.keelReviews.reviewUrl(null,true)}">← All pull requests</a>`:""}
         <div class="city-pr-title">${esc(label)}</div><keel-pr-issues></keel-pr-issues>`;
-      if(!steps.length){panel.innerHTML=summary+"<p>No mapped units changed.</p>";return}
+      if(!steps.length){panel.innerHTML=summary+"<p>No mapped units changed. Check the selected revisions or compare another branch.</p>";return}
       const at=prStep?steps.indexOf(prStep):-1;
       const changedTowers=blocks.filter(b=>b.changed).length;
       panel.innerHTML=`${summary}<h2>${steps.byCommit?"Commits in this PR":"Changes by part"}</h2>
@@ -970,7 +983,14 @@
         rows.unshift(swatch("#ff455c",trace||mode==="districts"?"Red tower · issue found":mode==="changes"&&G.diff?"Red ring and roof · PR issue":"Red roof · issue found"));
       const key=$(".city-key");
       key.hidden=!rows.length;
-      key.innerHTML=rows.length?`<strong>What the colors mean</strong><ul>${rows.join("")}</ul>`:"";
+      const expanded=key.querySelector("details")?.open;
+      key.innerHTML=rows.length?`<strong>What the colors mean</strong><details><summary>Color key</summary><ul>${rows.join("")}</ul></details>`:"";
+      const details=key.querySelector("details");
+      if(details){
+        const narrow=matchMedia("(max-width:720px)").matches;
+        details.open=!narrow || !!expanded;
+        details.ontoggle=()=>{dirty=true;wake()};
+      }
     }
     function resetPick(){clearTrace();pick=null;drawer.hidden=true;paint()}
     function visit(d,ms){
@@ -1388,11 +1408,13 @@
         results.append(b);
         if(results.childElementCount>=8)break;
       }
-      if(!results.childElementCount)results.textContent="No matches";
+      if(!results.childElementCount)results.textContent="No matching file or function. Try part of a name.";
     };
     dialog.addEventListener("pointerdown",e=>{if(!e.target.closest(".city-search"))results.hidden=true});
     dialog.addEventListener("keydown",e=>{
       e.stopPropagation();
+      if(e.key==="Escape"&&dialog.classList.contains("presenting")){e.preventDefault();present(false);return}
+      if(e.key==="Escape"&&!menu.hidden){e.preventDefault();menuOpen(false);tools.focus();return}
       if(e.key==="Enter"&&e.target===search&&!results.hidden)results.firstElementChild?.click();
       if(e.key==="Escape"&&(!results.hidden||pick||flight||!drawer.hidden)){
         e.preventDefault();if(!results.hidden)results.hidden=true;else home();
@@ -1400,6 +1422,76 @@
     });
     dialog.addEventListener("keel:issue-filter",paintScene);
     const panel=$(".city-pr");
+    // These controls operate on the current frame, including a paused scene.
+    const invalidate=()=>{dirty=true;wake()};
+    const glyphs={
+      plus:"M5 12h14M12 5v14",minus:"M5 12h14",
+      present:"M3 4h18v13H3zM12 17v4M8 21h8",
+      snapshot:"M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
+    };
+    for(const [key,path] of Object.entries(glyphs)){
+      const button=$("[data-"+key+"]");
+      button.title=button.getAttribute("aria-label")||button.textContent;
+      if(button.hasAttribute("aria-label"))button.textContent="";
+      button.insertAdjacentHTML("afterbegin",`<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="${path}"/></svg>`);
+    }
+    const tools=$(".city-tools"),menu=$(".city-menu");
+    function menuOpen(on){
+      menu.hidden=!on;
+      tools.setAttribute("aria-expanded",String(on));
+      if(on)menu.querySelector("button").focus();
+    }
+    tools.onclick=()=>menuOpen(menu.hidden);
+    dialog.addEventListener("pointerdown",e=>{
+      if(!e.target.closest(".city-tools,.city-menu"))menuOpen(false);
+    });
+    function present(on){
+      menuOpen(false);
+      dialog.classList.toggle("presenting",on);
+      (on?$("[data-return-ui]"):tools).focus();
+      invalidate();
+    }
+    $("[data-present]").onclick=()=>present(true);
+    $("[data-return-ui]").onclick=()=>present(false);
+    $("[data-snapshot]").onclick=()=>{
+      menuOpen(false);
+      tools.focus();
+      // Read WebGL immediately after drawing, without preserving every frame's buffer.
+      world.render(time);
+      const image=document.createElement("canvas");
+      image.width=canvas.width;image.height=canvas.height;
+      const ctx=image.getContext("2d"),scale=image.width/w;
+      ctx.scale(scale,scale);
+      ctx.fillStyle="#0c1729";ctx.fillRect(0,0,w,h);
+      ctx.drawImage(canvas,0,0,w,h);
+      const origin=canvas.getBoundingClientRect();
+      for(const {btn,d} of labels){
+        if(btn.hidden)continue;
+        const rect=btn.getBoundingClientRect(),x=rect.left-origin.left,y=rect.top-origin.top;
+        ctx.fillStyle="#102139";ctx.fillRect(x,y,rect.width,rect.height);
+        ctx.fillStyle="#f2f7ff";ctx.font="600 14px system-ui";
+        ctx.fillText(btn.textContent+(d.issues?.size?" · "+d.issues.size:""),x+6,y+rect.height/2+5,rect.width-12);
+      }
+      ctx.fillStyle="#79f8d6";ctx.font="bold 17px system-ui";
+      ctx.fillText("Keel Skyline · "+$('[aria-pressed=true][data-mode]').textContent,16,30,w-32);
+      ctx.fillStyle="#e6ecf4";ctx.font="14px system-ui";
+      ctx.fillText($(".city-guide").textContent,16,h-18,w-32);
+      image.toBlob(blob=>{
+        if(!blob)return;
+        const a=document.createElement("a");
+        a.href=URL.createObjectURL(blob);a.download="keel-"+mode+".png";
+        a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+      });
+    };
+    const expand=$("[data-sheet]");
+    expand.onclick=()=>{
+      const enlarged=dialog.classList.toggle("sheet-large");
+      expand.textContent=enlarged?"Collapse":"Expand";
+      expand.setAttribute("aria-expanded",String(enlarged));
+      invalidate();
+    };
+    const panelSize=new ResizeObserver(invalidate);
+    panelSize.observe(panel);panelSize.observe(drawer);panelSize.observe($(".city-key"));
     panel.addEventListener("click",window.keelReviews.pickerClick);
     panel.addEventListener("change",window.keelReviews.pickerChange);
     dialog.addEventListener("keel:reviews",()=>{if(mode==="changes"&&!G.diff)prPanel()});
@@ -1548,8 +1640,15 @@
       dirty=true;wake();
     });
     resize.observe(canvas);
+    const narrowKey=matchMedia("(max-width:720px)");
+    const sizeKey=()=>{
+      const details=$(".city-key details");
+      if(details)details.open=!narrowKey.matches;
+    };
+    narrowKey.addEventListener("change",sizeKey);
     dialog.onclose=()=>{
-      resize.disconnect();cancelAnimationFrame(frame);document.removeEventListener("visibilitychange",wake);
+      narrowKey.removeEventListener("change",sizeKey);
+      panelSize.disconnect();resize.disconnect();cancelAnimationFrame(frame);document.removeEventListener("visibilitychange",wake);
       scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose();if(o.isInstancedMesh)o.dispose()});
       renderer.dispose();renderer.forceContextLoss();finish();
     };
@@ -1558,6 +1657,40 @@
     // A page that reloaded itself (the branch moved) comes back to the same Skyline view.
     if(dialog.querySelector(`[data-mode="${opts.mode}"]`))mode=opts.mode;
     paint();
+    // An opt-in, self-paced introduction on the public checkout example only.
+    function guideReview(){
+      const review=panel.querySelector("keel-pr-issues");
+      if(!review?.querySelector("[data-new]"))return;
+      const card=document.createElement("section");
+      card.className="city-lesson";
+      panel.prepend(card);
+      const steps=[
+        ["Follow the change","Green buildings changed. Amber buildings depend on them. Compare the whole repository below.","Compare"],
+        ["Check the baseline","The repository gained one unit. Rule counts stayed flat, but a contract check found a new risk.","Find the risk"],
+        ["Review the new finding","New only hides the existing security finding. A migration drops an order column. Expand the evidence below to see what could be lost.","See the fix"],
+        ["Plan a safe migration","Read the suggested fix below. Copy the prompt for this one issue or choose All to review both.","Finish"]
+      ];
+      function show(i){
+        const [heading,body,action]=steps[i];
+        card.dataset.stage=String(i);
+        card.innerHTML=`<small>GUIDED REVIEW · ${i+1} / ${steps.length}</small><strong>${heading}</strong>
+          <p>${body}</p><div><button data-advance>${action}</button><button data-skip>Skip guide</button></div>`;
+        review.querySelector("[data-all]").click();
+        if(i>=2)review.querySelector("[data-new]").click();
+        const toggle=review.querySelector("[data-expand]");
+        if((toggle.getAttribute("aria-expanded")==="true")!==(i>=2))toggle.click();
+        review.querySelector(".pr-compare").open=i===1;
+        if(i===3)review.querySelector(".pr-row details")?.setAttribute("open","");
+        if(narrowKey.matches&&!dialog.classList.contains("sheet-large"))expand.click();
+        const finishGuide=()=>{card.remove();panel.scrollTop=0;toggle.focus({preventScroll:true})};
+        card.querySelector("[data-skip]").onclick=finishGuide;
+        const next=card.querySelector("[data-advance]");
+        next.onclick=()=>i+1===steps.length?finishGuide():show(i+1);
+        next.focus({preventScroll:true});panel.scrollTop=0;
+      }
+      show(0);
+    }
+    if(G.meta.staticDemo&&G.meta.example&&mode==="changes"&&link.searchParams.get("guide")==="pr")guideReview();
     if(mode==="districts"&&!localStorage.getItem("keel.city.lights")){
       localStorage.setItem("keel.city.lights","1");
       $(".city-guide").textContent="Moving lights sample links found in the code. They are not live traffic.";
