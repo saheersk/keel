@@ -1,4 +1,4 @@
-"""Build an isolated two-revision demo from the public shop. Run via site/build.sh."""
+"""Build an isolated three-revision demo from the public shop. Run via site/build.sh."""
 import json
 import shutil
 import subprocess
@@ -25,6 +25,8 @@ def checkout(root):
     path = "api/app/routers/orders.py"
     git_repo(root, {
         path: (root / path).read_text().replace('action="checkout"', 'action="checkout_started"'),
+    }, "Record the start of checkout")
+    git_repo(root, {
         "V2.sql": """ALTER TABLE orders DROP COLUMN legacy;
 BEGIN; SELECT * FROM orders FOR UPDATE; UPDATE payments SET amount=1; COMMIT;
 BEGIN; SELECT * FROM payments FOR UPDATE; UPDATE orders SET id=2; ROLLBACK;""",
@@ -91,13 +93,13 @@ def build():
         checkout(folder / "shop")
         telemetry(folder)
         chart(folder)
-        subprocess.run([sys.executable, "-m", "keel", "analyze", folder / "shop", "--architecture", "--base", "HEAD~1",
-                        "--history", "HEAD~1", "--telemetry", folder / "traces.json", "--window-seconds", "10",
+        subprocess.run([sys.executable, "-m", "keel", "analyze", folder / "shop", "--architecture", "--base", "HEAD~2", "--head", "HEAD",
+                        "--history", "HEAD~2", "--telemetry", folder / "traces.json", "--window-seconds", "10",
                         "--calibration", folder / "points.json", "--helm-chart", folder / "chart",
                         "--overlay", f"staging={folder}/staging.yaml", "--deployed", f"defaults={folder}/snapshot.yaml",
                         "--portable", "--out", out, "--quiet"], check=True)
     graph = json.loads((out / "graph.json").read_text())
-    graph["meta"]["example"] = True
+    graph["meta"].update(example=True, staticDemo=True)
     site.write(graph, out)
 
 
